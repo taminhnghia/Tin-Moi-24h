@@ -1,0 +1,742 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Bookmark,
+  BookmarkCheck,
+  Check,
+  CloudDownload,
+  CloudOff,
+  ExternalLink,
+  Languages,
+  Link2,
+  Loader2,
+  MessageSquare,
+  Send,
+  Share2,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  AdSenseSettings,
+  AIDigest,
+  ArticleComment,
+  CATEGORIES,
+  Lang,
+  NewsArticle,
+  ROLE_META,
+  UserProfile,
+} from '../types';
+import { formatRelativeTime, t } from '../lib/i18n';
+import { EditorialImage } from './EditorialImage';
+import { AdSenseSlot } from './AdSenseSlot';
+
+interface ArticleReaderProps {
+  article: NewsArticle;
+  lang: Lang;
+  onToggleLang: () => void;
+  user: UserProfile | null;
+  authReady: boolean;
+  onSignIn: () => void;
+  onClose: () => void;
+  isBookmarked: boolean;
+  isSavedOffline: boolean;
+  onToggleBookmark: (article: NewsArticle) => void;
+  onToggleOffline: (article: NewsArticle) => void;
+  adSenseConfig: AdSenseSettings;
+  onPublishRssToCms?: (article: NewsArticle) => Promise<NewsArticle | null>;
+}
+
+function sanitizeId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120) || `item-${Date.now()}`;
+}
+
+export const ArticleReader: React.FC<ArticleReaderProps> = ({
+  article,
+  lang,
+  onToggleLang,
+  user,
+  authReady,
+  onSignIn,
+  onClose,
+  isBookmarked,
+  isSavedOffline,
+  onToggleBookmark,
+  onToggleOffline,
+  adSenseConfig,
+  onPublishRssToCms,
+}) => {
+  const [digest, setDigest] = useState<AIDigest | null>(null);
+  const [loadingDigest, setLoadingDigest] = useState(false);
+  const [digestError, setDigestError] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [showSharePanel, setShowSharePanel] = useState(false);
+  const [readProgress, setReadProgress] = useState(0);
+
+  // Real-time comments state
+  const [comments, setComments] = useState<ArticleComment[]>([]);
+  const [commentText, setCommentText] = useState('');
+  const [submittingComment, setSubmittingComment] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const [promotingToCms, setPromotingToCms] = useState(false);
+  const [activeOrigin, setActiveOrigin] = useState<'cms' | 'rss'>(article.origin);
+
+  useEffect(() => {
+    setActiveOrigin(article.origin);
+    setDigest(null);
+    setDigestError(null);
+    setCommentError(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [article.id, article.origin]);
+
+  // Reading depth progress bar
+  useEffect(() => {
+    const onScroll = () => {
+      const scrollTop = window.scrollY;
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      if (docHeight > 0) {
+        setReadProgress(Math.min(100, Math.max(0, Math.round((scrollTop / docHeight) * 100))));
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // Subscribe to real-time comments on Firestore CMS articles
+  useEffect(() => {
+    if (!authReady || activeOrigin !== 'cms') {
+      setComments([]);
+      return;
+    }
+
+    const path = `articles/${article.id}/comments`;
+    const canModerate = user ? ROLE_META[user.role].canModerateAll : false;
+    const q = canModerate
+      ? query(collection(db, path), orderBy('createdAt', 'desc'), limit(50))
+      : query(
+          collection(db, path),
+          where('status', '==', 'approved'),
+          orderBy('createdAt', 'desc'),
+          limit(50)
+        );
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const list: ArticleComment[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          const ts = data.createdAt instanceof Timestamp ? data.createdAt.toDate().toISOString() : new Date().toISOString();
+          return {
+            id: d.id,
+            articleId: String(data.articleId || article.id),
+            authorId: String(data.authorId || ''),
+            authorName: String(data.authorName || 'Độc giả'),
+            authorPhoto: String(data.authorPhoto || ''),
+            content: String(data.content || ''),
+            status: data.status === 'hidden' ? 'hidden' : 'approved',
+            createdAt: ts,
+          };
+        });
+        setComments(list);
+      },
+      (error) => {
+        // Surface permission error cleanly without crashing reader
+        console.warn('Comments listener error:', error.message);
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, activeOrigin, article.id, user]);
+
+  const categoryLabel = useMemo(() => {
+    const cat = CATEGORIES.find((c) => c.id === article.category);
+    return lang === 'vi' ? cat?.labelVi || article.category : cat?.labelEn || article.category;
+  }, [article.category, lang]);
+
+  const displayTitle =
+    lang === 'en' ? digest?.titleEn || article.titleEn || article.titleVi : article.titleVi;
+
+  const displaySummary =
+    lang === 'en' ? article.summaryEn || article.summaryVi : article.summaryVi;
+
+  const rawBody =
+    lang === 'en'
+      ? digest?.contentEn || article.contentEn || article.contentVi
+      : article.contentVi;
+
+  const paragraphs = useMemo(
+    () =>
+      rawBody
+        .split(/\n+/)
+        .map((p) => p.trim())
+        .filter(Boolean),
+    [rawBody]
+  );
+
+  const readMinutes = Math.max(2, Math.ceil(rawBody.split(/\s+/).length / 190));
+
+  const handleGenerateDigest = async () => {
+    setLoadingDigest(true);
+    setDigestError(null);
+    try {
+      const res = await fetch('/api/ai/summarize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          titleVi: article.titleVi,
+          summaryVi: article.summaryVi,
+          contentVi: article.contentVi,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Không thể tóm tắt bài viết bằng AI.');
+      }
+      setDigest(data as AIDigest);
+    } catch (err) {
+      setDigestError(err instanceof Error ? err.message : 'Lỗi kết nối AI');
+    } finally {
+      setLoadingDigest(false);
+    }
+  };
+
+  const shareUrl = useMemo(() => {
+    if (typeof window === 'undefined') return article.sourceUrl;
+    const url = new URL(window.location.href);
+    url.searchParams.set('article', article.id);
+    return url.toString();
+  }, [article.id, article.sourceUrl]);
+
+  const handleShare = async () => {
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: displayTitle,
+          text: displaySummary,
+          url: shareUrl,
+        });
+        return;
+      } catch {
+        // Fallback to inline share panel
+      }
+    }
+    setShowSharePanel((v) => !v);
+  };
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      setShowSharePanel(true);
+    }
+  };
+
+  const handlePromoteAndEnableComments = async () => {
+    if (!onPublishRssToCms) return;
+    setPromotingToCms(true);
+    setCommentError(null);
+    try {
+      const published = await onPublishRssToCms(article);
+      if (published) {
+        setActiveOrigin('cms');
+      }
+    } catch (err) {
+      setCommentError(err instanceof Error ? err.message : 'Không thể lưu bài viết vào tòa soạn.');
+    } finally {
+      setPromotingToCms(false);
+    }
+  };
+
+  const handlePostComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = commentText.trim();
+    if (!text || !user || activeOrigin !== 'cms') return;
+
+    setSubmittingComment(true);
+    setCommentError(null);
+    const commentId = sanitizeId(`cmt_${Date.now()}_${user.uid.slice(0, 8)}`);
+    const path = `articles/${article.id}/comments/${commentId}`;
+
+    try {
+      await setDoc(doc(db, 'articles', article.id, 'comments', commentId), {
+        articleId: article.id,
+        authorId: user.uid,
+        authorName: user.displayName.slice(0, 100),
+        authorPhoto: (user.photoURL || '').slice(0, 500),
+        content: text.slice(0, 1000),
+        status: 'approved',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setCommentText('');
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      } catch (wrapped) {
+        setCommentError(
+          lang === 'vi'
+            ? 'Không thể gửi bình luận. Vui lòng thử lại sau khi đăng nhập tài khoản Google đã xác minh.'
+            : 'Unable to post comment. Please ensure you are signed in with a verified Google account.'
+        );
+        console.error(wrapped);
+      }
+    } finally {
+      setSubmittingComment(false);
+    }
+  };
+
+  const handleModerateComment = async (comment: ArticleComment, nextStatus: 'approved' | 'hidden') => {
+    const path = `articles/${article.id}/comments/${comment.id}`;
+    try {
+      await updateDoc(doc(db, 'articles', article.id, 'comments', comment.id), {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    const path = `articles/${article.id}/comments/${commentId}`;
+    try {
+      await deleteDoc(doc(db, 'articles', article.id, 'comments', commentId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const canModerate = user ? ROLE_META[user.role].canModerateAll : false;
+  const canPublish = user ? ROLE_META[user.role].canPublish : false;
+
+  return (
+    <article className="min-h-screen pb-24 md:pb-16">
+      {/* Subtle editorial reading depth progress bar */}
+      <div className="fixed top-0 left-0 right-0 h-[3px] z-50 bg-transparent pointer-events-none">
+        <div
+          className="h-full bg-red-700 dark:bg-red-500 transition-[width] duration-150"
+          style={{ width: `${readProgress}%` }}
+        />
+      </div>
+
+      {/* Reader top utility bar */}
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 pb-4 flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800">
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex items-center gap-2 min-h-[44px] px-3 -ml-3 rounded-lg text-sm font-medium text-stone-700 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>{t(lang, 'back')}</span>
+        </button>
+
+        <div className="flex items-center flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={onToggleLang}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+          >
+            <Languages className="w-3.5 h-3.5" />
+            <span>{lang === 'vi' ? 'Đọc bản EN' : 'Read VI'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onToggleOffline(article)}
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors ${
+              isSavedOffline
+                ? 'border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+            }`}
+          >
+            {isSavedOffline ? <CloudOff className="w-3.5 h-3.5" /> : <CloudDownload className="w-3.5 h-3.5" />}
+            <span>{isSavedOffline ? t(lang, 'savedOffline') : t(lang, 'saveOffline')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onToggleBookmark(article)}
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors ${
+              isBookmarked
+                ? 'border-red-700/40 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300'
+                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+            }`}
+          >
+            {isBookmarked ? <BookmarkCheck className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{isBookmarked ? t(lang, 'bookmarked') : t(lang, 'bookmark')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleShare}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{t(lang, 'share')}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Social Share Bar */}
+      {showSharePanel && (
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-3">
+          <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900">
+            <span className="text-xs font-medium text-stone-500 dark:text-stone-400 mr-2">
+              {t(lang, 'share')}:
+            </span>
+            <a
+              href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+            >
+              Facebook
+            </a>
+            <a
+              href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(displayTitle)}&url=${encodeURIComponent(shareUrl)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+            >
+              X / Twitter
+            </a>
+            <a
+              href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+            >
+              LinkedIn
+            </a>
+            <button
+              type="button"
+              onClick={handleCopyLink}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-700 text-white hover:bg-red-800 transition-colors"
+            >
+              {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+              <span>{copiedLink ? t(lang, 'copied') : t(lang, 'copyLink')}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Editorial Article Header & Body */}
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-8">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+          <span className="font-semibold text-red-700 dark:text-red-400">{categoryLabel}</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-medium text-stone-700 dark:text-stone-300">{article.sourceName}</span>
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">{formatRelativeTime(article.publishedAt, lang)}</span>
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">
+            {readMinutes} {t(lang, 'minRead')}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">
+            {article.viewsCount.toLocaleString()} {t(lang, 'views')}
+          </span>
+        </div>
+
+        <h1 className="mt-4 font-serif text-3xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight leading-[1.18] text-stone-950 dark:text-stone-50">
+          {displayTitle}
+        </h1>
+
+        <p className="mt-5 text-lg text-stone-600 dark:text-stone-300 leading-relaxed font-normal">
+          {displaySummary}
+        </p>
+
+        {/* AI Executive Digest Trigger & Output */}
+        <div className="mt-6 border border-stone-200 dark:border-stone-800 rounded-2xl bg-white dark:bg-stone-900 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                {t(lang, 'aiDigest')}
+              </h2>
+              <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                {lang === 'vi'
+                  ? 'Tóm tắt 3 ý chính và dịch song ngữ Việt - Anh tức thì'
+                  : 'Instant 3-bullet executive digest and full VI/EN translation'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleGenerateDigest}
+              disabled={loadingDigest}
+              className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
+            >
+              {loadingDigest ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              <span>{loadingDigest ? t(lang, 'generatingDigest') : t(lang, 'aiDigest')}</span>
+            </button>
+          </div>
+
+          {digestError && (
+            <p className="mt-3 text-xs text-red-700 dark:text-red-400">{digestError}</p>
+          )}
+
+          {digest && (
+            <ul className="mt-4 pt-4 border-t border-stone-200 dark:border-stone-800 space-y-2.5 text-sm text-stone-700 dark:text-stone-200 leading-relaxed">
+              {(lang === 'en' ? digest.bulletsEn : digest.bulletsVi).map((point, idx) => (
+                <li key={idx} className="flex items-start gap-2.5">
+                  <span className="font-mono text-xs text-red-700 dark:text-red-400 mt-1 shrink-0 tabular-nums">
+                    0{idx + 1}.
+                  </span>
+                  <span>{point}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* Cover Photography */}
+        <figure className="mt-8">
+          <div className="aspect-[16/9] w-full overflow-hidden rounded-2xl bg-stone-200 dark:bg-stone-800">
+            <EditorialImage src={article.imageUrl} alt={displayTitle} category={article.category} />
+          </div>
+          <figcaption className="mt-2.5 text-xs text-stone-500 dark:text-stone-400 italic">
+            {lang === 'vi' ? `Ảnh minh họa · Nguồn: ${article.sourceName}` : `Editorial visual · Source: ${article.sourceName}`}
+          </figcaption>
+        </figure>
+
+        {/* Main Editorial Prose */}
+        <div className="mt-8 space-y-5 text-[17px] leading-[1.8] text-stone-800 dark:text-stone-200 max-w-prose">
+          {paragraphs.map((para, idx) => (
+            <React.Fragment key={idx}>
+              <p className={idx === 0 ? 'first-letter:font-serif first-letter:text-4xl first-letter:font-semibold first-letter:float-left first-letter:mr-2.5 first-letter:leading-none first-letter:text-red-800 dark:first-letter:text-red-400' : ''}>
+                {para}
+              </p>
+              {idx === 0 && (
+                <AdSenseSlot
+                  config={adSenseConfig}
+                  placement="inArticle"
+                  lang={lang}
+                  className="my-6"
+                />
+              )}
+            </React.Fragment>
+          ))}
+        </div>
+
+        {/* Source attribution & Topic links (unboxed metadata) */}
+        <div className="mt-10 pt-6 border-t border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+            <span className="font-medium text-stone-700 dark:text-stone-300">
+              {lang === 'vi' ? 'Chủ đề:' : 'Topics:'}
+            </span>
+            {article.tags.map((tag, i) => (
+              <React.Fragment key={tag}>
+                {i > 0 && <span aria-hidden="true">/</span>}
+                <span>{tag}</span>
+              </React.Fragment>
+            ))}
+          </div>
+
+          {article.sourceUrl && (
+            <a
+              href={article.sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 dark:text-red-400 hover:underline whitespace-nowrap"
+            >
+              <span>{t(lang, 'readOriginal')}</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
+        </div>
+
+        {/* Real-Time Discussion Section */}
+        <section className="mt-12 pt-8 border-t border-stone-200 dark:border-stone-800">
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2.5">
+              <MessageSquare className="w-5 h-5 text-red-700 dark:text-red-400" />
+              <span>{t(lang, 'commentsTitle')}</span>
+              <span className="text-sm font-sans font-normal text-stone-500 dark:text-stone-400 tabular-nums">
+                ({comments.length})
+              </span>
+            </h2>
+          </div>
+
+          {activeOrigin !== 'cms' ? (
+            <div className="mt-5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <p className="text-sm text-stone-600 dark:text-stone-300">
+                {lang === 'vi'
+                  ? 'Đây là bản tin RSS trực tiếp từ báo ngoài. Lưu bài viết này vào Tòa soạn TinMới24 để kích hoạt phòng bình luận thời gian thực.'
+                  : 'This is a live syndicated RSS dispatch. Publish it to the TinMới24 newsroom database to open real-time reader comments.'}
+              </p>
+              {canPublish && onPublishRssToCms ? (
+                <button
+                  type="button"
+                  onClick={handlePromoteAndEnableComments}
+                  disabled={promotingToCms}
+                  className="px-4 py-2.5 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {promotingToCms
+                    ? lang === 'vi'
+                      ? 'Đang mở bình luận...'
+                      : 'Publishing...'
+                    : lang === 'vi'
+                      ? 'Mở bình luận ngay'
+                      : 'Publish & Enable Comments'}
+                </button>
+              ) : !user ? (
+                <button
+                  type="button"
+                  onClick={onSignIn}
+                  className="px-4 py-2.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  {t(lang, 'signIn')}
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <>
+              {user ? (
+                <form onSubmit={handlePostComment} className="mt-5 space-y-3">
+                  <textarea
+                    value={commentText}
+                    onChange={(e) => setCommentText(e.target.value)}
+                    placeholder={t(lang, 'commentPlaceholder')}
+                    maxLength={1000}
+                    rows={3}
+                    className="w-full rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 px-4 py-3 text-sm text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-red-700/40"
+                  />
+                  {commentError && (
+                    <p className="text-xs text-red-700 dark:text-red-400">{commentError}</p>
+                  )}
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+                      {commentText.length}/1000
+                    </span>
+                    <button
+                      type="submit"
+                      disabled={submittingComment || !commentText.trim()}
+                      className="inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50 transition-colors"
+                    >
+                      {submittingComment ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5" />
+                      )}
+                      <span>{t(lang, 'postComment')}</span>
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="mt-5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5 flex flex-wrap items-center justify-between gap-4">
+                  <p className="text-sm text-stone-600 dark:text-stone-300">{t(lang, 'signInToComment')}</p>
+                  <button
+                    type="button"
+                    onClick={onSignIn}
+                    className="px-4 py-2 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold hover:opacity-90"
+                  >
+                    {t(lang, 'signIn')}
+                  </button>
+                </div>
+              )}
+
+              {/* Live Comments List */}
+              <div className="mt-6 divide-y divide-stone-200 dark:divide-stone-800">
+                {comments.length === 0 ? (
+                  <p className="py-8 text-sm text-stone-500 dark:text-stone-400 text-center">
+                    {t(lang, 'noComments')}
+                  </p>
+                ) : (
+                  comments.map((cmt) => {
+                    const isMine = user?.uid === cmt.authorId;
+                    return (
+                      <div key={cmt.id} className="py-4 flex items-start gap-3">
+                        <div className="w-9 h-9 rounded-full bg-stone-200 dark:bg-stone-800 flex items-center justify-center text-xs font-semibold text-stone-700 dark:text-stone-200 overflow-hidden shrink-0">
+                          {cmt.authorPhoto ? (
+                            <img
+                              src={cmt.authorPhoto}
+                              alt={cmt.authorName}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            cmt.authorName.charAt(0).toUpperCase()
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs">
+                              <span className="font-semibold text-stone-900 dark:text-stone-100">
+                                {cmt.authorName}
+                              </span>
+                              <span className="text-stone-400">·</span>
+                              <span className="text-stone-500 dark:text-stone-400 tabular-nums">
+                                {formatRelativeTime(cmt.createdAt, lang)}
+                              </span>
+                              {cmt.status === 'hidden' && (
+                                <span className="text-amber-700 dark:text-amber-400 font-medium">
+                                  ({lang === 'vi' ? 'Đã ẩn' : 'Hidden'})
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              {canModerate && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleModerateComment(cmt, cmt.status === 'hidden' ? 'approved' : 'hidden')
+                                  }
+                                  className="text-xs text-stone-500 hover:text-stone-900 dark:hover:text-stone-100"
+                                >
+                                  {cmt.status === 'hidden'
+                                    ? lang === 'vi'
+                                      ? 'Hiện'
+                                      : 'Restore'
+                                    : lang === 'vi'
+                                      ? 'Ẩn'
+                                      : 'Hide'}
+                                </button>
+                              )}
+                              {(isMine || canModerate) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteComment(cmt.id)}
+                                  aria-label="Delete comment"
+                                  className="p-1 text-stone-400 hover:text-red-700 dark:hover:text-red-400"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <p className="mt-1.5 text-sm text-stone-700 dark:text-stone-300 leading-relaxed whitespace-pre-wrap break-words">
+                            {cmt.content}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+    </article>
+  );
+};

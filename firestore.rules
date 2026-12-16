@@ -1,0 +1,478 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // Global Hardened Primitives
+    // =========================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'keita2610.vn@gmail.com';
+    }
+
+    function userDocExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function getUserRole(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() &&
+        userDocExists(request.auth.uid) &&
+        getUserRole(request.auth.uid) == 'administrator'
+      );
+    }
+
+    function isEditor() {
+      return isAdmin() || (
+        isVerified() &&
+        userDocExists(request.auth.uid) &&
+        getUserRole(request.auth.uid) == 'editor'
+      );
+    }
+
+    function isAuthor() {
+      return isEditor() || (
+        isVerified() &&
+        userDocExists(request.auth.uid) &&
+        getUserRole(request.auth.uid) == 'author'
+      );
+    }
+
+    function isContributor() {
+      return isAuthor() || (
+        isVerified() &&
+        userDocExists(request.auth.uid) &&
+        getUserRole(request.auth.uid) == 'contributor'
+      );
+    }
+
+    function isValidCategory(cat) {
+      return cat is string && cat in ['thoi-su', 'kinh-doanh', 'cong-nghe', 'the-gioi', 'the-thao', 'van-hoa', 'giao-duc'];
+    }
+
+    function isValidRole(role) {
+      return role is string && role in ['administrator', 'editor', 'author', 'contributor', 'subscriber'];
+    }
+
+    function isValidArticleStatus(st) {
+      return st is string && st in ['draft', 'pending', 'published', 'archived'];
+    }
+
+    function isValidTags(tags) {
+      return tags is list &&
+        tags.size() <= 6 &&
+        (tags.size() == 0 || (tags[0] is string && tags[0].size() >= 1 && tags[0].size() <= 40));
+    }
+
+    // =========================================================
+    // Validation Blueprints (Pillar 2: Anti-Update-Gap)
+    // =========================================================
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'photoURL', 'role', 'preferredLang', 'pushEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'role', 'preferredLang', 'pushEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        isValidRole(data.role) &&
+        data.preferredLang is string && data.preferredLang in ['vi', 'en'] &&
+        data.pushEnabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidArticle(data) {
+      return data.keys().hasAll([
+          'titleVi', 'titleEn', 'summaryVi', 'summaryEn', 'contentVi', 'contentEn',
+          'category', 'sourceName', 'sourceUrl', 'imageUrl', 'tags', 'status',
+          'isBreaking', 'isFeatured', 'aiClassified', 'authorId', 'authorName',
+          'viewsCount', 'publishedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'titleVi', 'titleEn', 'summaryVi', 'summaryEn', 'contentVi', 'contentEn',
+          'category', 'sourceName', 'sourceUrl', 'imageUrl', 'tags', 'status',
+          'isBreaking', 'isFeatured', 'aiClassified', 'authorId', 'authorName',
+          'viewsCount', 'publishedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.titleVi is string && data.titleVi.size() >= 3 && data.titleVi.size() <= 240 &&
+        data.titleEn is string && data.titleEn.size() <= 240 &&
+        data.summaryVi is string && data.summaryVi.size() >= 3 && data.summaryVi.size() <= 1200 &&
+        data.summaryEn is string && data.summaryEn.size() <= 1200 &&
+        data.contentVi is string && data.contentVi.size() >= 10 && data.contentVi.size() <= 30000 &&
+        data.contentEn is string && data.contentEn.size() <= 30000 &&
+        isValidCategory(data.category) &&
+        data.sourceName is string && data.sourceName.size() >= 1 && data.sourceName.size() <= 80 &&
+        data.sourceUrl is string && data.sourceUrl.size() <= 600 &&
+        data.imageUrl is string && data.imageUrl.size() <= 600 &&
+        isValidTags(data.tags) &&
+        isValidArticleStatus(data.status) &&
+        data.isBreaking is bool &&
+        data.isFeatured is bool &&
+        data.aiClassified is bool &&
+        isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.viewsCount is int && data.viewsCount >= 0 &&
+        data.publishedAt is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data, articleId) {
+      return data.keys().hasAll([
+          'articleId', 'authorId', 'authorName', 'authorPhoto', 'content', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'articleId', 'authorId', 'authorName', 'authorPhoto', 'content', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.articleId) &&
+        data.articleId == articleId &&
+        isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.authorPhoto is string && data.authorPhoto.size() <= 500 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 1000 &&
+        data.status is string && data.status in ['approved', 'hidden'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryItem(data, articleId) {
+      return data.keys().hasAll([
+          'articleId', 'titleVi', 'titleEn', 'category', 'sourceName', 'imageUrl',
+          'isBookmarked', 'savedOffline', 'readAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'articleId', 'titleVi', 'titleEn', 'category', 'sourceName', 'imageUrl',
+          'isBookmarked', 'savedOffline', 'readAt', 'updatedAt'
+        ]) &&
+        isValidId(data.articleId) &&
+        data.articleId == articleId &&
+        data.titleVi is string && data.titleVi.size() >= 1 && data.titleVi.size() <= 240 &&
+        data.titleEn is string && data.titleEn.size() <= 240 &&
+        isValidCategory(data.category) &&
+        data.sourceName is string && data.sourceName.size() >= 1 && data.sourceName.size() <= 80 &&
+        data.imageUrl is string && data.imageUrl.size() <= 600 &&
+        data.isBookmarked is bool &&
+        data.savedOffline is bool &&
+        data.readAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSource(data) {
+      return data.keys().hasAll([
+          'name', 'domain', 'rssUrl', 'defaultCategory', 'enabled', 'autoSyncMinutes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'domain', 'rssUrl', 'defaultCategory', 'enabled', 'autoSyncMinutes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.domain is string && data.domain.size() >= 3 && data.domain.size() <= 120 &&
+        data.rssUrl is string && data.rssUrl.size() >= 10 && data.rssUrl.size() <= 500 &&
+        isValidCategory(data.defaultCategory) &&
+        data.enabled is bool &&
+        data.autoSyncMinutes is int && data.autoSyncMinutes >= 5 && data.autoSyncMinutes <= 1440 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdSenseConfig(data) {
+      return data.keys().hasAll([
+          'enabled', 'publisherId', 'testMode', 'topBannerSlot', 'inFeedSlot',
+          'sidebarSlot', 'inArticleSlot', 'inFeedFrequency', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'enabled', 'publisherId', 'testMode', 'topBannerSlot', 'inFeedSlot',
+          'sidebarSlot', 'inArticleSlot', 'inFeedFrequency', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.enabled is bool &&
+        data.publisherId is string && data.publisherId.size() <= 40 &&
+        data.testMode is bool &&
+        data.topBannerSlot is string && data.topBannerSlot.size() <= 40 &&
+        data.inFeedSlot is string && data.inFeedSlot.size() <= 40 &&
+        data.sidebarSlot is string && data.sidebarSlot.size() <= 40 &&
+        data.inArticleSlot is string && data.inArticleSlot.size() <= 40 &&
+        data.inFeedFrequency is int && data.inFeedFrequency >= 2 && data.inFeedFrequency <= 20 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================
+    // Collection: /users/{userId} (PII Isolated + RBAC Protected)
+    // =========================================================
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+        isVerified() &&
+        isValidUser(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (request.auth.uid == userId && incoming().email == request.auth.token.email && (
+            incoming().role == 'subscriber' ||
+            (isBootstrappedAdmin() && incoming().role == 'administrator')
+          )) ||
+          isAdmin()
+        );
+
+      allow update: if isValidId(userId) &&
+        isVerified() &&
+        isValidUser(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Admin changes user role or settings
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'photoURL', 'preferredLang', 'pushEnabled', 'updatedAt'])) ||
+          // Action 2: Owner updates personal preferences (cannot touch role)
+          (isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'preferredLang', 'pushEnabled', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Subcollection: /users/{userId}/history/{articleId}
+      match /history/{articleId} {
+        allow get: if isValidId(userId) && isValidId(articleId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(articleId) &&
+          isOwner(userId) &&
+          isValidHistoryItem(incoming(), articleId) &&
+          incoming().readAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId) && isValidId(articleId) &&
+          isOwner(userId) &&
+          isValidHistoryItem(incoming(), articleId) &&
+          incoming().articleId == existing().articleId &&
+          (incoming().readAt == existing().readAt || incoming().readAt == request.time) &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'titleVi', 'titleEn', 'category', 'sourceName', 'imageUrl',
+            'isBookmarked', 'savedOffline', 'readAt', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(articleId) && isOwner(userId);
+      }
+    }
+
+    // =========================================================
+    // Collection: /articles/{articleId} (WordPress Role Hierarchy)
+    // =========================================================
+
+    match /articles/{articleId} {
+      allow get: if isValidId(articleId) && (
+        (resource != null && existing().status == 'published') ||
+        isEditor() ||
+        (resource != null && isVerified() && existing().authorId == request.auth.uid)
+      );
+
+      allow list: if (
+        existing().status == 'published' ||
+        isEditor() ||
+        (isVerified() && existing().authorId == request.auth.uid)
+      );
+
+      allow create: if isValidId(articleId) &&
+        isVerified() &&
+        isValidArticle(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().viewsCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isEditor() ||
+          (isAuthor() && incoming().status in ['draft', 'pending', 'published']) ||
+          (isContributor() && incoming().status in ['draft', 'pending'] && incoming().isBreaking == false && incoming().isFeatured == false)
+        );
+
+      allow update: if isValidId(articleId) &&
+        isVerified() &&
+        isValidArticle(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Editor/Admin full editorial moderation & publishing
+          (isEditor() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'titleVi', 'titleEn', 'summaryVi', 'summaryEn', 'contentVi', 'contentEn',
+            'category', 'sourceName', 'sourceUrl', 'imageUrl', 'tags', 'status',
+            'isBreaking', 'isFeatured', 'aiClassified', 'authorName', 'publishedAt', 'updatedAt'
+          ])) ||
+          // Action 2: Author updates own non-archived article
+          (isAuthor() &&
+            existing().authorId == request.auth.uid &&
+            existing().status != 'archived' &&
+            incoming().status in ['draft', 'pending', 'published'] &&
+            incoming().isBreaking == existing().isBreaking &&
+            incoming().isFeatured == existing().isFeatured &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'titleVi', 'titleEn', 'summaryVi', 'summaryEn', 'contentVi', 'contentEn',
+              'category', 'sourceName', 'sourceUrl', 'imageUrl', 'tags', 'status',
+              'aiClassified', 'publishedAt', 'updatedAt'
+            ])) ||
+          // Action 3: Contributor edits own draft/pending article only (cannot publish)
+          (isContributor() &&
+            existing().authorId == request.auth.uid &&
+            existing().status in ['draft', 'pending'] &&
+            incoming().status in ['draft', 'pending'] &&
+            incoming().isBreaking == false &&
+            incoming().isFeatured == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'titleVi', 'titleEn', 'summaryVi', 'summaryEn', 'contentVi', 'contentEn',
+              'category', 'sourceName', 'sourceUrl', 'imageUrl', 'tags', 'status', 'updatedAt'
+            ])) ||
+          // Action 4: Verified reader increments view counter by exactly 1 on published article
+          (existing().status == 'published' &&
+            incoming().viewsCount == existing().viewsCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(articleId) && (
+        isEditor() ||
+        (isAuthor() && existing().authorId == request.auth.uid && existing().status != 'archived')
+      );
+
+      // Subcollection: /articles/{articleId}/comments/{commentId} (Master Gate)
+      match /comments/{commentId} {
+        allow get: if isValidId(articleId) && isValidId(commentId) && (
+          (resource != null && existing().status == 'approved') ||
+          isEditor() ||
+          (resource != null && isVerified() && existing().authorId == request.auth.uid)
+        );
+
+        allow list: if isValidId(articleId) && (
+          existing().status == 'approved' ||
+          isEditor()
+        );
+
+        allow create: if isValidId(articleId) && isValidId(commentId) &&
+          isVerified() &&
+          isValidComment(incoming(), articleId) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().status == 'approved' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/articles/$(articleId)) &&
+          get(/databases/$(database)/documents/articles/$(articleId)).data.status == 'published';
+
+        allow update: if isValidId(articleId) && isValidId(commentId) &&
+          isVerified() &&
+          isValidComment(incoming(), articleId) &&
+          incoming().articleId == existing().articleId &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            // Action 1: Editor/Admin moderates comment status
+            (isEditor() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            // Action 2: Author edits own approved comment text
+            (existing().authorId == request.auth.uid &&
+              existing().status == 'approved' &&
+              incoming().status == 'approved' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedAt']))
+          );
+
+        allow delete: if isValidId(articleId) && isValidId(commentId) && (
+          isEditor() ||
+          (isVerified() && existing().authorId == request.auth.uid)
+        );
+      }
+    }
+
+    // =========================================================
+    // Collection: /sources/{sourceId} (Vietnamese Press RSS Sources)
+    // =========================================================
+
+    match /sources/{sourceId} {
+      allow get: if isValidId(sourceId);
+      allow list: if existing().enabled == true || isEditor();
+
+      allow create: if isValidId(sourceId) &&
+        isEditor() &&
+        isValidSource(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(sourceId) &&
+        isEditor() &&
+        isValidSource(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'domain', 'rssUrl', 'defaultCategory', 'enabled', 'autoSyncMinutes', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(sourceId) && isAdmin();
+    }
+
+    // =========================================================
+    // Collection: /settings/{settingId} (Google AdSense Config)
+    // =========================================================
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'adsense';
+      allow list: if isAdmin();
+
+      allow create: if isValidId(settingId) &&
+        settingId == 'adsense' &&
+        isAdmin() &&
+        isValidAdSenseConfig(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(settingId) &&
+        settingId == 'adsense' &&
+        isAdmin() &&
+        isValidAdSenseConfig(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'enabled', 'publisherId', 'testMode', 'topBannerSlot', 'inFeedSlot',
+          'sidebarSlot', 'inArticleSlot', 'inFeedFrequency', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+  }
+}

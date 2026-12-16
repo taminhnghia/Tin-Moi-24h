@@ -1,0 +1,389 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered user profile and WordPress-style CMS role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["administrator", "editor", "author", "contributor", "subscriber"]
+        },
+        "preferredLang": {
+          "type": "string",
+          "enum": ["vi", "en"]
+        },
+        "pushEnabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "preferredLang", "pushEnabled", "createdAt", "updatedAt"]
+    },
+    "Article": {
+      "title": "Article",
+      "description": "Aggregated or editorially authored bilingual Vietnamese/English news article.",
+      "type": "object",
+      "properties": {
+        "titleVi": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 240
+        },
+        "titleEn": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "summaryVi": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 1200
+        },
+        "summaryEn": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "contentVi": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 30000
+        },
+        "contentEn": {
+          "type": "string",
+          "maxLength": 30000
+        },
+        "category": {
+          "type": "string",
+          "enum": ["thoi-su", "kinh-doanh", "cong-nghe", "the-gioi", "the-thao", "van-hoa", "giao-duc"]
+        },
+        "sourceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "sourceUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 6 short topic tags."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "pending", "published", "archived"]
+        },
+        "isBreaking": {
+          "type": "boolean"
+        },
+        "isFeatured": {
+          "type": "boolean"
+        },
+        "aiClassified": {
+          "type": "boolean"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "viewsCount": {
+          "type": "integer"
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "titleVi",
+        "titleEn",
+        "summaryVi",
+        "summaryEn",
+        "contentVi",
+        "contentEn",
+        "category",
+        "sourceName",
+        "sourceUrl",
+        "imageUrl",
+        "tags",
+        "status",
+        "isBreaking",
+        "isFeatured",
+        "aiClassified",
+        "authorId",
+        "authorName",
+        "viewsCount",
+        "publishedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Real-time reader comment attached to a published article.",
+      "type": "object",
+      "properties": {
+        "articleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorPhoto": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["approved", "hidden"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["articleId", "authorId", "authorName", "authorPhoto", "content", "status", "createdAt", "updatedAt"]
+    },
+    "ReadingHistoryItem": {
+      "title": "ReadingHistoryItem",
+      "description": "Per-user reading history, bookmark, and offline saved state.",
+      "type": "object",
+      "properties": {
+        "articleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "titleVi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "titleEn": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "category": {
+          "type": "string",
+          "enum": ["thoi-su", "kinh-doanh", "cong-nghe", "the-gioi", "the-thao", "van-hoa", "giao-duc"]
+        },
+        "sourceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "isBookmarked": {
+          "type": "boolean"
+        },
+        "savedOffline": {
+          "type": "boolean"
+        },
+        "readAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["articleId", "titleVi", "titleEn", "category", "sourceName", "imageUrl", "isBookmarked", "savedOffline", "readAt", "updatedAt"]
+    },
+    "NewsSource": {
+      "title": "NewsSource",
+      "description": "Vietnamese newspaper RSS source configured for automatic aggregation.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "domain": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "rssUrl": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 500
+        },
+        "defaultCategory": {
+          "type": "string",
+          "enum": ["thoi-su", "kinh-doanh", "cong-nghe", "the-gioi", "the-thao", "van-hoa", "giao-duc"]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "autoSyncMinutes": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "domain", "rssUrl", "defaultCategory", "enabled", "autoSyncMinutes", "createdAt", "updatedAt"]
+    },
+    "AdSenseConfig": {
+      "title": "AdSenseConfig",
+      "description": "Google AdSense monetization settings and ad unit placement slots.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "publisherId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "testMode": {
+          "type": "boolean"
+        },
+        "topBannerSlot": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "inFeedSlot": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "sidebarSlot": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "inArticleSlot": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "inFeedFrequency": {
+          "type": "integer"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "enabled",
+        "publisherId",
+        "testMode",
+        "topBannerSlot",
+        "inFeedSlot",
+        "sidebarSlot",
+        "inArticleSlot",
+        "inFeedFrequency",
+        "updatedBy",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user profiles and WordPress CMS role assignments."
+    },
+    "/users/{userId}/history/{articleId}": {
+      "schema": { "$ref": "#/entities/ReadingHistoryItem" },
+      "description": "User-isolated reading history, bookmarks, and offline saved flags."
+    },
+    "/articles/{articleId}": {
+      "schema": { "$ref": "#/entities/Article" },
+      "description": "Curated and AI-classified Vietnamese/English news articles."
+    },
+    "/articles/{articleId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Real-time reader comments bound to published articles."
+    },
+    "/sources/{sourceId}": {
+      "schema": { "$ref": "#/entities/NewsSource" },
+      "description": "Managed Vietnamese press RSS sources for automated news aggregation."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AdSenseConfig" },
+      "description": "Global site monetization and Google AdSense slot configurations."
+    }
+  }
+}
