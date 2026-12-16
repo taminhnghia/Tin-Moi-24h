@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Banknote,
   CheckCircle2,
   DollarSign,
   Edit3,
@@ -43,6 +44,7 @@ import {
 } from '../types';
 import { t } from '../lib/i18n';
 import { AdSenseSlot } from './AdSenseSlot';
+import { ContributorRoyaltyPanel } from './ContributorRoyaltyPanel';
 
 interface AdminCMSProps {
   lang: Lang;
@@ -56,7 +58,7 @@ interface AdminCMSProps {
   onSyncLiveRss: () => Promise<void>;
 }
 
-type CmsTab = 'posts' | 'sources' | 'users' | 'adsense';
+type CmsTab = 'posts' | 'royalties' | 'sources' | 'users' | 'adsense';
 
 const ALL_ROLES: UserRole[] = ['super_admin', 'administrator', 'editor', 'author', 'contributor', 'subscriber'];
 
@@ -486,6 +488,22 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
     }
   };
 
+  const handleQuickApproveArticle = async (art: NewsArticle) => {
+    if (!roleMeta.canModerateAll) return;
+    const path = `articles/${art.id}`;
+    try {
+      await updateDoc(doc(db, 'articles', art.id), {
+        status: 'published',
+        publishedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await onRefreshCmsArticles();
+      notify(`Đã duyệt và xuất bản bài "${art.titleVi.slice(0, 48)}..." — bạn có thể tính nhuận bút trong mục CTV & Nhuận bút.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  };
+
   const handleImportLiveRssToCms = async () => {
     if (!roleMeta.canPublish || liveRssArticles.length === 0) return;
     setImportingRss(true);
@@ -708,6 +726,19 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
               <FileText className="w-4 h-4 shrink-0" />
               <span>{t(lang, 'cmsPosts')}</span>
               <span className="ml-auto font-mono text-xs opacity-75 tabular-nums">{filteredPosts.length}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('royalties')}
+              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'royalties'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                  : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+              }`}
+            >
+              <Banknote className="w-4 h-4 shrink-0" />
+              <span>{lang === 'vi' ? 'CTV & Nhuận bút' : 'Paid Contributors'}</span>
             </button>
 
             {roleMeta.canModerateAll && (
@@ -948,7 +979,17 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                             {art.viewsCount.toLocaleString()}
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-2">
+                            <div className="inline-flex items-center gap-1.5">
+                              {roleMeta.canModerateAll && art.status === 'pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickApproveArticle(art)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>{lang === 'vi' ? 'Duyệt đăng' : 'Approve'}</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => openEditPostModal(art)}
@@ -976,6 +1017,17 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                 </table>
               </div>
             </div>
+          )}
+
+          {/* TAB 1.5: PAID EDITORIAL CONTRIBUTORS & ROYALTIES */}
+          {activeTab === 'royalties' && (
+            <ContributorRoyaltyPanel
+              lang={lang}
+              user={user}
+              cmsArticles={cmsArticles}
+              onNotify={notify}
+              onError={(msg) => setErrorMessage(msg)}
+            />
           )}
 
           {/* TAB 2: RSS SOURCES MANAGER */}

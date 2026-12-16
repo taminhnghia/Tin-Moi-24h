@@ -121,6 +121,19 @@ service cloud.firestore {
       return st is string && st in ['draft', 'pending', 'published', 'archived'];
     }
 
+    function isValidRoyaltyTier(tier) {
+      return tier is string && tier in [
+        'quick_news',
+        'feature_analysis',
+        'bilingual_translation',
+        'exclusive_report'
+      ];
+    }
+
+    function isValidPayoutStatus(st) {
+      return st is string && st in ['pending', 'approved', 'paid', 'rejected'];
+    }
+
     function isValidTags(tags) {
       return tags is list &&
         tags.size() <= 6 &&
@@ -147,6 +160,21 @@ service cloud.firestore {
         data.preferredLang is string && data.preferredLang in ['vi', 'en'] &&
         data.pushEnabled is bool &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBankProfile(data) {
+      return data.keys().hasAll([
+          'bankName', 'bankAccountNumber', 'bankAccountHolder', 'momoPhone', 'taxCode', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'bankName', 'bankAccountNumber', 'bankAccountHolder', 'momoPhone', 'taxCode', 'updatedAt'
+        ]) &&
+        data.bankName is string && data.bankName.size() <= 80 &&
+        data.bankAccountNumber is string && data.bankAccountNumber.size() <= 40 &&
+        data.bankAccountHolder is string && data.bankAccountHolder.size() <= 100 &&
+        data.momoPhone is string && data.momoPhone.size() <= 20 &&
+        data.taxCode is string && data.taxCode.size() <= 30 &&
         data.updatedAt is timestamp;
     }
 
@@ -264,6 +292,61 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidRoyaltyConfig(data) {
+      return data.keys().hasAll([
+          'enabled', 'quickNewsRateVnd', 'featureAnalysisRateVnd',
+          'bilingualBonusVnd', 'exclusiveReportRateVnd', 'minWordsForBonus',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'enabled', 'quickNewsRateVnd', 'featureAnalysisRateVnd',
+          'bilingualBonusVnd', 'exclusiveReportRateVnd', 'minWordsForBonus',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.enabled is bool &&
+        data.quickNewsRateVnd is int && data.quickNewsRateVnd >= 0 && data.quickNewsRateVnd <= 50000000 &&
+        data.featureAnalysisRateVnd is int && data.featureAnalysisRateVnd >= 0 && data.featureAnalysisRateVnd <= 50000000 &&
+        data.bilingualBonusVnd is int && data.bilingualBonusVnd >= 0 && data.bilingualBonusVnd <= 50000000 &&
+        data.exclusiveReportRateVnd is int && data.exclusiveReportRateVnd >= 0 && data.exclusiveReportRateVnd <= 50000000 &&
+        data.minWordsForBonus is int && data.minWordsForBonus >= 100 && data.minWordsForBonus <= 10000 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayout(data) {
+      return data.keys().hasAll([
+          'articleId', 'articleTitle', 'contributorId', 'contributorName', 'contributorEmail',
+          'tier', 'wordCount', 'baseAmountVnd', 'bonusAmountVnd', 'totalAmountVnd',
+          'status', 'bankName', 'bankAccountNumber', 'bankAccountHolder',
+          'paymentNote', 'approvedBy', 'paidBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'articleId', 'articleTitle', 'contributorId', 'contributorName', 'contributorEmail',
+          'tier', 'wordCount', 'baseAmountVnd', 'bonusAmountVnd', 'totalAmountVnd',
+          'status', 'bankName', 'bankAccountNumber', 'bankAccountHolder',
+          'paymentNote', 'approvedBy', 'paidBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.articleId) &&
+        data.articleTitle is string && data.articleTitle.size() >= 1 && data.articleTitle.size() <= 240 &&
+        isValidId(data.contributorId) &&
+        data.contributorName is string && data.contributorName.size() >= 1 && data.contributorName.size() <= 100 &&
+        data.contributorEmail is string && data.contributorEmail.size() >= 3 && data.contributorEmail.size() <= 254 &&
+        isValidRoyaltyTier(data.tier) &&
+        data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 50000 &&
+        data.baseAmountVnd is int && data.baseAmountVnd >= 0 && data.baseAmountVnd <= 50000000 &&
+        data.bonusAmountVnd is int && data.bonusAmountVnd >= 0 && data.bonusAmountVnd <= 50000000 &&
+        data.totalAmountVnd is int && data.totalAmountVnd == data.baseAmountVnd + data.bonusAmountVnd &&
+        isValidPayoutStatus(data.status) &&
+        data.bankName is string && data.bankName.size() <= 80 &&
+        data.bankAccountNumber is string && data.bankAccountNumber.size() <= 40 &&
+        data.bankAccountHolder is string && data.bankAccountHolder.size() <= 100 &&
+        data.paymentNote is string && data.paymentNote.size() <= 300 &&
+        data.approvedBy is string && data.approvedBy.size() <= 128 &&
+        data.paidBy is string && data.paidBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================
     // Collection: /users/{userId} (PII Isolated + Super Admin Protected)
     // =========================================================
@@ -292,7 +375,7 @@ service cloud.firestore {
         incoming().email == existing().email &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Action 1: Super Admin can manage any user role (including promoting/demoting super_admin)
+          // Action 1: Super Admin (including bootstrapped emails) can manage any user role
           (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'photoURL', 'preferredLang', 'pushEnabled', 'updatedAt'])) ||
           // Action 2: Administrator can manage non-super_admin users and cannot assign super_admin
           (isAdmin() &&
@@ -331,6 +414,30 @@ service cloud.firestore {
           ]);
 
         allow delete: if isValidId(userId) && isValidId(articleId) && isOwner(userId);
+      }
+
+      // Subcollection: /users/{userId}/payoutProfile/{profileId} (PII-isolated banking info)
+      match /payoutProfile/{profileId} {
+        allow get: if isValidId(userId) && isValidId(profileId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+        allow create: if isValidId(userId) && isValidId(profileId) &&
+          profileId == 'default' &&
+          isOwner(userId) &&
+          isValidBankProfile(incoming()) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId) && isValidId(profileId) &&
+          profileId == 'default' &&
+          isOwner(userId) &&
+          isValidBankProfile(incoming()) &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'bankName', 'bankAccountNumber', 'bankAccountHolder', 'momoPhone', 'taxCode', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(profileId) && isOwner(userId);
       }
     }
 
@@ -456,6 +563,77 @@ service cloud.firestore {
     }
 
     // =========================================================
+    // Collection: /payouts/{payoutId} (Contributor Royalties Ledger)
+    // =========================================================
+
+    match /payouts/{payoutId} {
+      allow get: if isValidId(payoutId) && (
+        isEditor() ||
+        (resource != null && isVerified() && existing().contributorId == request.auth.uid)
+      );
+
+      allow list: if (
+        isEditor() ||
+        (isVerified() && existing().contributorId == request.auth.uid)
+      );
+
+      allow create: if isValidId(payoutId) &&
+        isVerified() &&
+        isValidPayout(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/articles/$(incoming().articleId)) && (
+          // Action 1: Contributor/Author submits a pending royalty claim for their own article
+          (isContributor() &&
+            incoming().contributorId == request.auth.uid &&
+            incoming().status == 'pending' &&
+            incoming().approvedBy == '' &&
+            incoming().paidBy == '' &&
+            get(/databases/$(database)/documents/articles/$(incoming().articleId)).data.authorId == request.auth.uid) ||
+          // Action 2: Editor/Admin creates a pending or approved royalty voucher for a contributor article
+          (isEditor() &&
+            incoming().status in ['pending', 'approved'] &&
+            incoming().paidBy == '' &&
+            (incoming().status == 'pending' || incoming().approvedBy == request.auth.uid) &&
+            exists(/databases/$(database)/documents/users/$(incoming().contributorId)))
+        );
+
+      allow update: if isValidId(payoutId) &&
+        isVerified() &&
+        isValidPayout(incoming()) &&
+        incoming().articleId == existing().articleId &&
+        incoming().contributorId == existing().contributorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Admin/SuperAdmin approves, settles payment (paid), rejects, or adjusts amounts
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'tier', 'baseAmountVnd', 'bonusAmountVnd', 'totalAmountVnd',
+            'status', 'bankName', 'bankAccountNumber', 'bankAccountHolder',
+            'paymentNote', 'approvedBy', 'paidBy', 'updatedAt'
+          ])) ||
+          // Action 2: Editor reviews pending vouchers (approve/reject & adjust royalty, cannot mark paid)
+          (isEditor() &&
+            existing().status == 'pending' &&
+            incoming().status in ['pending', 'approved', 'rejected'] &&
+            incoming().paidBy == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'tier', 'baseAmountVnd', 'bonusAmountVnd', 'totalAmountVnd',
+              'status', 'paymentNote', 'approvedBy', 'updatedAt'
+            ])) ||
+          // Action 3: Contributor updates own bank payout details while still pending
+          (isContributor() &&
+            existing().contributorId == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'bankName', 'bankAccountNumber', 'bankAccountHolder', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isValidId(payoutId) && isSuperAdmin();
+    }
+
+    // =========================================================
     // Collection: /sources/{sourceId} (Vietnamese Press RSS Sources)
     // =========================================================
 
@@ -482,30 +660,42 @@ service cloud.firestore {
     }
 
     // =========================================================
-    // Collection: /settings/{settingId} (Google AdSense Config)
+    // Collection: /settings/{settingId} (Google AdSense & Royalty Schedule)
     // =========================================================
 
     match /settings/{settingId} {
-      allow get: if isValidId(settingId) && settingId == 'adsense';
+      allow get: if isValidId(settingId) && (
+        settingId == 'adsense' ||
+        (settingId == 'royalty' && isContributor())
+      );
       allow list: if isAdmin();
 
       allow create: if isValidId(settingId) &&
-        settingId == 'adsense' &&
         isAdmin() &&
-        isValidAdSenseConfig(incoming()) &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          (settingId == 'adsense' && isValidAdSenseConfig(incoming())) ||
+          (settingId == 'royalty' && isValidRoyaltyConfig(incoming()))
+        );
 
       allow update: if isValidId(settingId) &&
-        settingId == 'adsense' &&
         isAdmin() &&
-        isValidAdSenseConfig(incoming()) &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'enabled', 'publisherId', 'testMode', 'topBannerSlot', 'inFeedSlot',
-          'sidebarSlot', 'inArticleSlot', 'inFeedFrequency', 'updatedBy', 'updatedAt'
-        ]);
+        incoming().updatedAt == request.time && (
+          (settingId == 'adsense' &&
+            isValidAdSenseConfig(incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'enabled', 'publisherId', 'testMode', 'topBannerSlot', 'inFeedSlot',
+              'sidebarSlot', 'inArticleSlot', 'inFeedFrequency', 'updatedBy', 'updatedAt'
+            ])) ||
+          (settingId == 'royalty' &&
+            isValidRoyaltyConfig(incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'enabled', 'quickNewsRateVnd', 'featureAnalysisRateVnd',
+              'bilingualBonusVnd', 'exclusiveReportRateVnd', 'minWordsForBonus',
+              'updatedBy', 'updatedAt'
+            ]))
+        );
 
       allow delete: if false;
     }

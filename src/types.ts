@@ -237,3 +237,93 @@ export const SUPER_ADMIN_EMAILS = [
   'taminhnghia.com@gmail.com',
   'keita2610.vn@gmail.com',
 ];
+
+export type RoyaltyTier =
+  | 'quick_news'
+  | 'feature_analysis'
+  | 'bilingual_translation'
+  | 'exclusive_report';
+
+export type PayoutStatus = 'pending' | 'approved' | 'paid' | 'rejected';
+
+export interface ContributorBankProfile {
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountHolder: string;
+  momoPhone: string;
+  taxCode: string;
+  updatedAt?: string;
+}
+
+export interface ContributorPayout {
+  id: string;
+  articleId: string;
+  articleTitle: string;
+  contributorId: string;
+  contributorName: string;
+  contributorEmail: string;
+  tier: RoyaltyTier;
+  wordCount: number;
+  baseAmountVnd: number;
+  bonusAmountVnd: number;
+  totalAmountVnd: number;
+  status: PayoutStatus;
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountHolder: string;
+  paymentNote: string;
+  approvedBy: string;
+  paidBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RoyaltySettings {
+  enabled: boolean;
+  quickNewsRateVnd: number;
+  featureAnalysisRateVnd: number;
+  bilingualBonusVnd: number;
+  exclusiveReportRateVnd: number;
+  minWordsForBonus: number;
+  updatedBy?: string;
+}
+
+export const DEFAULT_ROYALTY_SETTINGS: RoyaltySettings = {
+  enabled: true,
+  quickNewsRateVnd: 150000,
+  featureAnalysisRateVnd: 450000,
+  bilingualBonusVnd: 150000,
+  exclusiveReportRateVnd: 800000,
+  minWordsForBonus: 600,
+};
+
+export const ROYALTY_TIER_META: Record<
+  RoyaltyTier,
+  { labelVi: string; labelEn: string; descVi: string; descEn: string }
+> = {
+  quick_news: {
+    labelVi: 'Tin nhanh thời sự',
+    labelEn: 'Quick News Dispatch',
+    descVi: 'Tin cập nhật ngắn gọn 250–500 chữ',
+    descEn: 'Concise breaking dispatch (250–500 words)',
+  },
+  feature_analysis: {
+    labelVi: 'Bài phân tích chuyên sâu',
+    labelEn: 'In-Depth Analysis',
+    descVi: 'Bài biên tập phân tích đa chiều >= 600 chữ',
+    descEn: 'Multi-angle editorial feature (>= 600 words)',
+  },
+  bilingual_translation: {
+    labelVi: 'Bài biên dịch song ngữ VI/EN',
+    labelEn: 'Bilingual VI/EN Edition',
+    descVi: 'Bài viết đầy đủ kèm bản dịch tiếng Anh chuẩn báo chí',
+    descEn: 'Full article with editorial-grade English translation',
+  },
+  exclusive_report: {
+    labelVi: 'Phóng sự / Tin độc quyền',
+    labelEn: 'Exclusive Reportage',
+    descVi: 'Tuyến bài điều tra, phỏng vấn độc quyền tòa soạn',
+    descEn: 'Original investigative or exclusive interview piece',
+  },
+};
+

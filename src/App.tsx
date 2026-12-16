@@ -174,20 +174,10 @@ export default function App() {
     };
   }, []);
 
-  // Load CMS articles from Firestore
+  // Load CMS articles from Firestore (including Contributor/Author own drafts & pending posts)
   const fetchCmsArticles = useCallback(async (profile?: UserProfile | null) => {
     try {
-      const isEditor = profile ? ROLE_META[profile.role].canModerateAll : false;
-      const q = isEditor
-        ? query(collection(db, 'articles'), orderBy('publishedAt', 'desc'), limit(40))
-        : query(
-            collection(db, 'articles'),
-            where('status', '==', 'published'),
-            orderBy('publishedAt', 'desc'),
-            limit(30)
-          );
-      const snap = await getDocs(q);
-      const list: NewsArticle[] = snap.docs.map((d) => {
+      const mapDoc = (d: { id: string; data: () => Record<string, unknown> }): NewsArticle => {
         const data = d.data();
         const pubIso =
           data.publishedAt instanceof Timestamp
@@ -216,7 +206,40 @@ export default function App() {
           publishedAt: pubIso,
           origin: 'cms',
         };
-      });
+      };
+
+      const isEditor = profile ? ROLE_META[profile.role].canModerateAll : false;
+      const q = isEditor
+        ? query(collection(db, 'articles'), orderBy('publishedAt', 'desc'), limit(60))
+        : query(
+            collection(db, 'articles'),
+            where('status', '==', 'published'),
+            orderBy('publishedAt', 'desc'),
+            limit(40)
+          );
+      const snap = await getDocs(q);
+      const mergedMap = new Map<string, NewsArticle>();
+      for (const d of snap.docs) {
+        mergedMap.set(d.id, mapDoc(d));
+      }
+
+      // Also fetch Contributor / Author own drafts & pending submissions
+      if (profile && !isEditor && ROLE_META[profile.role].canAccessCMS) {
+        try {
+          const ownSnap = await getDocs(
+            query(collection(db, 'articles'), where('authorId', '==', profile.uid), limit(40))
+          );
+          for (const d of ownSnap.docs) {
+            mergedMap.set(d.id, mapDoc(d));
+          }
+        } catch (ownErr) {
+          console.warn('Own drafts load note:', ownErr instanceof Error ? ownErr.message : ownErr);
+        }
+      }
+
+      const list = Array.from(mergedMap.values()).sort(
+        (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
+      );
       setCmsArticles(list);
     } catch (err) {
       console.warn('CMS articles load note:', err instanceof Error ? err.message : err);
@@ -237,23 +260,39 @@ export default function App() {
       let resolvedProfile: UserProfile | null = null;
       try {
         const existingSnap = await getDoc(userRef);
+        const isBootstrappedSuperAdmin =
+          Boolean(fbUser.emailVerified && fbUser.email) &&
+          SUPER_ADMIN_EMAILS.some((e) => e.toLowerCase() === fbUser.email!.toLowerCase());
+
         if (existingSnap.exists()) {
           const data = existingSnap.data();
+          let resolvedRole: UserRole = (data.role as UserRole) || 'subscriber';
+
+          // Automatically upgrade existing accounts in SUPER_ADMIN_EMAILS to super_admin
+          if (isBootstrappedSuperAdmin && resolvedRole !== 'super_admin') {
+            try {
+              await updateDoc(userRef, {
+                role: 'super_admin',
+                updatedAt: serverTimestamp(),
+              });
+              resolvedRole = 'super_admin';
+            } catch (upgradeErr) {
+              console.warn('Super Admin auto-upgrade retry note:', upgradeErr);
+              resolvedRole = 'super_admin';
+            }
+          }
+
           resolvedProfile = {
             uid: fbUser.uid,
             email: String(data.email || fbUser.email || ''),
             displayName: String(data.displayName || fbUser.displayName || 'Độc giả'),
             photoURL: String(data.photoURL || fbUser.photoURL || ''),
-            role: (data.role as UserRole) || 'subscriber',
+            role: resolvedRole,
             preferredLang: data.preferredLang === 'en' ? 'en' : 'vi',
             pushEnabled: Boolean(data.pushEnabled),
           };
         } else if (fbUser.emailVerified && fbUser.email) {
-          const initialRole: UserRole = SUPER_ADMIN_EMAILS.some(
-            (e) => e.toLowerCase() === fbUser.email!.toLowerCase()
-          )
-            ? 'super_admin'
-            : 'subscriber';
+          const initialRole: UserRole = isBootstrappedSuperAdmin ? 'super_admin' : 'subscriber';
           const newDoc = {
             uid: fbUser.uid,
             email: fbUser.email.slice(0, 254),
@@ -329,6 +368,12 @@ export default function App() {
       setFeedError(null);
       try {
         const res = await fetch(`/api/news/live${force ? '?force=1' : ''}`);
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          throw new Error(
+            'API tin tức chưa sẵn sàng trên máy chủ triển khai. Vui lòng redeploy kèm cấu hình /api serverless.'
+          );
+        }
         const data = await res.json();
         if (!res.ok) {
           throw new Error(data.error || 'Không thể tải nguồn tin RSS.');
@@ -1071,6 +1116,7 @@ export default function App() {
         {selectedArticle ? (
           <ArticleReader
             article={selectedArticle}
+            allArticles={mergedArticles}
             lang={lang}
             onToggleLang={toggleLang}
             user={userProfile}
@@ -1078,6 +1124,24 @@ export default function App() {
             onSignIn={handleSignIn}
             onClose={() => {
               setSelectedArticle(null);
+              const url = new URL(window.location.href);
+              url.searchParams.delete('article');
+              window.history.replaceState({}, '', url.toString());
+            }}
+            onSelectArticle={handleOpenArticle}
+            onSelectCategory={(cat) => {
+              setSelectedArticle(null);
+              setActiveView('home');
+              setSelectedCategory(cat);
+              const url = new URL(window.location.href);
+              url.searchParams.delete('article');
+              window.history.replaceState({}, '', url.toString());
+            }}
+            onSearchTag={(tag) => {
+              setSelectedArticle(null);
+              setActiveView('home');
+              setSelectedCategory('all');
+              setSearchQuery(tag);
               const url = new URL(window.location.href);
               url.searchParams.delete('article');
               window.history.replaceState({}, '', url.toString());

@@ -397,6 +397,72 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "ContributorBankProfile": {
+      "title": "ContributorBankProfile",
+      "description": "PII-isolated bank and e-wallet details for paying editorial contributor royalties.",
+      "type": "object",
+      "properties": {
+        "bankName": { "type": "string", "maxLength": 80 },
+        "bankAccountNumber": { "type": "string", "maxLength": 40 },
+        "bankAccountHolder": { "type": "string", "maxLength": 100 },
+        "momoPhone": { "type": "string", "maxLength": 20 },
+        "taxCode": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bankName", "bankAccountNumber", "bankAccountHolder", "momoPhone", "taxCode", "updatedAt"]
+    },
+    "ContributorPayout": {
+      "title": "ContributorPayout",
+      "description": "Editorial contributor royalty voucher tracking approval and payout settlement in VND.",
+      "type": "object",
+      "properties": {
+        "articleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleTitle": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "contributorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contributorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "contributorEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "tier": { "type": "string", "enum": ["quick_news", "feature_analysis", "bilingual_translation", "exclusive_report"] },
+        "wordCount": { "type": "integer" },
+        "baseAmountVnd": { "type": "integer" },
+        "bonusAmountVnd": { "type": "integer" },
+        "totalAmountVnd": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "approved", "paid", "rejected"] },
+        "bankName": { "type": "string", "maxLength": 80 },
+        "bankAccountNumber": { "type": "string", "maxLength": 40 },
+        "bankAccountHolder": { "type": "string", "maxLength": 100 },
+        "paymentNote": { "type": "string", "maxLength": 300 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "paidBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "articleId", "articleTitle", "contributorId", "contributorName", "contributorEmail",
+        "tier", "wordCount", "baseAmountVnd", "bonusAmountVnd", "totalAmountVnd",
+        "status", "bankName", "bankAccountNumber", "bankAccountHolder",
+        "paymentNote", "approvedBy", "paidBy", "createdAt", "updatedAt"
+      ]
+    },
+    "RoyaltyConfig": {
+      "title": "RoyaltyConfig",
+      "description": "Default Vietnamese editorial royalty fee schedule configured by newsroom admins.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "quickNewsRateVnd": { "type": "integer" },
+        "featureAnalysisRateVnd": { "type": "integer" },
+        "bilingualBonusVnd": { "type": "integer" },
+        "exclusiveReportRateVnd": { "type": "integer" },
+        "minWordsForBonus": { "type": "integer" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "enabled", "quickNewsRateVnd", "featureAnalysisRateVnd",
+        "bilingualBonusVnd", "exclusiveReportRateVnd", "minWordsForBonus",
+        "updatedBy", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -407,6 +473,10 @@
     "/users/{userId}/history/{articleId}": {
       "schema": { "$ref": "#/entities/ReadingHistoryItem" },
       "description": "User-isolated reading history, bookmarks, and offline saved flags."
+    },
+    "/users/{userId}/payoutProfile/{profileId}": {
+      "schema": { "$ref": "#/entities/ContributorBankProfile" },
+      "description": "PII-isolated bank and MoMo payout profile for editorial contributors."
     },
     "/articles/{articleId}": {
       "schema": { "$ref": "#/entities/Article" },
@@ -420,9 +490,13 @@
       "schema": { "$ref": "#/entities/NewsSource" },
       "description": "Managed Vietnamese press RSS sources for automated news aggregation."
     },
+    "/payouts/{payoutId}": {
+      "schema": { "$ref": "#/entities/ContributorPayout" },
+      "description": "Paid contributor royalty vouchers and newsroom payment ledger."
+    },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/AdSenseConfig" },
-      "description": "Global site monetization and Google AdSense slot configurations."
+      "description": "Global site monetization (adsense) and contributor royalty rate schedule (royalty)."
     }
   }
 }

@@ -1,20 +1,28 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   Bookmark,
   BookmarkCheck,
   Check,
   CloudDownload,
   CloudOff,
   ExternalLink,
+  Flame,
   Languages,
+  Lightbulb,
   Link2,
   Loader2,
   MessageSquare,
+  Pause,
   Send,
   Share2,
   Sparkles,
+  Square,
+  ThumbsUp,
   Trash2,
+  Type,
+  Volume2,
 } from 'lucide-react';
 import {
   collection,
@@ -36,6 +44,7 @@ import {
   AIDigest,
   ArticleComment,
   CATEGORIES,
+  CategoryId,
   Lang,
   NewsArticle,
   ROLE_META,
@@ -47,12 +56,16 @@ import { AdSenseSlot } from './AdSenseSlot';
 
 interface ArticleReaderProps {
   article: NewsArticle;
+  allArticles: NewsArticle[];
   lang: Lang;
   onToggleLang: () => void;
   user: UserProfile | null;
   authReady: boolean;
   onSignIn: () => void;
   onClose: () => void;
+  onSelectArticle: (article: NewsArticle) => void;
+  onSelectCategory: (category: CategoryId) => void;
+  onSearchTag: (tag: string) => void;
   isBookmarked: boolean;
   isSavedOffline: boolean;
   onToggleBookmark: (article: NewsArticle) => void;
@@ -68,12 +81,16 @@ function sanitizeId(raw: string): string {
 
 export const ArticleReader: React.FC<ArticleReaderProps> = ({
   article,
+  allArticles,
   lang,
   onToggleLang,
   user,
   authReady,
   onSignIn,
   onClose,
+  onSelectArticle,
+  onSelectCategory,
+  onSearchTag,
   isBookmarked,
   isSavedOffline,
   onToggleBookmark,
@@ -89,22 +106,59 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const [showSharePanel, setShowSharePanel] = useState(false);
   const [readProgress, setReadProgress] = useState(0);
 
+  // Reader utility: Font size (persisted) + Audio News TTS + Quick Reactions
+  const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg' | 'xl'>(() => {
+    try {
+      const saved = localStorage.getItem('tm24_font_scale');
+      if (saved === 'sm' || saved === 'md' || saved === 'lg' || saved === 'xl') return saved;
+    } catch {
+      // ignore
+    }
+    return 'md';
+  });
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [speechRate, setSpeechRate] = useState<number>(1.0);
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const [selectedReaction, setSelectedReaction] = useState<'useful' | 'insightful' | 'hot' | null>(() => {
+    try {
+      const v = localStorage.getItem(`tm24_react_${article.id}`);
+      if (v === 'useful' || v === 'insightful' || v === 'hot') return v;
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+
   // Full Vietnamese article extraction + full English translation state
   const [fullContentVi, setFullContentVi] = useState<string>(article.contentVi);
   const [fullImageUrl, setFullImageUrl] = useState<string>(article.imageUrl);
   const [loadingFullArticle, setLoadingFullArticle] = useState(false);
   const [fullExtracted, setFullExtracted] = useState(false);
 
-  const [fullEn, setFullEn] = useState<{ titleEn: string; summaryEn: string; contentEn: string } | null>(() => {
+  const [fullEn, setFullEn] = useState<{
+    titleEn: string;
+    summaryEn: string;
+    contentEn: string;
+    paragraphsEn: string[];
+  } | null>(() => {
+    const viParas = article.contentVi.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+    const enParas = (article.contentEn || '').split(/\n+/).map((p) => p.trim()).filter(Boolean);
     const hasFullEn =
-      Boolean(article.contentEn) &&
+      enParas.length > 0 &&
+      enParas.length >= Math.max(1, viParas.length - 1) &&
       article.contentEn.length >= Math.max(220, Math.floor(article.contentVi.length * 0.55));
     return hasFullEn
-      ? { titleEn: article.titleEn || article.titleVi, summaryEn: article.summaryEn || article.summaryVi, contentEn: article.contentEn }
+      ? {
+          titleEn: article.titleEn || article.titleVi,
+          summaryEn: article.summaryEn || article.summaryVi,
+          contentEn: article.contentEn,
+          paragraphsEn: enParas,
+        }
       : null;
   });
   const [loadingFullEn, setLoadingFullEn] = useState(false);
   const [enTranslateError, setEnTranslateError] = useState<string | null>(null);
+  const [showParallelVi, setShowParallelVi] = useState(false);
 
   // Real-time comments state
   const [comments, setComments] = useState<ArticleComment[]>([]);
@@ -122,10 +176,14 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     setFullContentVi(article.contentVi);
     setFullImageUrl(article.imageUrl);
     setEnTranslateError(null);
-    const alreadyLong = article.contentVi.length > 750 && !article.contentVi.includes('tổng hợp tự động từ nguồn chính thức');
+    const alreadyLong =
+      article.contentVi.length > 750 && !article.contentVi.includes('tổng hợp tự động từ nguồn chính thức');
     setFullExtracted(alreadyLong || !article.sourceUrl);
+    const viParas = article.contentVi.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+    const enParas = (article.contentEn || '').split(/\n+/).map((p) => p.trim()).filter(Boolean);
     const hasFullEn =
-      Boolean(article.contentEn) &&
+      enParas.length > 0 &&
+      enParas.length >= Math.max(1, viParas.length - 1) &&
       article.contentEn.length >= Math.max(220, Math.floor(article.contentVi.length * 0.55));
     setFullEn(
       hasFullEn
@@ -133,11 +191,33 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             titleEn: article.titleEn || article.titleVi,
             summaryEn: article.summaryEn || article.summaryVi,
             contentEn: article.contentEn,
+            paragraphsEn: enParas,
           }
         : null
     );
+    try {
+      const savedReact = localStorage.getItem(`tm24_react_${article.id}`);
+      setSelectedReaction(
+        savedReact === 'useful' || savedReact === 'insightful' || savedReact === 'hot' ? savedReact : null
+      );
+    } catch {
+      setSelectedReaction(null);
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [article.id]);
+
+  // Stop audio TTS cleanly on unmount or language switch
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [lang]);
 
   // 1. Automatically fetch full multi-paragraph Vietnamese article from source newspaper
   useEffect(() => {
@@ -156,11 +236,17 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         if (cancelled) return;
         if (data.contentVi && data.contentVi.length > 180) {
           setFullContentVi(data.contentVi);
+          setEnTranslateError(null);
           const nextImage = data.imageUrl || article.imageUrl;
           if (data.imageUrl) setFullImageUrl(data.imageUrl);
           // Clear stale short EN translation so EN translates the newly fetched full Vietnamese article
+          const nextViCount = data.contentVi.split(/\n+/).filter((p) => p.trim()).length;
           setFullEn((prev) =>
-            prev && prev.contentEn.length >= Math.floor(data.contentVi!.length * 0.5) ? prev : null
+            prev &&
+            prev.paragraphsEn.length >= Math.max(1, nextViCount - 1) &&
+            prev.contentEn.length >= Math.floor(data.contentVi!.length * 0.5)
+              ? prev
+              : null
           );
           onArticleEnriched?.({
             ...article,
@@ -183,7 +269,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     };
   }, [article, fullExtracted, onArticleEnriched]);
 
-  // 2. Automatically translate ENTIRE Vietnamese article into English whenever lang === 'en'
+  // 2. Automatically translate ENTIRE Vietnamese article paragraph-by-paragraph into English whenever lang === 'en'
   const translateFullToEnglish = async (sourceViContent: string) => {
     setLoadingFullEn(true);
     setEnTranslateError(null);
@@ -198,14 +284,26 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           contentVi: sourceViContent,
         }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('Máy chủ API dịch thuật chưa phản hồi JSON. Vui lòng kiểm tra cấu hình triển khai.');
+      }
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || 'Could not translate the full article to English.');
       }
+      const parasEn: string[] =
+        Array.isArray(data.paragraphsEn) && data.paragraphsEn.length > 0
+          ? data.paragraphsEn.map((p: unknown) => String(p || '').trim()).filter(Boolean)
+          : String(data.contentEn || sourceViContent)
+              .split(/\n+/)
+              .map((p) => p.trim())
+              .filter(Boolean);
       const translated = {
         titleEn: String(data.titleEn || article.titleVi),
         summaryEn: String(data.summaryEn || article.summaryVi),
-        contentEn: String(data.contentEn || sourceViContent),
+        paragraphsEn: parasEn,
+        contentEn: parasEn.join('\n\n'),
       };
       setFullEn(translated);
       onArticleEnriched?.({
@@ -225,11 +323,11 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
   useEffect(() => {
     if (lang !== 'en') return;
-    if (loadingFullArticle) return; // Wait for full VI text before translating so EN gets the COMPLETE article
+    if (!fullExtracted || loadingFullArticle) return; // Wait until full Vietnamese extraction completes!
     if (fullEn || loadingFullEn || enTranslateError) return;
     void translateFullToEnglish(fullContentVi);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lang, loadingFullArticle, fullContentVi, fullEn, loadingFullEn, enTranslateError]);
+  }, [lang, fullExtracted, loadingFullArticle, fullContentVi, fullEn, loadingFullEn, enTranslateError]);
 
   // Reading depth progress bar
   useEffect(() => {
@@ -313,21 +411,113 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const displaySummary =
     lang === 'en' ? fullEn?.summaryEn || article.summaryEn || article.summaryVi : article.summaryVi;
 
+  const viParagraphs = useMemo(
+    () =>
+      fullContentVi
+        .split(/\n+/)
+        .map((p) => p.trim())
+        .filter(Boolean),
+    [fullContentVi]
+  );
+
   const rawBody =
     lang === 'en'
       ? fullEn?.contentEn || article.contentEn || fullContentVi
       : fullContentVi;
 
-  const paragraphs = useMemo(
-    () =>
-      rawBody
-        .split(/\n+/)
-        .map((p) => p.trim())
-        .filter(Boolean),
-    [rawBody]
-  );
+  const paragraphs = useMemo(() => {
+    if (lang === 'en' && fullEn?.paragraphsEn?.length) {
+      return fullEn.paragraphsEn;
+    }
+    return rawBody
+      .split(/\n+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+  }, [lang, fullEn, rawBody]);
 
   const readMinutes = Math.max(2, Math.ceil(rawBody.split(/\s+/).length / 190));
+
+  // Same-category related articles & in-article contextual interlinks
+  const { sameCategoryRelated, inArticleInterlinks, crossCategoryRelated } = useMemo(() => {
+    const others = allArticles.filter((a) => a.id !== article.id);
+    const currentTags = new Set(article.tags.map((tag) => tag.toLowerCase()));
+
+    const scoreArticle = (a: NewsArticle) => {
+      let score = a.category === article.category ? 10 : 0;
+      for (const tag of a.tags) {
+        if (currentTags.has(tag.toLowerCase())) score += 3;
+      }
+      return score;
+    };
+
+    const sameCat = others
+      .filter((a) => a.category === article.category)
+      .sort((a, b) => scoreArticle(b) - scoreArticle(a) || new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+
+    const crossCat = others
+      .filter((a) => a.category !== article.category)
+      .sort((a, b) => scoreArticle(b) - scoreArticle(a) || b.viewsCount - a.viewsCount);
+
+    const interlinks = (sameCat.length >= 2 ? sameCat : [...sameCat, ...crossCat]).slice(0, 3);
+    const relatedGrid = sameCat.slice(0, 6);
+    const discoverMore = crossCat.slice(0, 4);
+
+    return {
+      sameCategoryRelated: relatedGrid,
+      inArticleInterlinks: interlinks,
+      crossCategoryRelated: discoverMore,
+    };
+  }, [allArticles, article.id, article.category, article.tags]);
+
+  const cycleFontScale = () => {
+    const order: ('sm' | 'md' | 'lg' | 'xl')[] = ['sm', 'md', 'lg', 'xl'];
+    const next = order[(order.indexOf(fontScale) + 1) % order.length];
+    setFontScale(next);
+    try {
+      localStorage.setItem('tm24_font_scale', next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const proseSizeClass =
+    fontScale === 'sm'
+      ? 'text-[15px] leading-[1.75]'
+      : fontScale === 'lg'
+        ? 'text-[19px] leading-[1.85]'
+        : fontScale === 'xl'
+          ? 'text-[21px] leading-[1.9]'
+          : 'text-[17px] leading-[1.82]';
+
+  const handleToggleSpeech = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (isSpeaking) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const spokenText = `${displayTitle}. ${displaySummary}. ${paragraphs.join('. ')}`.slice(0, 12000);
+    const utter = new SpeechSynthesisUtterance(spokenText);
+    utter.lang = lang === 'en' ? 'en-US' : 'vi-VN';
+    utter.rate = speechRate;
+    utter.onend = () => setIsSpeaking(false);
+    utter.onerror = () => setIsSpeaking(false);
+    utteranceRef.current = utter;
+    setIsSpeaking(true);
+    window.speechSynthesis.speak(utter);
+  };
+
+  const handleReaction = (key: 'useful' | 'insightful' | 'hot') => {
+    const next = selectedReaction === key ? null : key;
+    setSelectedReaction(next);
+    try {
+      if (next) localStorage.setItem(`tm24_react_${article.id}`, next);
+      else localStorage.removeItem(`tm24_react_${article.id}`);
+    } catch {
+      // ignore
+    }
+  };
 
   const handleGenerateDigest = async () => {
     setLoadingDigest(true);
@@ -487,6 +677,48 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         </button>
 
         <div className="flex items-center flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handleToggleSpeech}
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors ${
+              isSpeaking
+                ? 'border-red-700/40 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300'
+                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+            }`}
+          >
+            {isSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+            <span>{isSpeaking ? (lang === 'vi' ? 'Dừng nghe' : 'Stop') : lang === 'vi' ? 'Nghe báo' : 'Listen'}</span>
+          </button>
+
+          {isSpeaking && (
+            <button
+              type="button"
+              onClick={() => {
+                const rates = [1.0, 1.25, 1.5];
+                const next = rates[(rates.indexOf(speechRate) + 1) % rates.length];
+                setSpeechRate(next);
+                if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                  window.speechSynthesis.cancel();
+                  setIsSpeaking(false);
+                }
+              }}
+              className="min-h-[40px] px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 font-mono text-xs text-stone-700 dark:text-stone-200"
+              title="Speech speed"
+            >
+              {speechRate}x
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={cycleFontScale}
+            title={lang === 'vi' ? 'Đổi cỡ chữ đọc báo' : 'Adjust reading font size'}
+            className="inline-flex items-center gap-1 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+          >
+            <Type className="w-3.5 h-3.5" />
+            <span className="uppercase">{fontScale}</span>
+          </button>
+
           <button
             type="button"
             onClick={onToggleLang}
@@ -686,18 +918,35 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         )}
 
         {lang === 'en' && fullEn && !loadingFullEn && (
-          <p className="mt-6 text-xs text-stone-500 dark:text-stone-400">
-            Full English edition translated verbatim from the Vietnamese original ({article.sourceName}).
-          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500 dark:text-stone-400">
+            <span>
+              Full English edition — translated paragraph by paragraph ({paragraphs.length} paragraphs from {article.sourceName}).
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowParallelVi((v) => !v)}
+              className="font-medium text-red-700 dark:text-red-400 hover:underline whitespace-nowrap"
+            >
+              {showParallelVi ? 'Hide Vietnamese original' : 'Show VI/EN side-by-paragraph'}
+            </button>
+          </div>
         )}
 
-        {/* Main Editorial Prose */}
-        <div className="mt-6 space-y-5 text-[17px] leading-[1.82] text-stone-800 dark:text-stone-200 max-w-prose">
+        {/* Main Editorial Prose with In-Article Contextual Interlinks */}
+        <div className={`mt-6 space-y-5 ${proseSizeClass} text-stone-800 dark:text-stone-200 max-w-prose`}>
           {paragraphs.map((para, idx) => (
             <React.Fragment key={idx}>
-              <p className={idx === 0 ? 'first-letter:font-serif first-letter:text-4xl first-letter:font-semibold first-letter:float-left first-letter:mr-2.5 first-letter:leading-none first-letter:text-red-800 dark:first-letter:text-red-400' : ''}>
-                {para}
-              </p>
+              <div className={lang === 'en' && showParallelVi ? 'space-y-2 pb-3 border-b border-stone-200/70 dark:border-stone-800/70' : ''}>
+                <p className={idx === 0 ? 'first-letter:font-serif first-letter:text-4xl first-letter:font-semibold first-letter:float-left first-letter:mr-2.5 first-letter:leading-none first-letter:text-red-800 dark:first-letter:text-red-400' : ''}>
+                  {para}
+                </p>
+                {lang === 'en' && showParallelVi && viParagraphs[idx] && (
+                  <p className="text-sm leading-relaxed text-stone-500 dark:text-stone-400 italic">
+                    {viParagraphs[idx]}
+                  </p>
+                )}
+              </div>
+
               {idx === 1 && (
                 <AdSenseSlot
                   config={adSenseConfig}
@@ -706,36 +955,201 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   className="my-6"
                 />
               )}
+
+              {/* Contextual In-Article Interlink Callout (after paragraph 3 or 2nd-to-last if short) */}
+              {inArticleInterlinks.length > 0 &&
+                idx === Math.min(3, Math.max(0, paragraphs.length - 2)) && (
+                  <aside className="my-7 rounded-2xl border-l-4 border-red-700 dark:border-red-500 bg-stone-100/80 dark:bg-stone-900/80 px-5 py-4">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
+                      {lang === 'vi' ? 'Tin liên quan nên đọc' : 'Related Stories · Read Next'}
+                    </p>
+                    <ul className="mt-2.5 space-y-2.5">
+                      {inArticleInterlinks.map((rel) => (
+                        <li key={rel.id}>
+                          <button
+                            type="button"
+                            onClick={() => onSelectArticle(rel)}
+                            className="group flex items-start gap-2 text-left text-[15px] font-medium leading-snug text-stone-900 dark:text-stone-100 hover:text-red-700 dark:hover:text-red-400 transition-colors"
+                          >
+                            <ArrowRight className="w-4 h-4 mt-0.5 shrink-0 text-red-700 dark:text-red-400 group-hover:translate-x-0.5 transition-transform" />
+                            <span>{lang === 'en' ? rel.titleEn || rel.titleVi : rel.titleVi}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </aside>
+                )}
             </React.Fragment>
           ))}
         </div>
 
-        {/* Source attribution & Topic links (unboxed metadata) */}
-        <div className="mt-10 pt-6 border-t border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
-            <span className="font-medium text-stone-700 dark:text-stone-300">
-              {lang === 'vi' ? 'Chủ đề:' : 'Topics:'}
+        {/* Quick Reader Reactions + Clickable Topic Interlinks */}
+        <div className="mt-10 pt-6 border-t border-stone-200 dark:border-stone-800 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-medium text-stone-600 dark:text-stone-300">
+              {lang === 'vi' ? 'Cảm nhận của bạn về bài viết:' : 'How did you find this story?'}
             </span>
-            {article.tags.map((tag, i) => (
-              <React.Fragment key={tag}>
-                {i > 0 && <span aria-hidden="true">/</span>}
-                <span>{tag}</span>
-              </React.Fragment>
-            ))}
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'useful', icon: ThumbsUp, labelVi: 'Hữu ích', labelEn: 'Useful' },
+                  { id: 'insightful', icon: Lightbulb, labelVi: 'Đáng suy ngẫm', labelEn: 'Insightful' },
+                  { id: 'hot', icon: Flame, labelVi: 'Tin nóng', labelEn: 'Breaking' },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                const active = selectedReaction === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleReaction(item.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-red-700 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
+                        : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? item.labelVi : item.labelEn}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {article.sourceUrl && (
-            <a
-              href={article.sourceUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 dark:text-red-400 hover:underline whitespace-nowrap"
-            >
-              <span>{t(lang, 'readOriginal')}</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+              <span className="font-medium text-stone-700 dark:text-stone-300">
+                {lang === 'vi' ? 'Chủ đề:' : 'Topics:'}
+              </span>
+              <button
+                type="button"
+                onClick={() => onSelectCategory(article.category)}
+                className="font-semibold text-red-700 dark:text-red-400 hover:underline"
+              >
+                {categoryLabel}
+              </button>
+              {article.tags.map((tag) => (
+                <React.Fragment key={tag}>
+                  <span aria-hidden="true">/</span>
+                  <button
+                    type="button"
+                    onClick={() => onSearchTag(tag)}
+                    className="hover:text-red-700 dark:hover:text-red-400 hover:underline"
+                  >
+                    #{tag}
+                  </button>
+                </React.Fragment>
+              ))}
+            </div>
+
+            {article.sourceUrl && (
+              <a
+                href={article.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 dark:text-red-400 hover:underline whitespace-nowrap"
+              >
+                <span>{t(lang, 'readOriginal')}</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+          </div>
         </div>
+
+        {/* SAME-CATEGORY RELATED STORIES (Read continuously without clicking Back!) */}
+        {(sameCategoryRelated.length > 0 || crossCategoryRelated.length > 0) && (
+          <section className="mt-12 pt-8 border-t border-stone-200 dark:border-stone-800 space-y-6">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
+                  {categoryLabel}
+                </p>
+                <h2 className="font-serif text-2xl font-semibold text-stone-950 dark:text-stone-50 mt-0.5">
+                  {lang === 'vi' ? `Tin liên quan cùng chuyên mục ${categoryLabel}` : `More in ${categoryLabel}`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectCategory(article.category)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 dark:text-red-400 hover:underline"
+              >
+                <span>{lang === 'vi' ? 'Xem toàn bộ chuyên mục' : 'View all in section'}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {sameCategoryRelated.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                {sameCategoryRelated.map((rel) => (
+                  <button
+                    key={rel.id}
+                    type="button"
+                    onClick={() => onSelectArticle(rel)}
+                    className="group flex flex-col text-left rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden hover:border-red-700/40 transition-colors"
+                  >
+                    <div className="aspect-[16/9] w-full overflow-hidden bg-stone-200 dark:bg-stone-800">
+                      <EditorialImage
+                        src={rel.imageUrl}
+                        alt={rel.titleVi}
+                        category={rel.category}
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                      />
+                    </div>
+                    <div className="p-4 flex-1 flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+                          <span className="font-medium text-stone-700 dark:text-stone-300">{rel.sourceName}</span>
+                          <span>·</span>
+                          <span className="tabular-nums">{formatRelativeTime(rel.publishedAt, lang)}</span>
+                        </div>
+                        <h3 className="mt-1.5 font-serif text-base font-semibold leading-snug text-stone-950 dark:text-stone-50 group-hover:text-red-700 dark:group-hover:text-red-400 line-clamp-2 transition-colors">
+                          {lang === 'en' ? rel.titleEn || rel.titleVi : rel.titleVi}
+                        </h3>
+                        <p className="mt-1.5 text-xs text-stone-600 dark:text-stone-400 line-clamp-2 leading-relaxed">
+                          {lang === 'en' ? rel.summaryEn || rel.summaryVi : rel.summaryVi}
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {crossCategoryRelated.length > 0 && (
+              <div className="pt-4 border-t border-stone-200/70 dark:border-stone-800/70">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-3">
+                  {lang === 'vi' ? 'Đáng chú ý từ chuyên mục khác' : 'Trending Across Other Sections'}
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {crossCategoryRelated.map((rel) => (
+                    <button
+                      key={rel.id}
+                      type="button"
+                      onClick={() => onSelectArticle(rel)}
+                      className="group flex items-start gap-3 p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-left hover:border-stone-400 dark:hover:border-stone-600 transition-colors"
+                    >
+                      <div className="w-20 h-16 rounded-lg overflow-hidden bg-stone-200 dark:bg-stone-800 shrink-0">
+                        <EditorialImage src={rel.imageUrl} alt={rel.titleVi} category={rel.category} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-red-700 dark:text-red-400 font-medium">
+                          {CATEGORIES.find((c) => c.id === rel.category)?.[lang === 'vi' ? 'labelVi' : 'labelEn'] ||
+                            rel.category}{' '}
+                          · {rel.sourceName}
+                        </p>
+                        <p className="mt-0.5 text-xs font-semibold text-stone-900 dark:text-stone-100 group-hover:text-red-700 dark:group-hover:text-red-400 line-clamp-2">
+                          {lang === 'en' ? rel.titleEn || rel.titleVi : rel.titleVi}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Real-Time Discussion Section */}
         <section className="mt-12 pt-8 border-t border-stone-200 dark:border-stone-800">
