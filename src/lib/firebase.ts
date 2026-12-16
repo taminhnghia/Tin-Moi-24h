@@ -7,6 +7,7 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -61,7 +62,18 @@ export function handleFirestoreError(
 }
 
 export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (err: unknown) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'tin-moi-24h.vercel.app';
+      throw new Error(
+        `Tên miền "${host}" chưa được cấp phép đăng nhập Google SSO trong Firebase Console. Vui lòng vào Firebase Console (gen-lang-client-0963983235) → Authentication → Settings → Authorized domains → thêm "${host}".`
+      );
+    }
+    throw err;
+  }
 }
 
 export async function signOutUser() {

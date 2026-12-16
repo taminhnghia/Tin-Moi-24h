@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Bookmark, Clock, CloudOff, Trash2 } from 'lucide-react';
+import { Bookmark, Clock, CloudOff, Flame, FolderPlus, Trash2 } from 'lucide-react';
 import { CATEGORIES, Lang, NewsArticle, ReadingHistoryRecord } from '../types';
 import { formatRelativeTime, t } from '../lib/i18n';
+import { ReadingStreakState, SavedCollectionsState } from '../lib/readerPreferences';
 import { EditorialImage } from './EditorialImage';
 
 interface LibraryViewProps {
@@ -9,6 +10,10 @@ interface LibraryViewProps {
   history: ReadingHistoryRecord[];
   offlineArticles: Record<string, NewsArticle>;
   allArticles: NewsArticle[];
+  streak: ReadingStreakState;
+  collections: SavedCollectionsState;
+  onAssignFolder: (articleId: string, folderId: string) => void;
+  onCreateFolder: (name: string) => void;
   onOpenArticle: (article: NewsArticle) => void;
   onRemoveOffline: (articleId: string) => void;
   onClearLocalHistory: () => void;
@@ -19,14 +24,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   history,
   offlineArticles,
   allArticles,
+  streak,
+  collections,
+  onAssignFolder,
+  onCreateFolder,
   onOpenArticle,
   onRemoveOffline,
   onClearLocalHistory,
 }) => {
   const [activeTab, setActiveTab] = useState<'history' | 'bookmarks' | 'offline'>('history');
+  const [selectedFolderId, setSelectedFolderId] = useState<string>('all');
+  const [newFolderName, setNewFolderName] = useState('');
+  const [showNewFolderForm, setShowNewFolderForm] = useState(false);
 
   const offlineList = Object.values(offlineArticles);
   const bookmarkedList = history.filter((h) => h.isBookmarked);
+  const filteredBookmarks =
+    selectedFolderId === 'all'
+      ? bookmarkedList
+      : bookmarkedList.filter((b) => (collections.articleFolderMap[b.articleId] || 'read-later') === selectedFolderId);
 
   const openFromRecord = (record: ReadingHistoryRecord) => {
     const found =
@@ -66,6 +82,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     return lang === 'vi' ? c?.labelVi || catId : c?.labelEn || catId;
   };
 
+  const todayCount = streak.todayArticleIds.length;
+  const goalPct = Math.min(100, Math.round((todayCount / Math.max(1, streak.dailyGoal)) * 100));
+
   return (
     <section className="max-w-6xl mx-auto px-4 sm:px-6 py-8 pb-24 md:pb-12">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-stone-200 dark:border-stone-800">
@@ -75,8 +94,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </h1>
           <p className="mt-1.5 text-sm text-stone-500 dark:text-stone-400">
             {lang === 'vi'
-              ? 'Đồng bộ lịch sử đọc trên tài khoản Google và lưu trữ bài báo đọc ngay cả khi không có mạng.'
-              : 'Synced reading history across devices and full offline articles stored on your device.'}
+              ? 'Chuỗi đọc mỗi ngày, tủ bài lưu theo thư mục, lịch sử đồng bộ và kho đọc ngoại tuyến.'
+              : 'Daily reading streak, organized bookmark folders, synced history, and offline vault.'}
           </p>
         </div>
 
@@ -90,6 +109,52 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <span>{t(lang, 'clearHistory')}</span>
           </button>
         )}
+      </div>
+
+      {/* Reading Streak & Daily Goal Strip */}
+      <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5">
+          <div className="flex items-center justify-between text-xs text-stone-500 dark:text-stone-400">
+            <span>{lang === 'vi' ? 'Chuỗi đọc liên tiếp' : 'Current Streak'}</span>
+            <Flame className="w-4 h-4 text-red-700 dark:text-red-400" />
+          </div>
+          <p className="mt-2 font-serif text-2xl font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+            {streak.currentStreak}{' '}
+            <span className="text-sm font-sans font-normal text-stone-500 dark:text-stone-400">
+              {lang === 'vi' ? 'ngày' : streak.currentStreak === 1 ? 'day' : 'days'}
+            </span>
+          </p>
+          <p className="mt-1 text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+            {lang === 'vi'
+              ? `Kỷ lục cao nhất: ${streak.longestStreak} ngày`
+              : `Best record: ${streak.longestStreak} days`}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5 md:col-span-2 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                {lang === 'vi' ? 'Mục tiêu đọc hôm nay' : "Today's Reading Goal"}
+              </p>
+              <p className="mt-1 font-serif text-xl font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                {todayCount} / {streak.dailyGoal}{' '}
+                <span className="text-sm font-sans font-normal text-stone-500 dark:text-stone-400">
+                  {lang === 'vi' ? 'bài báo' : 'stories'}
+                </span>
+              </p>
+            </div>
+            <span className="font-mono text-sm font-semibold text-red-700 dark:text-red-400 tabular-nums">
+              {goalPct}%
+            </span>
+          </div>
+          <div className="mt-3 h-2 w-full rounded-full bg-stone-200 dark:bg-stone-800 overflow-hidden">
+            <div
+              className="h-full bg-red-700 dark:bg-red-500 transition-all duration-300"
+              style={{ width: `${goalPct}%` }}
+            />
+          </div>
+        </div>
       </div>
 
       {/* Segmented filter control */}
@@ -137,8 +202,91 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </button>
       </div>
 
+      {/* Saved Collection Folders Bar (Bookmarks Tab) */}
+      {activeTab === 'bookmarks' && (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedFolderId('all')}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
+                selectedFolderId === 'all'
+                  ? 'border-stone-900 dark:border-stone-100 bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                  : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300'
+              }`}
+            >
+              {lang === 'vi' ? 'Tất cả thư mục' : 'All Folders'} ({bookmarkedList.length})
+            </button>
+            {collections.folders.map((folder) => {
+              const count = bookmarkedList.filter(
+                (b) => (collections.articleFolderMap[b.articleId] || 'read-later') === folder.id
+              ).length;
+              const active = selectedFolderId === folder.id;
+              return (
+                <button
+                  key={folder.id}
+                  type="button"
+                  onClick={() => setSelectedFolderId(folder.id)}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'border-red-700 bg-red-700 text-white'
+                      : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 hover:border-stone-400'
+                  }`}
+                >
+                  {lang === 'vi' ? folder.nameVi : folder.nameEn} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          {showNewFolderForm ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (newFolderName.trim()) {
+                  onCreateFolder(newFolderName.trim());
+                  setNewFolderName('');
+                  setShowNewFolderForm(false);
+                }
+              }}
+              className="flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder={lang === 'vi' ? 'Tên thư mục mới...' : 'New folder name...'}
+                className="h-9 px-3 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-red-700/30"
+              />
+              <button
+                type="submit"
+                className="h-9 px-3 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 whitespace-nowrap"
+              >
+                {lang === 'vi' ? 'Tạo' : 'Create'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNewFolderForm(false)}
+                className="h-9 px-2.5 text-xs text-stone-500 hover:text-stone-900 dark:hover:text-stone-100"
+              >
+                {lang === 'vi' ? 'Hủy' : 'Cancel'}
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowNewFolderForm(true)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-400 hover:underline whitespace-nowrap"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+              <span>{lang === 'vi' ? 'Thêm thư mục mới' : 'New Folder'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Tab Content */}
-      <div className="mt-8">
+      <div className="mt-6">
         {activeTab === 'offline' ? (
           offlineList.length === 0 ? (
             <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-10 text-center">
@@ -200,7 +348,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           )
         ) : (
           (() => {
-            const list = activeTab === 'bookmarks' ? bookmarkedList : history;
+            const list = activeTab === 'bookmarks' ? filteredBookmarks : history;
             if (list.length === 0) {
               return (
                 <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-10 text-center">
@@ -210,40 +358,67 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             }
             return (
               <div className="divide-y divide-stone-200 dark:divide-stone-800 border-t border-b border-stone-200 dark:border-stone-800">
-                {list.map((rec) => (
-                  <button
-                    key={rec.articleId}
-                    type="button"
-                    onClick={() => openFromRecord(rec)}
-                    className="w-full py-4 flex items-center gap-4 text-left hover:bg-stone-100/70 dark:hover:bg-stone-900/60 px-2 rounded-xl transition-colors"
-                  >
-                    <div className="w-24 h-16 sm:w-32 sm:h-20 rounded-xl overflow-hidden bg-stone-200 dark:bg-stone-800 shrink-0">
-                      <EditorialImage src={rec.imageUrl} alt={rec.titleVi} category={rec.category} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
-                        <span className="font-medium text-red-700 dark:text-red-400">
-                          {getCatName(rec.category)}
-                        </span>
-                        <span>·</span>
-                        <span>{rec.sourceName}</span>
-                        <span>·</span>
-                        <span className="tabular-nums">{formatRelativeTime(rec.readAt, lang)}</span>
-                        {rec.savedOffline && (
-                          <>
-                            <span>·</span>
-                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                              {lang === 'vi' ? 'Có ngoại tuyến' : 'Offline'}
+                {list.map((rec) => {
+                  const assignedFolder = collections.articleFolderMap[rec.articleId] || 'read-later';
+                  return (
+                    <div
+                      key={rec.articleId}
+                      className="py-4 flex flex-col sm:flex-row sm:items-center gap-4 hover:bg-stone-100/70 dark:hover:bg-stone-900/60 px-2 rounded-xl transition-colors"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openFromRecord(rec)}
+                        className="flex items-center gap-4 text-left flex-1 min-w-0"
+                      >
+                        <div className="w-24 h-16 sm:w-32 sm:h-20 rounded-xl overflow-hidden bg-stone-200 dark:bg-stone-800 shrink-0">
+                          <EditorialImage src={rec.imageUrl} alt={rec.titleVi} category={rec.category} />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+                            <span className="font-medium text-red-700 dark:text-red-400">
+                              {getCatName(rec.category)}
                             </span>
-                          </>
-                        )}
-                      </div>
-                      <h3 className="mt-1.5 font-serif text-base sm:text-lg font-semibold text-stone-900 dark:text-stone-100 line-clamp-2">
-                        {lang === 'en' ? rec.titleEn || rec.titleVi : rec.titleVi}
-                      </h3>
+                            <span>·</span>
+                            <span>{rec.sourceName}</span>
+                            <span>·</span>
+                            <span className="tabular-nums">{formatRelativeTime(rec.readAt, lang)}</span>
+                            {rec.savedOffline && (
+                              <>
+                                <span>·</span>
+                                <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                  {lang === 'vi' ? 'Có ngoại tuyến' : 'Offline'}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <h3 className="mt-1.5 font-serif text-base sm:text-lg font-semibold text-stone-900 dark:text-stone-100 line-clamp-2">
+                            {lang === 'en' ? rec.titleEn || rec.titleVi : rec.titleVi}
+                          </h3>
+                        </div>
+                      </button>
+
+                      {activeTab === 'bookmarks' && (
+                        <div className="sm:shrink-0 flex items-center gap-2 pl-0 sm:pl-2">
+                          <label className="sr-only" htmlFor={`folder-${rec.articleId}`}>
+                            {lang === 'vi' ? 'Chọn thư mục' : 'Choose folder'}
+                          </label>
+                          <select
+                            id={`folder-${rec.articleId}`}
+                            value={assignedFolder}
+                            onChange={(e) => onAssignFolder(rec.articleId, e.target.value)}
+                            className="h-9 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs text-stone-700 dark:text-stone-200"
+                          >
+                            {collections.folders.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {lang === 'vi' ? f.nameVi : f.nameEn}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                     </div>
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             );
           })()

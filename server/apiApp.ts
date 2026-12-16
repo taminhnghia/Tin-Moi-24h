@@ -2,11 +2,40 @@ import express from 'express';
 import Parser from 'rss-parser';
 import { GoogleGenAI } from '@google/genai';
 
-// Shared Gemini client (server-side only, per gemini-api guidelines)
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
+// Lazy-initialized Gemini clients (server-side only, per gemini-api guidelines)
+let _aiClient: GoogleGenAI | null = null;
+function getAiClient(): GoogleGenAI {
+  if (!_aiClient) {
+    _aiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return _aiClient;
+}
+
+// Audio TTS requires v1beta (per gemini-api references/speech_and_audio.md)
+let _audioAiClient: GoogleGenAI | null = null;
+function getAudioAiClient(): GoogleGenAI {
+  if (!_audioAiClient) {
+    _audioAiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return _audioAiClient;
+}
+
+const ttsAudioCache = new Map<string, { audioBase64: string; mimeType: string; language: 'vi-VN' | 'en-US' }>();
+const digestCache = new Map<string, { titleEn: string; contentEn: string; bulletsVi: string[]; bulletsEn: string[] }>();
+const VIETNAMESE_DIACRITICS_RE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+
+function detectTtsLanguage(text: string, preferredLang?: string): 'vi-VN' | 'en-US' {
+  if (VIETNAMESE_DIACRITICS_RE.test(text)) return 'vi-VN';
+  if (preferredLang === 'vi' || preferredLang === 'vi-VN') return 'vi-VN';
+  return 'en-US';
+}
 
 const ALLOWED_RSS_HOSTS = new Set([
   'vnexpress.net',
@@ -666,7 +695,21 @@ function getGeminiErrorMessage(err: unknown): { status: number; message: string 
   return { status: 500, message: `Lỗi xử lý AI: ${msg.slice(0, 180)}` };
 }
 
-export function createApiApp(): express.Express {
+const VN_CITIES: Record<string, { id: string; nameVi: string; nameEn: string; lat: number; lon: number }> = {
+  hcm: { id: 'hcm', nameVi: 'TP.HCM', nameEn: 'Ho Chi Minh City', lat: 10.8231, lon: 106.6297 },
+  hanoi: { id: 'hanoi', nameVi: 'Hà Nội', nameEn: 'Hanoi', lat: 21.0285, lon: 105.8542 },
+  danang: { id: 'danang', nameVi: 'Đà Nẵng', nameEn: 'Da Nang', lat: 16.0544, lon: 108.2022 },
+  haiphong: { id: 'haiphong', nameVi: 'Hải Phòng', nameEn: 'Hai Phong', lat: 20.8449, lon: 106.6881 },
+  cantho: { id: 'cantho', nameVi: 'Cần Thơ', nameEn: 'Can Tho', lat: 10.0452, lon: 105.7469 },
+  nhatrang: { id: 'nhatrang', nameVi: 'Nha Trang', nameEn: 'Nha Trang', lat: 12.2388, lon: 109.1967 },
+};
+
+const weatherCache = new Map<string, { data: { tempC: number; humidity: number; weatherCode: number; windKmh: number }; ts: number }>();
+let fxCache: { usdVnd: number; eurVnd: number; updatedAt: string; ts: number } | null = null;
+const UTILITIES_TTL_MS = 20 * 60 * 1000;
+
+export function createApiApp(options?: { isServerless?: boolean }): express.Express {
+  const isServerless = Boolean(options?.isServerless);
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
@@ -678,6 +721,93 @@ export function createApiApp(): express.Express {
       cachedCount: cachedArticles.length,
       lastFetchedAt,
       hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+    });
+  });
+
+  // Live Vietnamese Daily Utilities: Weather (Open-Meteo) + FX USD/EUR -> VND
+  router.get('/utilities/daily', async (req, res) => {
+    const rawCity = String(req.query.city || 'hcm').toLowerCase();
+    const city = VN_CITIES[rawCity] || VN_CITIES.hcm;
+    const now = Date.now();
+
+    let weather = weatherCache.get(city.id)?.data || null;
+    const weatherFresh = weatherCache.has(city.id) && now - weatherCache.get(city.id)!.ts < UTILITIES_TTL_MS;
+
+    let fx = fxCache && now - fxCache.ts < UTILITIES_TTL_MS ? fxCache : null;
+
+    const tasks: Promise<void>[] = [];
+
+    if (!weatherFresh) {
+      tasks.push(
+        (async () => {
+          try {
+            const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&timezone=Asia%2FHo_Chi_Minh`;
+            const resp = await fetch(url, { signal: AbortSignal.timeout(6000) });
+            if (resp.ok) {
+              const json = (await resp.json()) as {
+                current?: {
+                  temperature_2m?: number;
+                  relative_humidity_2m?: number;
+                  weather_code?: number;
+                  wind_speed_10m?: number;
+                };
+              };
+              if (json.current && typeof json.current.temperature_2m === 'number') {
+                weather = {
+                  tempC: Math.round(json.current.temperature_2m),
+                  humidity: Math.round(json.current.relative_humidity_2m ?? 70),
+                  weatherCode: Number(json.current.weather_code ?? 0),
+                  windKmh: Math.round(json.current.wind_speed_10m ?? 8),
+                };
+                weatherCache.set(city.id, { data: weather, ts: Date.now() });
+              }
+            }
+          } catch {
+            // Keep cached weather if upstream times out
+          }
+        })()
+      );
+    }
+
+    if (!fx) {
+      tasks.push(
+        (async () => {
+          try {
+            const resp = await fetch('https://open.er-api.com/v6/latest/USD', {
+              signal: AbortSignal.timeout(6000),
+            });
+            if (resp.ok) {
+              const json = (await resp.json()) as {
+                rates?: { VND?: number; EUR?: number };
+                time_last_update_utc?: string;
+              };
+              const usdVnd = Number(json.rates?.VND);
+              const usdEur = Number(json.rates?.EUR);
+              if (usdVnd > 10000 && usdEur > 0) {
+                fxCache = {
+                  usdVnd: Math.round(usdVnd),
+                  eurVnd: Math.round(usdVnd / usdEur),
+                  updatedAt: json.time_last_update_utc || new Date().toISOString(),
+                  ts: Date.now(),
+                };
+                fx = fxCache;
+              }
+            }
+          } catch {
+            // Keep previous FX cache if available
+          }
+        })()
+      );
+    }
+
+    await Promise.allSettled(tasks);
+
+    return res.json({
+      city: { id: city.id, nameVi: city.nameVi, nameEn: city.nameEn },
+      cities: Object.values(VN_CITIES).map((c) => ({ id: c.id, nameVi: c.nameVi, nameEn: c.nameEn })),
+      weather,
+      fx: fx ? { usdVnd: fx.usdVnd, eurVnd: fx.eurVnd, updatedAt: fx.updatedAt } : null,
+      updatedAt: new Date().toISOString(),
     });
   });
 
@@ -750,16 +880,15 @@ export function createApiApp(): express.Express {
     }));
 
     try {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+      const interaction = await getAiClient().interactions.create({
+        model: 'gemini-3.5-flash-lite',
         store: false,
         system_instruction:
-          'Bạn là biên tập viên AI cao cấp của báo tổng hợp TinMới24 tại Việt Nam. ' +
-          'Hãy phân loại chính xác từng bài báo vào đúng 1 trong 12 chuyên mục: ' +
+          'Bạn là biên tập viên AI của báo tổng hợp TinMới24. Phân loại mỗi bài vào 1 trong 12 chuyên mục: ' +
           'thoi-su, the-gioi, kinh-doanh, bat-dong-san, cong-nghe, xe, the-thao, giai-tri, phap-luat, giao-duc, suc-khoe, du-lich. ' +
-          'Đồng thời trích xuất 2-4 từ khóa tiếng Việt ngắn gọn, dịch tiêu đề và tóm tắt sang tiếng Anh chuẩn báo chí quốc tế (titleEn, summaryEn), và xác định bài có thuộc tin nóng nổi bật (isBreaking) hay không.',
+          'Trích 2-3 từ khóa tiếng Việt ngắn, dịch titleEn & summaryEn chuẩn báo chí, và xác định isBreaking.',
         input: JSON.stringify(compactInput),
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'minimal' },
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -811,8 +940,8 @@ export function createApiApp(): express.Express {
     }
 
     try {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+      const interaction = await getAiClient().interactions.create({
+        model: 'gemini-3.5-flash-lite',
         store: false,
         system_instruction:
           'Bạn là hệ thống gợi ý bài viết thông minh của báo TinMới24. ' +
@@ -830,7 +959,7 @@ export function createApiApp(): express.Express {
             sourceName: String(c.sourceName || ''),
           })),
         }),
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'minimal' },
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -872,20 +1001,25 @@ export function createApiApp(): express.Express {
     }
 
     const titleVi = String(req.body?.titleVi || '').slice(0, 260);
-    const contentVi = String(req.body?.contentVi || req.body?.summaryVi || '').slice(0, 6000);
+    const contentVi = String(req.body?.contentVi || req.body?.summaryVi || '').slice(0, 3200);
     if (!titleVi) {
       return res.status(400).json({ error: 'Thiếu tiêu đề bài viết.' });
     }
 
+    const digestKey = `${titleVi.slice(0, 60)}:${contentVi.length}`;
+    const cachedDigest = digestCache.get(digestKey);
+    if (cachedDigest) {
+      return res.json({ ...cachedDigest, cached: true });
+    }
+
     try {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+      const interaction = await getAiClient().interactions.create({
+        model: 'gemini-3.5-flash-lite',
         store: false,
         system_instruction:
-          'Bạn là biên tập viên báo chí song ngữ Việt - Anh chuyên nghiệp. ' +
-          'Hãy tóm tắt bài viết thành đúng 3 gạch đầu dòng ngắn gọn súc tích bằng tiếng Việt (bulletsVi) và 3 gạch đầu dòng tiếng Anh (bulletsEn), đồng thời cung cấp bản dịch tiếng Anh tự nhiên cho tiêu đề (titleEn) và đoạn tóm tắt (contentEn).',
+          'Biên tập viên báo chí song ngữ Việt - Anh. Tóm tắt ngắn gọn súc tích thành đúng 3 ý chính tiếng Việt (bulletsVi), 3 ý chính tiếng Anh (bulletsEn), dịch tiêu đề (titleEn) và đoạn mở đầu 1-2 câu tiếng Anh (contentEn).',
         input: `Tiêu đề: ${titleVi}\n\nNội dung:\n${contentVi}`,
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'minimal' },
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -902,7 +1036,17 @@ export function createApiApp(): express.Express {
         },
       });
 
-      const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+      const parsed = JSON.parse(interaction.output_text?.trim() || '{}') as {
+        titleEn: string;
+        contentEn: string;
+        bulletsVi: string[];
+        bulletsEn: string[];
+      };
+      if (digestCache.size >= 60) {
+        const firstKey = digestCache.keys().next().value;
+        if (firstKey) digestCache.delete(firstKey);
+      }
+      digestCache.set(digestKey, parsed);
       return res.json(parsed);
     } catch (err) {
       const mapped = getGeminiErrorMessage(err);
@@ -965,52 +1109,86 @@ export function createApiApp(): express.Express {
     }
 
     try {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        store: false,
-        system_instruction:
-          'You are a senior Vietnamese-to-English newsroom translator for an international edition of a Vietnamese newspaper. ' +
-          'Translate the title, summary, and EVERY SINGLE PARAGRAPH in paragraphsVi faithfully and completely into natural journalistic English. ' +
-          'CRITICAL REQUIREMENT: The output array paragraphsEn MUST have the EXACT SAME NUMBER OF ITEMS as paragraphsVi (1-to-1 paragraph mapping). ' +
-          'Do NOT summarize, merge, skip, or shorten any paragraph. Keep proper nouns, places, institutions, quotes, and figures accurate.',
-        input: JSON.stringify({ titleVi, summaryVi, paragraphsVi }),
-        generation_config: { thinking_level: 'low' },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              titleEn: { type: 'string', description: 'Complete English translation of titleVi.' },
-              summaryEn: { type: 'string', description: 'Complete English translation of summaryVi.' },
-              paragraphsEn: {
-                type: 'array',
-                items: { type: 'string' },
-                description:
-                  'Complete 1-to-1 English translation of each paragraph in paragraphsVi, preserving the exact same array length and order.',
+      const BATCH_SIZE = 6;
+      const chunks: string[][] = [];
+      for (let i = 0; i < paragraphsVi.length; i += BATCH_SIZE) {
+        chunks.push(paragraphsVi.slice(i, i + BATCH_SIZE));
+      }
+
+      // Translate chunk 0 (title + summary + first 6 paragraphs) and remaining chunks in parallel for 3-5x speedup
+      const [firstRes, ...restRes] = await Promise.all([
+        (async () => {
+          const firstBatch = chunks[0] || [];
+          const interaction = await getAiClient().interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            store: false,
+            system_instruction:
+              'Vietnamese-to-English newsroom translator. Translate titleVi, summaryVi, and EVERY paragraph in paragraphsVi into natural journalistic English. ' +
+              'Output paragraphsEn MUST have the EXACT SAME length and 1-to-1 order as paragraphsVi. Do not summarize or skip.',
+            input: JSON.stringify({ titleVi, summaryVi, paragraphsVi: firstBatch }),
+            generation_config: { thinking_level: 'minimal' },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  titleEn: { type: 'string' },
+                  summaryEn: { type: 'string' },
+                  paragraphsEn: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['titleEn', 'summaryEn', 'paragraphsEn'],
               },
             },
-            required: ['titleEn', 'summaryEn', 'paragraphsEn'],
-          },
-        },
-      });
+          });
+          return JSON.parse(interaction.output_text?.trim() || '{}') as {
+            titleEn?: string;
+            summaryEn?: string;
+            paragraphsEn?: string[];
+          };
+        })(),
+        ...chunks.slice(1).map(async (batch) => {
+          const interaction = await getAiClient().interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            store: false,
+            system_instruction:
+              'Vietnamese-to-English newsroom translator. Translate EVERY paragraph in paragraphsVi faithfully into journalistic English. ' +
+              'Output paragraphsEn MUST match the exact length and 1-to-1 order of paragraphsVi.',
+            input: JSON.stringify({ paragraphsVi: batch }),
+            generation_config: { thinking_level: 'minimal' },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  paragraphsEn: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['paragraphsEn'],
+              },
+            },
+          });
+          const parsed = JSON.parse(interaction.output_text?.trim() || '{}') as {
+            paragraphsEn?: string[];
+          };
+          return Array.isArray(parsed.paragraphsEn) && parsed.paragraphsEn.length > 0
+            ? parsed.paragraphsEn.map((p) => String(p || '').trim()).filter(Boolean)
+            : batch;
+        }),
+      ]);
 
-      const parsed = JSON.parse(interaction.output_text?.trim() || '{}') as {
-        titleEn?: string;
-        summaryEn?: string;
-        paragraphsEn?: string[];
-      };
+      const firstParas =
+        Array.isArray(firstRes.paragraphsEn) && firstRes.paragraphsEn.length > 0
+          ? firstRes.paragraphsEn.map((p) => String(p || '').trim()).filter(Boolean)
+          : chunks[0] || [];
 
-      const translatedParagraphs =
-        Array.isArray(parsed.paragraphsEn) && parsed.paragraphsEn.length > 0
-          ? parsed.paragraphsEn.map((p) => String(p || '').trim()).filter(Boolean)
-          : paragraphsVi;
+      const translatedParagraphs = [...firstParas, ...restRes.flat()];
 
       const result = {
-        titleEn: String(parsed.titleEn || titleVi),
-        summaryEn: String(parsed.summaryEn || summaryVi),
-        paragraphsEn: translatedParagraphs,
-        contentEn: translatedParagraphs.join('\n\n'),
+        titleEn: String(firstRes.titleEn || titleVi),
+        summaryEn: String(firstRes.summaryEn || summaryVi),
+        paragraphsEn: translatedParagraphs.length > 0 ? translatedParagraphs : paragraphsVi,
+        contentEn: (translatedParagraphs.length > 0 ? translatedParagraphs : paragraphsVi).join('\n\n'),
       };
 
       fullTranslationCache.set(cacheKey, result);
@@ -1021,8 +1199,91 @@ export function createApiApp(): express.Express {
     }
   });
 
+  // 7. Google Gemini Natural Newsroom Voice (TTS) with automatic Vietnamese detection
+  router.post('/ai/tts', async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY chưa được thiết lập trên máy chủ.',
+      });
+    }
+
+    const rawText = String(req.body?.text || '').replace(/\s+/g, ' ').trim().slice(0, 1400);
+    if (!rawText) {
+      return res.status(400).json({ error: 'Thiếu nội dung văn bản để đọc.' });
+    }
+
+    const preferredLang = typeof req.body?.lang === 'string' ? req.body.lang : undefined;
+    const language = detectTtsLanguage(rawText, preferredLang);
+    const cacheKey = `${language}:${rawText.length}:${rawText.slice(0, 80)}:${rawText.slice(-40)}`;
+    const cached = ttsAudioCache.get(cacheKey);
+    if (cached) {
+      return res.json({ ...cached, voice: 'Kore', engine: 'google-gemini-tts', cached: true });
+    }
+
+    try {
+      const interaction = await getAudioAiClient().interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text: rawText,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style:
+                  language === 'vi-VN'
+                    ? 'Phát thanh viên thời sự Việt Nam chuyên nghiệp, giọng đọc chuẩn, rõ ràng, tự nhiên và ấm áp'
+                    : 'Clear, articulate, professional news anchor',
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language,
+              voice: 'Kore',
+            },
+          ],
+        },
+        store: false,
+      });
+
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        return res.status(502).json({ error: 'Không tạo được dữ liệu âm thanh từ Google TTS.' });
+      }
+
+      const payload = {
+        audioBase64: audio.data,
+        mimeType: audio.mime_type || 'audio/wav',
+        language,
+      };
+      if (ttsAudioCache.size >= 24) {
+        const firstKey = ttsAudioCache.keys().next().value;
+        if (firstKey) ttsAudioCache.delete(firstKey);
+      }
+      ttsAudioCache.set(cacheKey, payload);
+
+      return res.json({ ...payload, voice: 'Kore', engine: 'google-gemini-tts', cached: false });
+    } catch (err) {
+      const mapped = getGeminiErrorMessage(err);
+      return res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   app.use('/api', router);
-  app.use('/', router);
+  app.use('/api', (req, res) => {
+    res.status(404).json({ error: `Không tìm thấy API endpoint: ${req.originalUrl}` });
+  });
+
+  if (isServerless) {
+    app.use('/', router);
+    app.use((req, res) => {
+      res.status(404).json({ error: `Không tìm thấy API endpoint: ${req.originalUrl}` });
+    });
+  }
 
   return app;
 }

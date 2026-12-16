@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
-import { createApiApp, fetchLiveVietnameseFeeds } from './server/apiApp';
+import { createApiApp, fetchLiveVietnameseFeeds } from './server/apiApp.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';

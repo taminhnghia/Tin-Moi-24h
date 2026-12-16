@@ -14,7 +14,6 @@ import {
   Link2,
   Loader2,
   MessageSquare,
-  Pause,
   Send,
   Share2,
   Sparkles,
@@ -51,6 +50,7 @@ import {
   UserProfile,
 } from '../types';
 import { formatRelativeTime, t } from '../lib/i18n';
+import { GoogleNewsVoicePlayer } from '../lib/googleTtsPlayer';
 import { EditorialImage } from './EditorialImage';
 import { AdSenseSlot } from './AdSenseSlot';
 
@@ -116,9 +116,10 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     }
     return 'md';
   });
-  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [voiceState, setVoiceState] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [speechRate, setSpeechRate] = useState<number>(1.0);
-  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const voicePlayerRef = useRef<GoogleNewsVoicePlayer | null>(null);
+  const isSpeaking = voiceState === 'playing' || voiceState === 'loading';
   const [selectedReaction, setSelectedReaction] = useState<'useful' | 'insightful' | 'hot' | null>(() => {
     try {
       const v = localStorage.getItem(`tm24_react_${article.id}`);
@@ -170,12 +171,20 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
   useEffect(() => {
     setActiveOrigin(article.origin);
-    setDigest(null);
     setDigestError(null);
     setCommentError(null);
     setFullContentVi(article.contentVi);
     setFullImageUrl(article.imageUrl);
     setEnTranslateError(null);
+
+    // Restore cached AI digest immediately if available
+    try {
+      const cachedDigestRaw = localStorage.getItem(`tm24_digest_${article.id}`);
+      setDigest(cachedDigestRaw ? (JSON.parse(cachedDigestRaw) as AIDigest) : null);
+    } catch {
+      setDigest(null);
+    }
+
     const alreadyLong =
       article.contentVi.length > 750 && !article.contentVi.includes('tổng hợp tự động từ nguồn chính thức');
     setFullExtracted(alreadyLong || !article.sourceUrl);
@@ -185,16 +194,31 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
       enParas.length > 0 &&
       enParas.length >= Math.max(1, viParas.length - 1) &&
       article.contentEn.length >= Math.max(220, Math.floor(article.contentVi.length * 0.55));
-    setFullEn(
-      hasFullEn
-        ? {
-            titleEn: article.titleEn || article.titleVi,
-            summaryEn: article.summaryEn || article.summaryVi,
-            contentEn: article.contentEn,
-            paragraphsEn: enParas,
-          }
-        : null
-    );
+    if (hasFullEn) {
+      setFullEn({
+        titleEn: article.titleEn || article.titleVi,
+        summaryEn: article.summaryEn || article.summaryVi,
+        contentEn: article.contentEn,
+        paragraphsEn: enParas,
+      });
+    } else {
+      try {
+        const cachedEnRaw = localStorage.getItem(`tm24_en_${article.id}`);
+        if (cachedEnRaw) {
+          const parsedEn = JSON.parse(cachedEnRaw) as {
+            titleEn: string;
+            summaryEn: string;
+            contentEn: string;
+            paragraphsEn: string[];
+          };
+          setFullEn(parsedEn && Array.isArray(parsedEn.paragraphsEn) ? parsedEn : null);
+        } else {
+          setFullEn(null);
+        }
+      } catch {
+        setFullEn(null);
+      }
+    }
     try {
       const savedReact = localStorage.getItem(`tm24_react_${article.id}`);
       setSelectedReaction(
@@ -203,19 +227,15 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     } catch {
       setSelectedReaction(null);
     }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      setIsSpeaking(false);
-    }
+    voicePlayerRef.current?.stop();
+    setVoiceState('idle');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [article.id]);
 
   // Stop audio TTS cleanly on unmount or language switch
   useEffect(() => {
     return () => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      voicePlayerRef.current?.stop();
     };
   }, [lang]);
 
@@ -306,6 +326,11 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         contentEn: parasEn.join('\n\n'),
       };
       setFullEn(translated);
+      try {
+        localStorage.setItem(`tm24_en_${article.id}`, JSON.stringify(translated));
+      } catch {
+        // ignore storage quota
+      }
       onArticleEnriched?.({
         ...article,
         contentVi: sourceViContent,
@@ -490,22 +515,18 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           : 'text-[17px] leading-[1.82]';
 
   const handleToggleSpeech = () => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    if (isSpeaking) {
-      window.speechSynthesis.cancel();
-      setIsSpeaking(false);
+    if (!voicePlayerRef.current) {
+      voicePlayerRef.current = new GoogleNewsVoicePlayer();
+    }
+    if (voiceState !== 'idle') {
+      voicePlayerRef.current.stop();
+      setVoiceState('idle');
       return;
     }
-    window.speechSynthesis.cancel();
-    const spokenText = `${displayTitle}. ${displaySummary}. ${paragraphs.join('. ')}`.slice(0, 12000);
-    const utter = new SpeechSynthesisUtterance(spokenText);
-    utter.lang = lang === 'en' ? 'en-US' : 'vi-VN';
-    utter.rate = speechRate;
-    utter.onend = () => setIsSpeaking(false);
-    utter.onerror = () => setIsSpeaking(false);
-    utteranceRef.current = utter;
-    setIsSpeaking(true);
-    window.speechSynthesis.speak(utter);
+    const spokenText = `${displayTitle}. ${displaySummary}. ${paragraphs.join('. ')}`.slice(0, 9000);
+    void voicePlayerRef.current.speak(spokenText, lang, speechRate, {
+      onStateChange: (nextState) => setVoiceState(nextState),
+    });
   };
 
   const handleReaction = (key: 'useful' | 'insightful' | 'hot') => {
@@ -536,7 +557,13 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
       if (!res.ok) {
         throw new Error(data.error || 'Không thể tóm tắt bài viết bằng AI.');
       }
-      setDigest(data as AIDigest);
+      const nextDigest = data as AIDigest;
+      setDigest(nextDigest);
+      try {
+        localStorage.setItem(`tm24_digest_${article.id}`, JSON.stringify(nextDigest));
+      } catch {
+        // ignore storage quota
+      }
     } catch (err) {
       setDigestError(err instanceof Error ? err.message : 'Lỗi kết nối AI');
     } finally {
@@ -687,7 +714,19 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             }`}
           >
             {isSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-            <span>{isSpeaking ? (lang === 'vi' ? 'Dừng nghe' : 'Stop') : lang === 'vi' ? 'Nghe báo' : 'Listen'}</span>
+            <span>
+              {voiceState === 'loading'
+                ? lang === 'vi'
+                  ? 'Đang tạo giọng...'
+                  : 'Loading voice...'
+                : voiceState === 'playing'
+                  ? lang === 'vi'
+                    ? 'Dừng nghe'
+                    : 'Stop'
+                  : lang === 'vi'
+                    ? 'Nghe báo'
+                    : 'Listen'}
+            </span>
           </button>
 
           {isSpeaking && (
@@ -697,10 +736,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 const rates = [1.0, 1.25, 1.5];
                 const next = rates[(rates.indexOf(speechRate) + 1) % rates.length];
                 setSpeechRate(next);
-                if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                  window.speechSynthesis.cancel();
-                  setIsSpeaking(false);
-                }
+                voicePlayerRef.current?.setRate(next);
               }}
               className="min-h-[40px] px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 font-mono text-xs text-stone-700 dark:text-stone-200"
               title="Speech speed"

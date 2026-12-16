@@ -6,6 +6,8 @@ import {
   BookmarkCheck,
   CloudDownload,
   CloudOff,
+  Flame,
+  Headphones,
   Home,
   Languages,
   Loader2,
@@ -15,6 +17,7 @@ import {
   RefreshCw,
   Search,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   User as UserIcon,
@@ -77,6 +80,21 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { ArticleReader } from './components/ArticleReader';
 import { LibraryView } from './components/LibraryView';
 import { AdminCMS } from './components/AdminCMS';
+import { BrandLogo } from './components/BrandLogo';
+import { DailyUtilitiesBar } from './components/DailyUtilitiesBar';
+import { DailyBriefingModal } from './components/DailyBriefingModal';
+import { MyFeedDrawer } from './components/MyFeedDrawer';
+import {
+  loadMyFeedPreferences,
+  loadReadingStreak,
+  loadSavedCollections,
+  MyFeedPreferences,
+  ReadingStreakState,
+  recordArticleReadForStreak,
+  SavedCollectionsState,
+  saveMyFeedPreferences,
+  saveSavedCollections,
+} from './lib/readerPreferences';
 
 type AppView = 'home' | 'foryou' | 'library' | 'cms';
 
@@ -117,6 +135,14 @@ export default function App() {
   // Reading History & Offline Vault
   const [history, setHistory] = useState<ReadingHistoryRecord[]>(() => loadLocalHistory());
   const [offlineVault, setOfflineVault] = useState<Record<string, NewsArticle>>(() => loadOfflineVault());
+
+  // Reader Engagement Utilities: 60s Briefing, My Feed, Reading Streak, Saved Folders
+  const [showBriefingModal, setShowBriefingModal] = useState(false);
+  const [showMyFeedDrawer, setShowMyFeedDrawer] = useState(false);
+  const [feedMode, setFeedMode] = useState<'all' | 'myfeed'>('all');
+  const [myFeedPrefs, setMyFeedPrefs] = useState<MyFeedPreferences>(() => loadMyFeedPreferences());
+  const [readingStreak, setReadingStreak] = useState<ReadingStreakState>(() => loadReadingStreak());
+  const [savedCollections, setSavedCollections] = useState<SavedCollectionsState>(() => loadSavedCollections());
 
   // Google AdSense Settings
   const [adSenseConfig, setAdSenseConfig] = useState<AdSenseSettings>(DEFAULT_ADSENSE_SETTINGS);
@@ -371,7 +397,7 @@ export default function App() {
         const contentType = res.headers.get('content-type') || '';
         if (!contentType.includes('application/json')) {
           throw new Error(
-            'API tin tức chưa sẵn sàng trên máy chủ triển khai. Vui lòng redeploy kèm cấu hình /api serverless.'
+            `API tin tức phản hồi không hợp lệ (HTTP ${res.status}). Vui lòng redeploy bản mới nhất lên Vercel.`
           );
         }
         const data = await res.json();
@@ -470,11 +496,28 @@ export default function App() {
     return Array.from(set).sort();
   }, [mergedArticles]);
 
+  // Articles matching My Feed (Followed Categories / Sources / Keywords)
+  const myFeedArticles = useMemo(() => {
+    const hasFilter =
+      myFeedPrefs.categories.length > 0 ||
+      myFeedPrefs.sources.length > 0 ||
+      myFeedPrefs.keywords.length > 0;
+    if (!hasFilter) return mergedArticles;
+    return mergedArticles.filter((art) => {
+      const catMatch = myFeedPrefs.categories.includes(art.category);
+      const srcMatch = myFeedPrefs.sources.includes(art.sourceName);
+      const hay = `${art.titleVi} ${art.titleEn} ${art.summaryVi} ${art.tags.join(' ')}`.toLowerCase();
+      const kwMatch = myFeedPrefs.keywords.some((kw) => hay.includes(kw.toLowerCase()));
+      return catMatch || srcMatch || kwMatch;
+    });
+  }, [mergedArticles, myFeedPrefs]);
+
   // Filtered articles for main feed
   const filteredArticles = useMemo(() => {
+    const base = feedMode === 'myfeed' ? myFeedArticles : mergedArticles;
     const q = searchQuery.trim().toLowerCase();
-    return mergedArticles.filter((art) => {
-      if (selectedCategory !== 'all' && art.category !== selectedCategory) return false;
+    return base.filter((art) => {
+      if (feedMode === 'all' && selectedCategory !== 'all' && art.category !== selectedCategory) return false;
       if (selectedSource !== 'all' && art.sourceName !== selectedSource) return false;
       if (q) {
         const hay = `${art.titleVi} ${art.titleEn} ${art.summaryVi} ${art.sourceName} ${art.tags.join(' ')}`.toLowerCase();
@@ -482,7 +525,7 @@ export default function App() {
       }
       return true;
     });
-  }, [mergedArticles, selectedCategory, selectedSource, searchQuery]);
+  }, [feedMode, mergedArticles, myFeedArticles, selectedCategory, selectedSource, searchQuery]);
 
   // Run Gemini AI Batch Classification & Bilingual EN Translation
   const handleRunAiClassification = async () => {
@@ -632,6 +675,7 @@ export default function App() {
     (article: NewsArticle) => {
       setSelectedArticle(article);
       void recordHistory(article);
+      setReadingStreak(recordArticleReadForStreak(article.id));
 
       // Increment view counter on Firestore CMS published articles for verified users
       if (article.origin === 'cms' && userProfile) {
@@ -645,6 +689,44 @@ export default function App() {
       }
     },
     [recordHistory, userProfile]
+  );
+
+  const handleUpdateMyFeed = useCallback((next: MyFeedPreferences) => {
+    setMyFeedPrefs(next);
+    saveMyFeedPreferences(next);
+  }, []);
+
+  const handleAssignFolder = useCallback(
+    (articleId: string, folderId: string) => {
+      setSavedCollections((prev) => {
+        const next: SavedCollectionsState = {
+          ...prev,
+          articleFolderMap: { ...prev.articleFolderMap, [articleId]: folderId },
+        };
+        saveSavedCollections(next);
+        return next;
+      });
+      showToast(lang === 'vi' ? 'Đã chuyển bài vào thư mục.' : 'Moved article to folder.');
+    },
+    [lang, showToast]
+  );
+
+  const handleCreateFolder = useCallback(
+    (name: string) => {
+      const cleaned = name.trim().slice(0, 32);
+      if (!cleaned) return;
+      const id = `folder-${Date.now().toString(36)}`;
+      setSavedCollections((prev) => {
+        const next: SavedCollectionsState = {
+          ...prev,
+          folders: [...prev.folders, { id, nameVi: cleaned, nameEn: cleaned }],
+        };
+        saveSavedCollections(next);
+        return next;
+      });
+      showToast(lang === 'vi' ? `Đã tạo thư mục "${cleaned}".` : `Created folder "${cleaned}".`);
+    },
+    [lang, showToast]
   );
 
   const handleToggleBookmark = useCallback(
@@ -793,17 +875,18 @@ export default function App() {
       ========================================================= */}
       <header className="sticky top-0 z-40 bg-[#F9F8F6]/95 dark:bg-stone-950/95 backdrop-blur-md border-b border-stone-200 dark:border-stone-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line brand wordmark */}
+          {/* Zone 1: Single-line brand mark & wordmark */}
           <button
             type="button"
             onClick={() => {
               setSelectedArticle(null);
               setActiveView('home');
+              setFeedMode('all');
               setSelectedCategory('all');
             }}
-            className="font-serif text-xl sm:text-2xl font-bold tracking-tight text-red-700 dark:text-red-500 whitespace-nowrap shrink-0"
+            className="whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700/40 rounded-lg"
           >
-            {t(lang, 'brand')}
+            <BrandLogo />
           </button>
 
           {/* Zone 2: 4 clean single-line text navigation links */}
@@ -940,19 +1023,43 @@ export default function App() {
         </div>
       </header>
 
+      {/* Operational Daily Utilities Strip (Solar/Lunar, Live Weather, FX, 60s Briefing) */}
+      {!selectedArticle && activeView !== 'cms' && (
+        <DailyUtilitiesBar
+          lang={lang}
+          briefingCount={Math.min(5, mergedArticles.length)}
+          onOpenBriefing={() => setShowBriefingModal(true)}
+        />
+      )}
+
       {/* Curated Vietnamese Press Category Menu & Editorial Utility Strip */}
       {!selectedArticle && activeView !== 'cms' && (
         <div className="border-b border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60">
-          {/* Curated Menu combining VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, VietnamNet */}
+          {/* Curated Menu combining VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, VietnamNet + My Feed */}
           <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-5 overflow-x-auto no-scrollbar border-b border-stone-100 dark:border-stone-800/80">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('home');
+                setFeedMode('myfeed');
+              }}
+              className={`py-3 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                feedMode === 'myfeed' && activeView === 'home'
+                  ? 'border-red-700 dark:border-red-500 text-red-700 dark:text-red-400 font-semibold'
+                  : 'border-transparent text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
+              }`}
+            >
+              {lang === 'vi' ? 'Theo dõi' : 'My Feed'}
+            </button>
             {CATEGORIES.map((cat) => {
-              const active = selectedCategory === cat.id && activeView === 'home';
+              const active = feedMode === 'all' && selectedCategory === cat.id && activeView === 'home';
               return (
                 <button
                   key={cat.id}
                   type="button"
                   onClick={() => {
                     setActiveView('home');
+                    setFeedMode('all');
                     setSelectedCategory(cat.id);
                   }}
                   className={`py-3 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
@@ -997,6 +1104,17 @@ export default function App() {
             </div>
 
             <div className="flex items-center flex-wrap gap-1.5">
+              {/* My Feed Topic Follow Customization */}
+              <button
+                type="button"
+                onClick={() => setShowMyFeedDrawer(true)}
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+                title={lang === 'vi' ? 'Tùy chỉnh chủ đề theo dõi' : 'Customize My Feed'}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
+                <span className="hidden sm:inline">{lang === 'vi' ? 'Chủ đề' : 'Topics'}</span>
+              </button>
+
               {/* VI / EN Mechanism */}
               <button
                 type="button"
@@ -1182,6 +1300,10 @@ export default function App() {
             history={history}
             offlineArticles={offlineVault}
             allArticles={mergedArticles}
+            streak={readingStreak}
+            collections={savedCollections}
+            onAssignFolder={handleAssignFolder}
+            onCreateFolder={handleCreateFolder}
             onOpenArticle={handleOpenArticle}
             onRemoveOffline={(id) => {
               setOfflineVault(removeArticleOffline(id));
@@ -1630,6 +1752,63 @@ export default function App() {
                     {/* Google AdSense Sidebar Unit */}
                     <AdSenseSlot config={adSenseConfig} placement="sidebar" lang={lang} />
 
+                    {/* Daily Reading Streak & 60s Audio Briefing Card */}
+                    <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-2xl p-5 space-y-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-serif text-base font-semibold text-stone-950 dark:text-stone-50">
+                          {lang === 'vi' ? 'Chuỗi đọc báo mỗi ngày' : 'Daily Reading Streak'}
+                        </h3>
+                        <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-red-700 dark:text-red-400 tabular-nums">
+                          <Flame className="w-3.5 h-3.5" />
+                          {readingStreak.currentStreak} {lang === 'vi' ? 'ngày' : 'd'}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs text-stone-600 dark:text-stone-400 tabular-nums">
+                          <span>
+                            {lang === 'vi'
+                              ? `Hôm nay: ${readingStreak.todayArticleIds.length}/${readingStreak.dailyGoal} bài`
+                              : `Today: ${readingStreak.todayArticleIds.length}/${readingStreak.dailyGoal} stories`}
+                          </span>
+                          <span>
+                            {lang === 'vi'
+                              ? `Kỷ lục: ${readingStreak.longestStreak} ngày`
+                              : `Best: ${readingStreak.longestStreak}d`}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-stone-200 dark:bg-stone-800 overflow-hidden">
+                          <div
+                            className="h-full bg-red-700 dark:bg-red-500 transition-all duration-300"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                Math.round(
+                                  (readingStreak.todayArticleIds.length / Math.max(1, readingStreak.dailyGoal)) * 100
+                                )
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setShowBriefingModal(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition-colors"
+                        >
+                          <Headphones className="w-3.5 h-3.5" />
+                          <span>{lang === 'vi' ? 'Nghe bản tin 60s' : '60s Briefing'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveView('library')}
+                          className="px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
+                        >
+                          {lang === 'vi' ? 'Tủ bài lưu' : 'Collections'}
+                        </button>
+                      </div>
+                    </div>
+
                     {/* Offline Vault & Push Summary Card */}
                     <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-2xl p-5 space-y-3">
                       <h3 className="font-serif text-base font-semibold text-stone-950 dark:text-stone-50">
@@ -1668,13 +1847,19 @@ export default function App() {
       {/* Quiet Editorial Footer (Desktop) */}
       <footer className="hidden md:block border-t border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-950 py-8">
         <div className="max-w-7xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-stone-500 dark:text-stone-400">
-          <p>
-            <strong className="font-serif text-stone-900 dark:text-stone-100">TinMới24</strong> ·{' '}
-            {lang === 'vi'
-              ? 'Tổng hợp tự động từ VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, VietnamNet'
-              : 'Automated Vietnamese press aggregation & bilingual AI curation'}
-          </p>
+          <div className="flex items-center gap-3">
+            <BrandLogo size="sm" />
+            <span>·</span>
+            <span>
+              {lang === 'vi'
+                ? 'Tổng hợp tự động từ VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, VietnamNet'
+                : 'Automated Vietnamese press aggregation & bilingual AI curation'}
+            </span>
+          </div>
           <div className="flex items-center gap-5">
+            <button type="button" onClick={() => setShowBriefingModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
+              {lang === 'vi' ? 'Bản tin 60s' : '60s Briefing'}
+            </button>
             <button type="button" onClick={toggleLang} className="hover:text-stone-900 dark:hover:text-stone-100">
               {lang === 'vi' ? 'English' : 'Tiếng Việt'}
             </button>
@@ -1687,6 +1872,32 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {/* 60-Second Daily Audio/Visual Briefing Modal */}
+      {showBriefingModal && (
+        <DailyBriefingModal
+          articles={mergedArticles}
+          lang={lang}
+          onClose={() => setShowBriefingModal(false)}
+          onOpenArticle={handleOpenArticle}
+        />
+      )}
+
+      {/* My Feed Topic & Source Follow Drawer */}
+      {showMyFeedDrawer && (
+        <MyFeedDrawer
+          lang={lang}
+          preferences={myFeedPrefs}
+          availableSources={availableSources}
+          matchingCount={myFeedArticles.length}
+          onChange={handleUpdateMyFeed}
+          onClose={() => {
+            setShowMyFeedDrawer(false);
+            setActiveView('home');
+            setFeedMode('myfeed');
+          }}
+        />
+      )}
 
       {/* =========================================================
           MOBILE THUMB-ZONE BOTTOM NAVIGATION BAR (<= 15% sticky cap)
