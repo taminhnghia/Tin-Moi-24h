@@ -59,6 +59,7 @@ interface ArticleReaderProps {
   onToggleOffline: (article: NewsArticle) => void;
   adSenseConfig: AdSenseSettings;
   onPublishRssToCms?: (article: NewsArticle) => Promise<NewsArticle | null>;
+  onArticleEnriched?: (enriched: NewsArticle) => void;
 }
 
 function sanitizeId(raw: string): string {
@@ -79,6 +80,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   onToggleOffline,
   adSenseConfig,
   onPublishRssToCms,
+  onArticleEnriched,
 }) => {
   const [digest, setDigest] = useState<AIDigest | null>(null);
   const [loadingDigest, setLoadingDigest] = useState(false);
@@ -86,6 +88,23 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [showSharePanel, setShowSharePanel] = useState(false);
   const [readProgress, setReadProgress] = useState(0);
+
+  // Full Vietnamese article extraction + full English translation state
+  const [fullContentVi, setFullContentVi] = useState<string>(article.contentVi);
+  const [fullImageUrl, setFullImageUrl] = useState<string>(article.imageUrl);
+  const [loadingFullArticle, setLoadingFullArticle] = useState(false);
+  const [fullExtracted, setFullExtracted] = useState(false);
+
+  const [fullEn, setFullEn] = useState<{ titleEn: string; summaryEn: string; contentEn: string } | null>(() => {
+    const hasFullEn =
+      Boolean(article.contentEn) &&
+      article.contentEn.length >= Math.max(220, Math.floor(article.contentVi.length * 0.55));
+    return hasFullEn
+      ? { titleEn: article.titleEn || article.titleVi, summaryEn: article.summaryEn || article.summaryVi, contentEn: article.contentEn }
+      : null;
+  });
+  const [loadingFullEn, setLoadingFullEn] = useState(false);
+  const [enTranslateError, setEnTranslateError] = useState<string | null>(null);
 
   // Real-time comments state
   const [comments, setComments] = useState<ArticleComment[]>([]);
@@ -100,8 +119,117 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     setDigest(null);
     setDigestError(null);
     setCommentError(null);
+    setFullContentVi(article.contentVi);
+    setFullImageUrl(article.imageUrl);
+    setEnTranslateError(null);
+    const alreadyLong = article.contentVi.length > 750 && !article.contentVi.includes('tổng hợp tự động từ nguồn chính thức');
+    setFullExtracted(alreadyLong || !article.sourceUrl);
+    const hasFullEn =
+      Boolean(article.contentEn) &&
+      article.contentEn.length >= Math.max(220, Math.floor(article.contentVi.length * 0.55));
+    setFullEn(
+      hasFullEn
+        ? {
+            titleEn: article.titleEn || article.titleVi,
+            summaryEn: article.summaryEn || article.summaryVi,
+            contentEn: article.contentEn,
+          }
+        : null
+    );
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [article.id, article.origin]);
+  }, [article.id]);
+
+  // 1. Automatically fetch full multi-paragraph Vietnamese article from source newspaper
+  useEffect(() => {
+    if (fullExtracted || !article.sourceUrl) return;
+    let cancelled = false;
+    const loadFull = async () => {
+      setLoadingFullArticle(true);
+      try {
+        const res = await fetch('/api/news/extract', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sourceUrl: article.sourceUrl }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { contentVi?: string; imageUrl?: string };
+        if (cancelled) return;
+        if (data.contentVi && data.contentVi.length > 180) {
+          setFullContentVi(data.contentVi);
+          const nextImage = data.imageUrl || article.imageUrl;
+          if (data.imageUrl) setFullImageUrl(data.imageUrl);
+          // Clear stale short EN translation so EN translates the newly fetched full Vietnamese article
+          setFullEn((prev) =>
+            prev && prev.contentEn.length >= Math.floor(data.contentVi!.length * 0.5) ? prev : null
+          );
+          onArticleEnriched?.({
+            ...article,
+            contentVi: data.contentVi,
+            imageUrl: nextImage,
+          });
+        }
+      } catch {
+        // Keep RSS content gracefully if offline or source unreachable
+      } finally {
+        if (!cancelled) {
+          setLoadingFullArticle(false);
+          setFullExtracted(true);
+        }
+      }
+    };
+    void loadFull();
+    return () => {
+      cancelled = true;
+    };
+  }, [article, fullExtracted, onArticleEnriched]);
+
+  // 2. Automatically translate ENTIRE Vietnamese article into English whenever lang === 'en'
+  const translateFullToEnglish = async (sourceViContent: string) => {
+    setLoadingFullEn(true);
+    setEnTranslateError(null);
+    try {
+      const res = await fetch('/api/ai/translate-article', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: article.id,
+          titleVi: article.titleVi,
+          summaryVi: article.summaryVi,
+          contentVi: sourceViContent,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not translate the full article to English.');
+      }
+      const translated = {
+        titleEn: String(data.titleEn || article.titleVi),
+        summaryEn: String(data.summaryEn || article.summaryVi),
+        contentEn: String(data.contentEn || sourceViContent),
+      };
+      setFullEn(translated);
+      onArticleEnriched?.({
+        ...article,
+        contentVi: sourceViContent,
+        imageUrl: fullImageUrl,
+        titleEn: translated.titleEn,
+        summaryEn: translated.summaryEn,
+        contentEn: translated.contentEn,
+      });
+    } catch (err) {
+      setEnTranslateError(err instanceof Error ? err.message : 'Translation error');
+    } finally {
+      setLoadingFullEn(false);
+    }
+  };
+
+  useEffect(() => {
+    if (lang !== 'en') return;
+    if (loadingFullArticle) return; // Wait for full VI text before translating so EN gets the COMPLETE article
+    if (fullEn || loadingFullEn || enTranslateError) return;
+    void translateFullToEnglish(fullContentVi);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang, loadingFullArticle, fullContentVi, fullEn, loadingFullEn, enTranslateError]);
 
   // Reading depth progress bar
   useEffect(() => {
@@ -167,16 +295,28 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     return lang === 'vi' ? cat?.labelVi || article.category : cat?.labelEn || article.category;
   }, [article.category, lang]);
 
+  const enrichedArticle: NewsArticle = useMemo(
+    () => ({
+      ...article,
+      contentVi: fullContentVi,
+      imageUrl: fullImageUrl,
+      titleEn: fullEn?.titleEn || article.titleEn,
+      summaryEn: fullEn?.summaryEn || article.summaryEn,
+      contentEn: fullEn?.contentEn || article.contentEn,
+    }),
+    [article, fullContentVi, fullImageUrl, fullEn]
+  );
+
   const displayTitle =
-    lang === 'en' ? digest?.titleEn || article.titleEn || article.titleVi : article.titleVi;
+    lang === 'en' ? fullEn?.titleEn || digest?.titleEn || article.titleEn || article.titleVi : article.titleVi;
 
   const displaySummary =
-    lang === 'en' ? article.summaryEn || article.summaryVi : article.summaryVi;
+    lang === 'en' ? fullEn?.summaryEn || article.summaryEn || article.summaryVi : article.summaryVi;
 
   const rawBody =
     lang === 'en'
-      ? digest?.contentEn || article.contentEn || article.contentVi
-      : article.contentVi;
+      ? fullEn?.contentEn || article.contentEn || fullContentVi
+      : fullContentVi;
 
   const paragraphs = useMemo(
     () =>
@@ -199,7 +339,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         body: JSON.stringify({
           titleVi: article.titleVi,
           summaryVi: article.summaryVi,
-          contentVi: article.contentVi,
+          contentVi: fullContentVi,
         }),
       });
       const data = await res.json();
@@ -252,7 +392,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     setPromotingToCms(true);
     setCommentError(null);
     try {
-      const published = await onPublishRssToCms(article);
+      const published = await onPublishRssToCms(enrichedArticle);
       if (published) {
         setActiveOrigin('cms');
       }
@@ -358,7 +498,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
           <button
             type="button"
-            onClick={() => onToggleOffline(article)}
+            onClick={() => onToggleOffline(enrichedArticle)}
             className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors ${
               isSavedOffline
                 ? 'border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
@@ -371,7 +511,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
           <button
             type="button"
-            onClick={() => onToggleBookmark(article)}
+            onClick={() => onToggleBookmark(enrichedArticle)}
             className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors ${
               isBookmarked
                 ? 'border-red-700/40 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300'
@@ -511,21 +651,54 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         {/* Cover Photography */}
         <figure className="mt-8">
           <div className="aspect-[16/9] w-full overflow-hidden rounded-2xl bg-stone-200 dark:bg-stone-800">
-            <EditorialImage src={article.imageUrl} alt={displayTitle} category={article.category} />
+            <EditorialImage src={fullImageUrl} alt={displayTitle} category={article.category} />
           </div>
           <figcaption className="mt-2.5 text-xs text-stone-500 dark:text-stone-400 italic">
             {lang === 'vi' ? `Ảnh minh họa · Nguồn: ${article.sourceName}` : `Editorial visual · Source: ${article.sourceName}`}
           </figcaption>
         </figure>
 
+        {/* Full-article extraction / full VI->EN translation progress indicator */}
+        {(loadingFullArticle || (lang === 'en' && loadingFullEn)) && (
+          <div className="mt-6 flex items-center gap-2.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-4 py-3 text-xs text-stone-600 dark:text-stone-300">
+            <Loader2 className="w-4 h-4 animate-spin text-red-700 dark:text-red-400 shrink-0" />
+            <span>
+              {loadingFullArticle
+                ? lang === 'vi'
+                  ? `Đang tải toàn văn chi tiết từ ${article.sourceName}...`
+                  : `Loading full Vietnamese article from ${article.sourceName}...`
+                : 'Translating the entire Vietnamese article into English with AI...'}
+            </span>
+          </div>
+        )}
+
+        {lang === 'en' && enTranslateError && (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-600/30 bg-red-50 dark:bg-red-950/30 px-4 py-3 text-xs text-red-800 dark:text-red-300">
+            <span>{enTranslateError}</span>
+            <button
+              type="button"
+              onClick={() => void translateFullToEnglish(fullContentVi)}
+              className="font-semibold underline whitespace-nowrap"
+            >
+              Retry English Translation
+            </button>
+          </div>
+        )}
+
+        {lang === 'en' && fullEn && !loadingFullEn && (
+          <p className="mt-6 text-xs text-stone-500 dark:text-stone-400">
+            Full English edition translated verbatim from the Vietnamese original ({article.sourceName}).
+          </p>
+        )}
+
         {/* Main Editorial Prose */}
-        <div className="mt-8 space-y-5 text-[17px] leading-[1.8] text-stone-800 dark:text-stone-200 max-w-prose">
+        <div className="mt-6 space-y-5 text-[17px] leading-[1.82] text-stone-800 dark:text-stone-200 max-w-prose">
           {paragraphs.map((para, idx) => (
             <React.Fragment key={idx}>
               <p className={idx === 0 ? 'first-letter:font-serif first-letter:text-4xl first-letter:font-semibold first-letter:float-left first-letter:mr-2.5 first-letter:leading-none first-letter:text-red-800 dark:first-letter:text-red-400' : ''}>
                 {para}
               </p>
-              {idx === 0 && (
+              {idx === 1 && (
                 <AdSenseSlot
                   config={adSenseConfig}
                   placement="inArticle"

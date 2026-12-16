@@ -58,7 +58,7 @@ interface AdminCMSProps {
 
 type CmsTab = 'posts' | 'sources' | 'users' | 'adsense';
 
-const ALL_ROLES: UserRole[] = ['administrator', 'editor', 'author', 'contributor', 'subscriber'];
+const ALL_ROLES: UserRole[] = ['super_admin', 'administrator', 'editor', 'author', 'contributor', 'subscriber'];
 
 const DEFAULT_SEED_SOURCES: Omit<NewsSourceConfig, 'id'>[] = [
   {
@@ -81,7 +81,7 @@ const DEFAULT_SEED_SOURCES: Omit<NewsSourceConfig, 'id'>[] = [
     name: 'Thanh Niên',
     domain: 'thanhnien.vn',
     rssUrl: 'https://thanhnien.vn/rss/home.rss',
-    defaultCategory: 'van-hoa',
+    defaultCategory: 'du-lich',
     enabled: true,
     autoSyncMinutes: 15,
   },
@@ -1129,10 +1129,11 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                           <td className="py-3 px-4">
                             <select
                               value={u.role}
+                              disabled={!roleMeta.isSuperAdmin && u.role === 'super_admin'}
                               onChange={(e) => handleChangeUserRole(u, e.target.value as UserRole)}
-                              className="rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 px-3 py-1.5 text-xs font-medium text-stone-900 dark:text-stone-100"
+                              className="rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 px-3 py-1.5 text-xs font-medium text-stone-900 dark:text-stone-100 disabled:opacity-50"
                             >
-                              {ALL_ROLES.map((r) => (
+                              {ALL_ROLES.filter((r) => roleMeta.isSuperAdmin || r !== 'super_admin' || u.role === 'super_admin').map((r) => (
                                 <option key={r} value={r}>
                                   {lang === 'vi' ? ROLE_META[r].labelVi : ROLE_META[r].labelEn}
                                 </option>

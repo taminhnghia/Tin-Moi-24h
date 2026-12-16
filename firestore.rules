@@ -9,7 +9,7 @@ service cloud.firestore {
     }
 
     // =========================================================
-    // Global Hardened Primitives
+    // Global Hardened Primitives & Super Admin RBAC
     // =========================================================
 
     function isSignedIn() {
@@ -36,8 +36,9 @@ service cloud.firestore {
       return isVerified() && request.auth.uid == userId;
     }
 
-    function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'keita2610.vn@gmail.com';
+    function isBootstrappedSuperAdmin() {
+      return isVerified() &&
+        request.auth.token.email in ['taminhnghia.com@gmail.com', 'keita2610.vn@gmail.com'];
     }
 
     function userDocExists(uid) {
@@ -48,8 +49,16 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(uid)).data.role;
     }
 
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || (
+        isVerified() &&
+        userDocExists(request.auth.uid) &&
+        getUserRole(request.auth.uid) == 'super_admin'
+      );
+    }
+
     function isAdmin() {
-      return isBootstrappedAdmin() || (
+      return isSuperAdmin() || (
         isVerified() &&
         userDocExists(request.auth.uid) &&
         getUserRole(request.auth.uid) == 'administrator'
@@ -81,11 +90,31 @@ service cloud.firestore {
     }
 
     function isValidCategory(cat) {
-      return cat is string && cat in ['thoi-su', 'kinh-doanh', 'cong-nghe', 'the-gioi', 'the-thao', 'van-hoa', 'giao-duc'];
+      return cat is string && cat in [
+        'thoi-su',
+        'the-gioi',
+        'kinh-doanh',
+        'bat-dong-san',
+        'cong-nghe',
+        'xe',
+        'the-thao',
+        'giai-tri',
+        'phap-luat',
+        'giao-duc',
+        'suc-khoe',
+        'du-lich'
+      ];
     }
 
     function isValidRole(role) {
-      return role is string && role in ['administrator', 'editor', 'author', 'contributor', 'subscriber'];
+      return role is string && role in [
+        'super_admin',
+        'administrator',
+        'editor',
+        'author',
+        'contributor',
+        'subscriber'
+      ];
     }
 
     function isValidArticleStatus(st) {
@@ -236,7 +265,7 @@ service cloud.firestore {
     }
 
     // =========================================================
-    // Collection: /users/{userId} (PII Isolated + RBAC Protected)
+    // Collection: /users/{userId} (PII Isolated + Super Admin Protected)
     // =========================================================
 
     match /users/{userId} {
@@ -250,9 +279,10 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           (request.auth.uid == userId && incoming().email == request.auth.token.email && (
             incoming().role == 'subscriber' ||
-            (isBootstrappedAdmin() && incoming().role == 'administrator')
+            (isBootstrappedSuperAdmin() && incoming().role == 'super_admin')
           )) ||
-          isAdmin()
+          (isSuperAdmin()) ||
+          (isAdmin() && incoming().role != 'super_admin')
         );
 
       allow update: if isValidId(userId) &&
@@ -262,15 +292,20 @@ service cloud.firestore {
         incoming().email == existing().email &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Action 1: Admin changes user role or settings
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'photoURL', 'preferredLang', 'pushEnabled', 'updatedAt'])) ||
-          // Action 2: Owner updates personal preferences (cannot touch role)
+          // Action 1: Super Admin can manage any user role (including promoting/demoting super_admin)
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'photoURL', 'preferredLang', 'pushEnabled', 'updatedAt'])) ||
+          // Action 2: Administrator can manage non-super_admin users and cannot assign super_admin
+          (isAdmin() &&
+            existing().role != 'super_admin' &&
+            incoming().role != 'super_admin' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'photoURL', 'preferredLang', 'pushEnabled', 'updatedAt'])) ||
+          // Action 3: Owner updates personal preferences (cannot touch role)
           (isOwner(userId) &&
             incoming().role == existing().role &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'preferredLang', 'pushEnabled', 'updatedAt']))
         );
 
-      allow delete: if isValidId(userId) && isAdmin();
+      allow delete: if isValidId(userId) && isSuperAdmin() && existing().role != 'super_admin';
 
       // Subcollection: /users/{userId}/history/{articleId}
       match /history/{articleId} {
@@ -334,7 +369,7 @@ service cloud.firestore {
         incoming().authorId == existing().authorId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Action 1: Editor/Admin full editorial moderation & publishing
+          // Action 1: Editor/Admin/SuperAdmin full editorial moderation & publishing
           (isEditor() && incoming().diff(existing()).affectedKeys().hasOnly([
             'titleVi', 'titleEn', 'summaryVi', 'summaryEn', 'contentVi', 'contentEn',
             'category', 'sourceName', 'sourceUrl', 'imageUrl', 'tags', 'status',

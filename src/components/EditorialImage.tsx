@@ -4,12 +4,17 @@ import { CategoryId } from '../types';
 
 const CATEGORY_FALLBACKS: Record<CategoryId, string> = {
   'thoi-su': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
-  'kinh-doanh': '/src/assets/images/news_economy_port_1797437850638.jpg',
-  'cong-nghe': '/src/assets/images/news_tech_semiconductor_1797437853606.jpg',
   'the-gioi': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
+  'kinh-doanh': '/src/assets/images/news_economy_port_1797437850638.jpg',
+  'bat-dong-san': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
+  'cong-nghe': '/src/assets/images/news_tech_semiconductor_1797437853606.jpg',
+  'xe': '/src/assets/images/news_economy_port_1797437850638.jpg',
   'the-thao': '/src/assets/images/news_sports_stadium_1797437854547.jpg',
-  'van-hoa': '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
+  'giai-tri': '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
+  'phap-luat': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
   'giao-duc': '/src/assets/images/news_tech_semiconductor_1797437853606.jpg',
+  'suc-khoe': '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
+  'du-lich': '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
 };
 
 interface EditorialImageProps {

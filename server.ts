@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import Parser from 'rss-parser';
 import { GoogleGenAI } from '@google/genai';
@@ -34,24 +35,34 @@ const ALLOWED_RSS_HOSTS = new Set([
 
 const VALID_CATEGORIES = [
   'thoi-su',
-  'kinh-doanh',
-  'cong-nghe',
   'the-gioi',
+  'kinh-doanh',
+  'bat-dong-san',
+  'cong-nghe',
+  'xe',
   'the-thao',
-  'van-hoa',
+  'giai-tri',
+  'phap-luat',
   'giao-duc',
+  'suc-khoe',
+  'du-lich',
 ] as const;
 
 type CategoryId = (typeof VALID_CATEGORIES)[number];
 
 const CATEGORY_FALLBACK_IMAGES: Record<CategoryId, string> = {
   'thoi-su': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
-  'kinh-doanh': '/src/assets/images/news_economy_port_1797437850638.jpg',
-  'cong-nghe': '/src/assets/images/news_tech_semiconductor_1797437853606.jpg',
   'the-gioi': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
+  'kinh-doanh': '/src/assets/images/news_economy_port_1797437850638.jpg',
+  'bat-dong-san': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
+  'cong-nghe': '/src/assets/images/news_tech_semiconductor_1797437853606.jpg',
+  'xe': '/src/assets/images/news_economy_port_1797437850638.jpg',
   'the-thao': '/src/assets/images/news_sports_stadium_1797437854547.jpg',
-  'van-hoa': '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
+  'giai-tri': '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
+  'phap-luat': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
   'giao-duc': '/src/assets/images/news_tech_semiconductor_1797437853606.jpg',
+  'suc-khoe': '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
+  'du-lich': '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
 };
 
 interface DefaultFeedConfig {
@@ -85,6 +96,13 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     defaultCategory: 'cong-nghe',
   },
   {
+    id: 'vnexpress-thegioi',
+    name: 'VnExpress',
+    domain: 'vnexpress.net',
+    rssUrl: 'https://vnexpress.net/rss/the-gioi.rss',
+    defaultCategory: 'the-gioi',
+  },
+  {
     id: 'tuoitre-home',
     name: 'Tuổi Trẻ',
     domain: 'tuoitre.vn',
@@ -96,7 +114,7 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     name: 'Thanh Niên',
     domain: 'thanhnien.vn',
     rssUrl: 'https://thanhnien.vn/rss/home.rss',
-    defaultCategory: 'van-hoa',
+    defaultCategory: 'du-lich',
   },
   {
     id: 'dantri-home',
@@ -111,13 +129,6 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     domain: 'vietnamnet.vn',
     rssUrl: 'https://vietnamnet.vn/rss/the-thao.rss',
     defaultCategory: 'the-thao',
-  },
-  {
-    id: 'vnexpress-thegioi',
-    name: 'VnExpress',
-    domain: 'vnexpress.net',
-    rssUrl: 'https://vnexpress.net/rss/the-gioi.rss',
-    defaultCategory: 'the-gioi',
   },
 ];
 
@@ -195,20 +206,203 @@ function isSafeHttpUrl(url: string): boolean {
   }
 }
 
+function decodeHtmlEntities(text: string): string {
+  const named: Record<string, string> = {
+    nbsp: ' ',
+    amp: '&',
+    quot: '"',
+    apos: "'",
+    lt: '<',
+    gt: '>',
+    ndash: '–',
+    mdash: '—',
+    lsquo: '‘',
+    rsquo: '’',
+    ldquo: '“',
+    rdquo: '”',
+    hellip: '…',
+    agrave: 'à',
+    aacute: 'á',
+    acirc: 'â',
+    atilde: 'ã',
+    egrave: 'è',
+    eacute: 'é',
+    ecirc: 'ê',
+    igrave: 'ì',
+    iacute: 'í',
+    ograve: 'ò',
+    oacute: 'ó',
+    ocirc: 'ô',
+    otilde: 'õ',
+    ugrave: 'ù',
+    uacute: 'ú',
+    yacute: 'ý',
+    Agrave: 'À',
+    Aacute: 'Á',
+    Acirc: 'Â',
+    Atilde: 'Ã',
+    Egrave: 'È',
+    Eacute: 'É',
+    Ecirc: 'Ê',
+    Igrave: 'Ì',
+    Iacute: 'Í',
+    Ograve: 'Ò',
+    Oacute: 'Ó',
+    Ocirc: 'Ô',
+    Otilde: 'Õ',
+    Ugrave: 'Ù',
+    Uacute: 'Ú',
+    Yacute: 'Ý',
+  };
+
+  return text
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&([a-zA-Z]+);/g, (full, name) => (name in named ? named[name] : full));
+}
+
 function stripHtml(html: string): string {
-  return html
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
+  return decodeHtmlEntities(
+    html
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+  )
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// In-memory caches for full extracted Vietnamese articles and full EN translations
+const fullArticleCache = new Map<string, { contentVi: string; imageUrl?: string; fetchedAt: number }>();
+const fullTranslationCache = new Map<string, { titleEn: string; summaryEn: string; contentEn: string }>();
+const FULL_ARTICLE_TTL_MS = 30 * 60 * 1000;
+
+async function extractFullVietnameseArticle(sourceUrl: string): Promise<{ contentVi: string; imageUrl?: string } | null> {
+  if (!isAllowedRssUrl(sourceUrl)) {
+    return null;
+  }
+
+  const cached = fullArticleCache.get(sourceUrl);
+  if (cached && Date.now() - cached.fetchedAt < FULL_ARTICLE_TTL_MS) {
+    return { contentVi: cached.contentVi, imageUrl: cached.imageUrl };
+  }
+
+  const response = await fetch(sourceUrl, {
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'vi-VN,vi;q=0.9,en;q=0.8',
+    },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(9000),
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+
+  // Ensure redirect target still belongs to allowed Vietnamese press domains
+  if (response.url && !isAllowedRssUrl(response.url)) {
+    return null;
+  }
+
+  const html = await response.text();
+
+  // Extract high-resolution OpenGraph cover image if available
+  const ogImgMatch =
+    html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+  const ogImage = ogImgMatch?.[1] && isSafeHttpUrl(ogImgMatch[1]) ? ogImgMatch[1] : undefined;
+
+  // Isolate main article container used across VnExpress, Tuoi Tre, Thanh Nien, Dan Tri, VietnamNet
+  let cleaned = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+    .replace(/<header[\s\S]*?<\/header>/gi, ' ')
+    .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+    .replace(/<aside[\s\S]*?<\/aside>/gi, ' ')
+    .replace(/<form[\s\S]*?<\/form>/gi, ' ')
+    .replace(/<figure[\s\S]*?<\/figure>/gi, ' ');
+
+  const noisePattern =
+    /^(xem thêm|đọc thêm|tin liên quan|theo dõi|bình luận|chia sẻ|nguồn:|ảnh:|video:|copyright|bản quyền|tòa soạn|hotline|liên hệ quảng cáo|đăng ký nhận tin|tải app|bạn có thể quan tâm|cùng chuyên mục|tin mới nhất)/i;
+
+  const extractParagraphsFromHtml = (fragment: string): string[] => {
+    const pMatches = Array.from(fragment.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi));
+    const list: string[] = [];
+    const seen = new Set<string>();
+    for (const m of pMatches) {
+      const text = stripHtml(m[1] || '');
+      if (text.length < 35) continue;
+      if (noisePattern.test(text)) continue;
+      const key = text.slice(0, 80).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(text);
+      if (list.length >= 28) break;
+    }
+    return list;
+  };
+
+  // Evaluate dedicated Vietnamese newsroom containers + all <article> tags and pick the richest body
+  const candidateFragments: string[] = [];
+
+  // 1. Named main-content wrappers used by VnExpress, Tuoi Tre, Thanh Nien, Dan Tri, VietnamNet
+  const contentContainerPatterns = [
+    /<div[^>]+class=["'][^"']*(?:detail-content|maincontent|fck_detail|singular-content|article-body|content-detail|detail__content)[^"']*["'][^>]*>([\s\S]{300,60000}?)<\/div>/gi,
+    /<article[^>]*>([\s\S]*?)<\/article>/gi,
+  ];
+
+  for (const pattern of contentContainerPatterns) {
+    for (const m of cleaned.matchAll(pattern)) {
+      if (m[1]) candidateFragments.push(m[1]);
+    }
+  }
+
+  let bestParagraphs: string[] = [];
+  let bestScore = 0;
+
+  for (const frag of candidateFragments) {
+    const paras = extractParagraphsFromHtml(frag);
+    const score = paras.reduce((sum, p) => sum + p.length, 0);
+    if (score > bestScore) {
+      bestScore = score;
+      bestParagraphs = paras;
+    }
+  }
+
+  // Fallback to scanning the full cleaned page if specialized containers didn't yield enough body text
+  if (bestParagraphs.length < 3 || bestScore < 400) {
+    const fullPageParas = extractParagraphsFromHtml(cleaned);
+    const fullScore = fullPageParas.reduce((sum, p) => sum + p.length, 0);
+    if (fullScore > bestScore) {
+      bestParagraphs = fullPageParas;
+    }
+  }
+
+  const paragraphs = bestParagraphs;
+
+  if (paragraphs.length === 0) {
+    return null;
+  }
+
+  const fullContent = paragraphs.join('\n\n').slice(0, 22000);
+  fullArticleCache.set(sourceUrl, {
+    contentVi: fullContent,
+    imageUrl: ogImage,
+    fetchedAt: Date.now(),
+  });
+  return { contentVi: fullContent, imageUrl: ogImage };
 }
 
 function extractImageFromItem(item: Record<string, unknown>, fallbackCategory: CategoryId): string {
@@ -244,20 +438,35 @@ function inferCategoryHeuristic(title: string, summary: string, fallback: Catego
   if (/(ai|trí tuệ nhân tạo|bán dẫn|chip|công nghệ|iphone|samsung|phần mềm|startup|không gian mạng|chuyển đổi số)/.test(text)) {
     return 'cong-nghe';
   }
-  if (/(chứng khoán|vn-index|ngân hàng|lãi suất|xuất khẩu|bất động sản|gdp|doanh nghiệp|tỷ giá|vàng|kinh tế|thương mại)/.test(text)) {
+  if (/(bất động sản|chung cư|nhà ở xã hội|đất nền|đô thị|sổ đỏ|căn hộ)/.test(text)) {
+    return 'bat-dong-san';
+  }
+  if (/(ô tô|xe điện|xe máy|vinfast|toyota|hyundai|cao tốc|giao thông|lái xe)/.test(text)) {
+    return 'xe';
+  }
+  if (/(chứng khoán|vn-index|ngân hàng|lãi suất|xuất khẩu|gdp|doanh nghiệp|tỷ giá|vàng|kinh tế|thương mại)/.test(text)) {
     return 'kinh-doanh';
   }
   if (/(bóng đá|v-league|premier league|champions league|sea games|aff|quần vợt|thể thao|hlv|đội tuyển|ghi bàn)/.test(text)) {
     return 'the-thao';
   }
+  if (/(công an|khởi tố|bắt giam|tòa án|xét xử|lừa đảo|pháp luật|vi phạm|truy tố)/.test(text)) {
+    return 'phap-luat';
+  }
+  if (/(bệnh viện|y tế|sức khỏe|bác sĩ|ung thư|dinh dưỡng|vaccine|phẫu thuật|dịch bệnh)/.test(text)) {
+    return 'suc-khoe';
+  }
+  if (/(giáo dục|đại học|tuyển sinh|học sinh|thi tốt nghiệp|sinh viên|trường học)/.test(text)) {
+    return 'giao-duc';
+  }
+  if (/(điện ảnh|âm nhạc|ca sĩ|diễn viên|showbiz|hoa hậu|phim|concert|giải trí)/.test(text)) {
+    return 'giai-tri';
+  }
   if (/(mỹ|trung quốc|nga|ukraine|châu âu|g7|liên hợp quốc|ngoại giao|nhật bản|hàn quốc|asean|quốc tế|thế giới)/.test(text)) {
     return 'the-gioi';
   }
-  if (/(giáo dục|đại học|tuyển sinh|bệnh viện|y tế|sức khỏe|bác sĩ|học sinh|thi tốt nghiệp|dinh dưỡng)/.test(text)) {
-    return 'giao-duc';
-  }
-  if (/(ẩm thực|du lịch|điện ảnh|âm nhạc|văn hóa|di sản|phố cổ|lễ hội|nghệ thuật|sách|đời sống)/.test(text)) {
-    return 'van-hoa';
+  if (/(ẩm thực|du lịch|di sản|phố cổ|lễ hội|nghệ thuật|sách|đời sống|văn hóa)/.test(text)) {
+    return 'du-lich';
   }
   return fallback;
 }
@@ -330,9 +539,9 @@ function getStarterFallbackArticles(): AggregatedArticle[] {
       summaryEn: 'Over 120 heritage buildings and creative ateliers in Hoan Kiem District have been digitized bilingually, drawing strong international visitor engagement.',
       contentVi: 'Không gian văn hóa phố cổ Hà Nội trở nên sống động hơn với tuyến trải nghiệm kết hợp bảo tồn kiến trúc truyền thống và triển lãm nghệ thuật đương đại.\n\nDu khách chỉ cần quét mã tại các điểm dừng để nghe thuyết minh song ngữ Việt - Anh về lịch sử 36 phố phường, ẩm thực bản địa và các làng nghề thủ công lâu đời.',
       contentEn: 'Hanoi’s Old Quarter is welcoming visitors with a newly curated cultural trail connecting preserved historic architecture with contemporary craft studios.\n\nWalkers can access bilingual audio guides detailing the century-old guild streets, heritage culinary spots, and traditional artisan workshops.',
-      category: 'van-hoa',
+      category: 'du-lich',
       sourceName: 'Thanh Niên',
-      sourceUrl: 'https://thanhnien.vn/van-hoa.htm',
+      sourceUrl: 'https://thanhnien.vn/du-lich.htm',
       imageUrl: '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
       tags: ['Hà Nội', 'Di sản', 'Du lịch'],
       isBreaking: false,
@@ -598,8 +807,8 @@ async function startServer() {
         store: false,
         system_instruction:
           'Bạn là biên tập viên AI cao cấp của báo tổng hợp TinMới24 tại Việt Nam. ' +
-          'Hãy phân loại chính xác từng bài báo vào đúng 1 trong 7 chuyên mục: ' +
-          'thoi-su, kinh-doanh, cong-nghe, the-gioi, the-thao, van-hoa, giao-duc. ' +
+          'Hãy phân loại chính xác từng bài báo vào đúng 1 trong 12 chuyên mục: ' +
+          'thoi-su, the-gioi, kinh-doanh, bat-dong-san, cong-nghe, xe, the-thao, giai-tri, phap-luat, giao-duc, suc-khoe, du-lich. ' +
           'Đồng thời trích xuất 2-4 từ khóa tiếng Việt ngắn gọn, dịch tiêu đề và tóm tắt sang tiếng Anh chuẩn báo chí quốc tế (titleEn, summaryEn), và xác định bài có thuộc tin nóng nổi bật (isBreaking) hay không.',
         input: JSON.stringify(compactInput),
         generation_config: { thinking_level: 'low' },
@@ -614,7 +823,20 @@ async function startServer() {
                 id: { type: 'string' },
                 category: {
                   type: 'string',
-                  enum: ['thoi-su', 'kinh-doanh', 'cong-nghe', 'the-gioi', 'the-thao', 'van-hoa', 'giao-duc'],
+                  enum: [
+                    'thoi-su',
+                    'the-gioi',
+                    'kinh-doanh',
+                    'bat-dong-san',
+                    'cong-nghe',
+                    'xe',
+                    'the-thao',
+                    'giai-tri',
+                    'phap-luat',
+                    'giao-duc',
+                    'suc-khoe',
+                    'du-lich',
+                  ],
                 },
                 tags: {
                   type: 'array',
@@ -753,6 +975,102 @@ async function startServer() {
     }
   });
 
+  // 5. Full Vietnamese Article Extractor (SSRF-allowlisted Vietnamese newspapers)
+  app.post('/api/news/extract', async (req, res) => {
+    const sourceUrl = String(req.body?.sourceUrl || '').trim();
+    if (!sourceUrl || !isAllowedRssUrl(sourceUrl)) {
+      return res.status(400).json({
+        error: 'URL bài báo không thuộc danh sách tên miền báo chí Việt Nam được hỗ trợ.',
+      });
+    }
+
+    try {
+      const extracted = await extractFullVietnameseArticle(sourceUrl);
+      if (!extracted) {
+        return res.status(404).json({
+          error: 'Không trích xuất được toàn văn từ trang báo gốc.',
+        });
+      }
+      return res.json(extracted);
+    } catch (err) {
+      return res.status(502).json({
+        error: err instanceof Error ? err.message : 'Lỗi kết nối khi tải bài viết chi tiết.',
+      });
+    }
+  });
+
+  // 6. Full-Article Vietnamese -> English Faithful Editorial Translation
+  app.post('/api/ai/translate-article', async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY chưa được thiết lập trên máy chủ.',
+      });
+    }
+
+    const articleId = String(req.body?.id || '').slice(0, 120);
+    const titleVi = String(req.body?.titleVi || '').trim().slice(0, 300);
+    const summaryVi = String(req.body?.summaryVi || '').trim().slice(0, 1400);
+    const contentVi = String(req.body?.contentVi || '').trim().slice(0, 18000);
+
+    if (!titleVi || !contentVi) {
+      return res.status(400).json({ error: 'Thiếu tiêu đề hoặc nội dung tiếng Việt để dịch toàn bài.' });
+    }
+
+    const cacheKey = `${articleId}:${contentVi.length}:${titleVi.slice(0, 40)}`;
+    const cached = fullTranslationCache.get(cacheKey);
+    if (cached) {
+      return res.json({ ...cached, cached: true });
+    }
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        store: false,
+        system_instruction:
+          'You are a senior Vietnamese-to-English newsroom translator for an international edition of a Vietnamese newspaper. ' +
+          'Translate the ENTIRE Vietnamese news article faithfully, completely, and accurately into natural journalistic English. ' +
+          'CRITICAL RULES: Translate EVERY SINGLE PARAGRAPH of contentVi in full—do NOT summarize, omit details, or shorten the article. ' +
+          'Preserve paragraph structure separated by double newlines (\\n\\n). Keep Vietnamese proper nouns, places, institutions, numbers, and quotes accurate.',
+        input: JSON.stringify({ titleVi, summaryVi, contentVi }),
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              titleEn: { type: 'string', description: 'Complete English translation of titleVi.' },
+              summaryEn: { type: 'string', description: 'Complete English translation of summaryVi.' },
+              contentEn: {
+                type: 'string',
+                description: 'Complete paragraph-by-paragraph English translation of the entire contentVi separated by \\n\\n.',
+              },
+            },
+            required: ['titleEn', 'summaryEn', 'contentEn'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(interaction.output_text?.trim() || '{}') as {
+        titleEn?: string;
+        summaryEn?: string;
+        contentEn?: string;
+      };
+
+      const result = {
+        titleEn: String(parsed.titleEn || titleVi),
+        summaryEn: String(parsed.summaryEn || summaryVi),
+        contentEn: String(parsed.contentEn || contentVi),
+      };
+
+      fullTranslationCache.set(cacheKey, result);
+      return res.json({ ...result, cached: false });
+    } catch (err) {
+      const mapped = getGeminiErrorMessage(err);
+      return res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   // Periodic background RSS refresh (every 10 minutes, unref'd)
   const refreshTimer = setInterval(() => {
     fetchLiveVietnameseFeeds().catch(() => {
@@ -761,11 +1079,18 @@ async function startServer() {
   }, 10 * 60 * 1000);
   refreshTimer.unref();
 
+  const httpServer = http.createServer(app);
+
   // Mount Vite middleware in dev or static dist in production
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        hmr: process.env.DISABLE_HMR !== 'true',
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -782,7 +1107,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`TinMới24 server listening on http://0.0.0.0:${PORT}`);
   });
 }

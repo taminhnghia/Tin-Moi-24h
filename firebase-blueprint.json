@@ -2,7 +2,7 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "Registered user profile and WordPress-style CMS role assignment.",
+      "description": "Registered user profile and WordPress-style CMS role assignment including Super Admin.",
       "type": "object",
       "properties": {
         "uid": {
@@ -27,7 +27,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["administrator", "editor", "author", "contributor", "subscriber"]
+          "enum": ["super_admin", "administrator", "editor", "author", "contributor", "subscriber"]
         },
         "preferredLang": {
           "type": "string",
@@ -81,7 +81,20 @@
         },
         "category": {
           "type": "string",
-          "enum": ["thoi-su", "kinh-doanh", "cong-nghe", "the-gioi", "the-thao", "van-hoa", "giao-duc"]
+          "enum": [
+            "thoi-su",
+            "the-gioi",
+            "kinh-doanh",
+            "bat-dong-san",
+            "cong-nghe",
+            "xe",
+            "the-thao",
+            "giai-tri",
+            "phap-luat",
+            "giao-duc",
+            "suc-khoe",
+            "du-lich"
+          ]
         },
         "sourceName": {
           "type": "string",
@@ -232,7 +245,20 @@
         },
         "category": {
           "type": "string",
-          "enum": ["thoi-su", "kinh-doanh", "cong-nghe", "the-gioi", "the-thao", "van-hoa", "giao-duc"]
+          "enum": [
+            "thoi-su",
+            "the-gioi",
+            "kinh-doanh",
+            "bat-dong-san",
+            "cong-nghe",
+            "xe",
+            "the-thao",
+            "giai-tri",
+            "phap-luat",
+            "giao-duc",
+            "suc-khoe",
+            "du-lich"
+          ]
         },
         "sourceName": {
           "type": "string",
@@ -282,7 +308,20 @@
         },
         "defaultCategory": {
           "type": "string",
-          "enum": ["thoi-su", "kinh-doanh", "cong-nghe", "the-gioi", "the-thao", "van-hoa", "giao-duc"]
+          "enum": [
+            "thoi-su",
+            "the-gioi",
+            "kinh-doanh",
+            "bat-dong-san",
+            "cong-nghe",
+            "xe",
+            "the-thao",
+            "giai-tri",
+            "phap-luat",
+            "giao-duc",
+            "suc-khoe",
+            "du-lich"
+          ]
         },
         "enabled": {
           "type": "boolean"

@@ -3,14 +3,20 @@ export type ThemePreference = 'auto' | 'light' | 'dark';
 
 export type CategoryId =
   | 'thoi-su'
-  | 'kinh-doanh'
-  | 'cong-nghe'
   | 'the-gioi'
+  | 'kinh-doanh'
+  | 'bat-dong-san'
+  | 'cong-nghe'
+  | 'xe'
   | 'the-thao'
-  | 'van-hoa'
-  | 'giao-duc';
+  | 'giai-tri'
+  | 'phap-luat'
+  | 'giao-duc'
+  | 'suc-khoe'
+  | 'du-lich';
 
 export type UserRole =
+  | 'super_admin'
   | 'administrator'
   | 'editor'
   | 'author'
@@ -51,7 +57,7 @@ export interface NewsArticle {
   authorId: string;
   authorName: string;
   viewsCount: number;
-  publishedAt: string; // ISO string normalized for UI
+  publishedAt: string;
   origin: 'cms' | 'rss';
 }
 
@@ -121,12 +127,17 @@ export const CATEGORIES: {
 }[] = [
   { id: 'all', labelVi: 'Nóng 24h', labelEn: 'Top Stories', accent: 'text-red-700 dark:text-red-400' },
   { id: 'thoi-su', labelVi: 'Thời sự', labelEn: 'Current Affairs', accent: 'text-red-700 dark:text-red-400' },
-  { id: 'kinh-doanh', labelVi: 'Kinh doanh', labelEn: 'Business', accent: 'text-amber-700 dark:text-amber-400' },
-  { id: 'cong-nghe', labelVi: 'Công nghệ', labelEn: 'Tech & AI', accent: 'text-blue-700 dark:text-blue-400' },
   { id: 'the-gioi', labelVi: 'Thế giới', labelEn: 'World', accent: 'text-emerald-700 dark:text-emerald-400' },
+  { id: 'kinh-doanh', labelVi: 'Kinh doanh', labelEn: 'Business', accent: 'text-amber-700 dark:text-amber-400' },
+  { id: 'bat-dong-san', labelVi: 'Bất động sản', labelEn: 'Real Estate', accent: 'text-yellow-700 dark:text-yellow-400' },
+  { id: 'cong-nghe', labelVi: 'Công nghệ & AI', labelEn: 'Tech & AI', accent: 'text-blue-700 dark:text-blue-400' },
+  { id: 'xe', labelVi: 'Xe & Giao thông', labelEn: 'Auto & Mobility', accent: 'text-slate-700 dark:text-slate-300' },
   { id: 'the-thao', labelVi: 'Thể thao', labelEn: 'Sports', accent: 'text-orange-700 dark:text-orange-400' },
-  { id: 'van-hoa', labelVi: 'Văn hóa', labelEn: 'Culture', accent: 'text-rose-700 dark:text-rose-400' },
-  { id: 'giao-duc', labelVi: 'Giáo dục & Y tế', labelEn: 'Health & Edu', accent: 'text-teal-700 dark:text-teal-400' },
+  { id: 'giai-tri', labelVi: 'Giải trí', labelEn: 'Entertainment', accent: 'text-rose-700 dark:text-rose-400' },
+  { id: 'phap-luat', labelVi: 'Pháp luật', labelEn: 'Law', accent: 'text-stone-700 dark:text-stone-300' },
+  { id: 'giao-duc', labelVi: 'Giáo dục', labelEn: 'Education', accent: 'text-indigo-700 dark:text-indigo-400' },
+  { id: 'suc-khoe', labelVi: 'Sức khỏe', labelEn: 'Health', accent: 'text-teal-700 dark:text-teal-400' },
+  { id: 'du-lich', labelVi: 'Du lịch & Đời sống', labelEn: 'Travel & Life', accent: 'text-cyan-700 dark:text-cyan-400' },
 ];
 
 export const ROLE_META: Record<
@@ -140,17 +151,30 @@ export const ROLE_META: Record<
     canPublish: boolean;
     canModerateAll: boolean;
     canManageUsersAndAds: boolean;
+    isSuperAdmin: boolean;
   }
 > = {
-  administrator: {
-    labelVi: 'Quản trị viên (Admin)',
-    labelEn: 'Administrator',
-    descVi: 'Toàn quyền hệ thống, phân quyền người dùng, cấu hình AdSense & nguồn báo.',
-    descEn: 'Full control over CMS, user roles, AdSense monetization, and RSS sources.',
+  super_admin: {
+    labelVi: 'Quản trị cấp cao (Super Admin)',
+    labelEn: 'Super Admin',
+    descVi: 'Quyền tối cao toàn hệ thống: bổ nhiệm Quản trị viên, quản lý mọi người dùng, AdSense, nguồn RSS & tòa soạn.',
+    descEn: 'Highest authority: appoint Administrators, manage all roles, AdSense, RSS feeds, and editorial operations.',
     canAccessCMS: true,
     canPublish: true,
     canModerateAll: true,
     canManageUsersAndAds: true,
+    isSuperAdmin: true,
+  },
+  administrator: {
+    labelVi: 'Quản trị viên (Admin)',
+    labelEn: 'Administrator',
+    descVi: 'Quản trị tòa soạn, phân quyền Biên tập/Tác giả, cấu hình AdSense & nguồn báo RSS.',
+    descEn: 'Manage newsroom, assign editorial roles, AdSense monetization, and RSS sources.',
+    canAccessCMS: true,
+    canPublish: true,
+    canModerateAll: true,
+    canManageUsersAndAds: true,
+    isSuperAdmin: false,
   },
   editor: {
     labelVi: 'Biên tập viên (Editor)',
@@ -161,6 +185,7 @@ export const ROLE_META: Record<
     canPublish: true,
     canModerateAll: true,
     canManageUsersAndAds: false,
+    isSuperAdmin: false,
   },
   author: {
     labelVi: 'Tác giả (Author)',
@@ -171,6 +196,7 @@ export const ROLE_META: Record<
     canPublish: true,
     canModerateAll: false,
     canManageUsersAndAds: false,
+    isSuperAdmin: false,
   },
   contributor: {
     labelVi: 'Cộng tác viên (Contributor)',
@@ -181,6 +207,7 @@ export const ROLE_META: Record<
     canPublish: false,
     canModerateAll: false,
     canManageUsersAndAds: false,
+    isSuperAdmin: false,
   },
   subscriber: {
     labelVi: 'Độc giả (Subscriber)',
@@ -191,6 +218,7 @@ export const ROLE_META: Record<
     canPublish: false,
     canModerateAll: false,
     canManageUsersAndAds: false,
+    isSuperAdmin: false,
   },
 };
 
@@ -205,4 +233,7 @@ export const DEFAULT_ADSENSE_SETTINGS: AdSenseSettings = {
   inFeedFrequency: 4,
 };
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'keita2610.vn@gmail.com';
+export const SUPER_ADMIN_EMAILS = [
+  'taminhnghia.com@gmail.com',
+  'keita2610.vn@gmail.com',
+];

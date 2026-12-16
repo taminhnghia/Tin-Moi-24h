@@ -45,7 +45,6 @@ import {
 import {
   AdSenseSettings,
   AIRecommendation,
-  BOOTSTRAPPED_ADMIN_EMAIL,
   CATEGORIES,
   CategoryId,
   DEFAULT_ADSENSE_SETTINGS,
@@ -53,6 +52,7 @@ import {
   NewsArticle,
   ReadingHistoryRecord,
   ROLE_META,
+  SUPER_ADMIN_EMAILS,
   UserProfile,
   UserRole,
 } from './types';
@@ -249,10 +249,11 @@ export default function App() {
             pushEnabled: Boolean(data.pushEnabled),
           };
         } else if (fbUser.emailVerified && fbUser.email) {
-          const initialRole: UserRole =
-            fbUser.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
-              ? 'administrator'
-              : 'subscriber';
+          const initialRole: UserRole = SUPER_ADMIN_EMAILS.some(
+            (e) => e.toLowerCase() === fbUser.email!.toLowerCase()
+          )
+            ? 'super_admin'
+            : 'subscriber';
           const newDoc = {
             uid: fbUser.uid,
             email: fbUser.email.slice(0, 254),
@@ -1087,6 +1088,17 @@ export default function App() {
             onToggleOffline={handleToggleOffline}
             adSenseConfig={adSenseConfig}
             onPublishRssToCms={handlePublishRssToCms}
+            onArticleEnriched={(enriched) => {
+              setSelectedArticle((cur) => (cur && cur.id === enriched.id ? enriched : cur));
+              setLiveRssArticles((prev) => {
+                const updated = prev.map((a) => (a.id === enriched.id ? { ...a, ...enriched } : a));
+                cacheFeedLocally(updated);
+                return updated;
+              });
+              if (offlineVault[enriched.id]) {
+                setOfflineVault(saveArticleOffline(enriched));
+              }
+            }}
           />
         ) : activeView === 'cms' ? (
           <AdminCMS
