@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Bookmark,
   BookmarkCheck,
+  BookOpen,
   Check,
   CloudDownload,
   CloudOff,
@@ -15,6 +16,7 @@ import {
   Link2,
   Loader2,
   MessageSquare,
+  Scale,
   Send,
   Share2,
   Sparkles,
@@ -23,6 +25,7 @@ import {
   Trash2,
   Type,
   Volume2,
+  X,
 } from 'lucide-react';
 import {
   collection,
@@ -55,6 +58,9 @@ import { GoogleNewsVoicePlayer } from '../lib/googleTtsPlayer';
 import { EditorialImage } from './EditorialImage';
 import { AdSenseSlot } from './AdSenseSlot';
 import { QuoteShareModal } from './QuoteShareModal';
+import { ArticlePollCard } from './ArticlePollCard';
+import { MultiSourceCompareModal } from './MultiSourceCompareModal';
+import { BUILTIN_NEWS_DICT, upsertVocabFlashcard, VocabFlashcard } from '../lib/vocabFlashcards';
 
 interface ArticleReaderProps {
   article: NewsArticle;
@@ -75,6 +81,9 @@ interface ArticleReaderProps {
   adSenseConfig: AdSenseSettings;
   onPublishRssToCms?: (article: NewsArticle) => Promise<NewsArticle | null>;
   onArticleEnriched?: (enriched: NewsArticle) => void;
+  vocabCount?: number;
+  onVocabCardsUpdated?: (next: VocabFlashcard[]) => void;
+  onOpenFlashcards?: () => void;
 }
 
 function sanitizeId(raw: string): string {
@@ -100,6 +109,9 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   adSenseConfig,
   onPublishRssToCms,
   onArticleEnriched,
+  vocabCount = 0,
+  onVocabCardsUpdated,
+  onOpenFlashcards,
 }) => {
   const [digest, setDigest] = useState<AIDigest | null>(null);
   const [loadingDigest, setLoadingDigest] = useState(false);
@@ -107,6 +119,18 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [showSharePanel, setShowSharePanel] = useState(false);
   const [showQuoteModal, setShowQuoteModal] = useState(false);
+  const [showCompareModal, setShowCompareModal] = useState(false);
+  const [vocabMode, setVocabMode] = useState(true);
+  const [selectedVocab, setSelectedVocab] = useState<{
+    word: string;
+    partOfSpeech: string;
+    ipa: string;
+    meaningVi: string;
+    newsNoteVi: string;
+    exampleEn: string;
+    loading: boolean;
+    saved: boolean;
+  } | null>(null);
   const [readProgress, setReadProgress] = useState(0);
 
   // Reader utility: Font size (persisted) + Audio News TTS + Quick Reactions
@@ -543,6 +567,88 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     }
   };
 
+  // Bilingual English Newsroom Tap-to-Lookup Vocabulary Handler
+  const handleLookupWord = async (rawToken: string, contextSentence: string) => {
+    const clean = rawToken.replace(/[^a-zA-Z'-]/g, '').trim();
+    if (clean.length < 3) return;
+    const key = clean.toLowerCase();
+    const localHit = BUILTIN_NEWS_DICT[key];
+
+    if (localHit) {
+      setSelectedVocab({
+        word: clean,
+        partOfSpeech: localHit.partOfSpeech,
+        ipa: localHit.ipa,
+        meaningVi: localHit.meaningVi,
+        newsNoteVi: localHit.newsNoteVi,
+        exampleEn: contextSentence.slice(0, 180),
+        loading: false,
+        saved: false,
+      });
+      return;
+    }
+
+    setSelectedVocab({
+      word: clean,
+      partOfSpeech: '...',
+      ipa: '',
+      meaningVi: 'Đang tra nghĩa theo ngữ cảnh báo chí...',
+      newsNoteVi: '',
+      exampleEn: contextSentence.slice(0, 180),
+      loading: true,
+      saved: false,
+    });
+
+    try {
+      const res = await fetch('/api/ai/vocab', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ word: clean, contextSentence: contextSentence.slice(0, 240) }),
+      });
+      const data = await res.json();
+      if (res.ok && data.meaningVi) {
+        setSelectedVocab({
+          word: String(data.word || clean),
+          partOfSpeech: String(data.partOfSpeech || 'term'),
+          ipa: String(data.ipa || ''),
+          meaningVi: String(data.meaningVi),
+          newsNoteVi: String(data.newsNoteVi || ''),
+          exampleEn: String(data.exampleEn || contextSentence.slice(0, 180)),
+          loading: false,
+          saved: false,
+        });
+        return;
+      }
+    } catch {
+      // Fall through cleanly
+    }
+
+    setSelectedVocab((prev) =>
+      prev
+        ? {
+            ...prev,
+            loading: false,
+            meaningVi: `Từ tiếng Anh "${clean}" — nhấn Lưu Flashcard để ôn tập cùng ngữ cảnh câu báo.`,
+          }
+        : null
+    );
+  };
+
+  const handleSaveSelectedVocab = () => {
+    if (!selectedVocab || selectedVocab.loading) return;
+    const updated = upsertVocabFlashcard({
+      word: selectedVocab.word,
+      partOfSpeech: selectedVocab.partOfSpeech,
+      ipa: selectedVocab.ipa,
+      meaningVi: selectedVocab.meaningVi,
+      newsNoteVi: selectedVocab.newsNoteVi,
+      exampleEn: selectedVocab.exampleEn,
+      articleTitle: displayTitle.slice(0, 100),
+    });
+    onVocabCardsUpdated?.(updated);
+    setSelectedVocab((prev) => (prev ? { ...prev, saved: true } : null));
+  };
+
   const handleGenerateDigest = async () => {
     setLoadingDigest(true);
     setDigestError(null);
@@ -780,12 +886,32 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
           <button
             type="button"
+            onClick={() => setShowCompareModal(true)}
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Scale className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
+            <span>{lang === 'vi' ? 'Đa góc nhìn' : 'Compare'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowQuoteModal(true)}
-            className="hidden sm:inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border border-red-700/30 bg-red-50/70 dark:bg-red-950/30 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100/70 dark:hover:bg-red-950/60 transition-colors whitespace-nowrap shrink-0"
+            className="hidden sm:inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-red-700/30 bg-red-50/70 dark:bg-red-950/30 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100/70 dark:hover:bg-red-950/60 transition-colors whitespace-nowrap shrink-0"
           >
             <ImageIcon className="w-3.5 h-3.5" />
             <span>{lang === 'vi' ? 'Ảnh Quote' : 'Quote Card'}</span>
           </button>
+
+          {onOpenFlashcards && (
+            <button
+              type="button"
+              onClick={onOpenFlashcards}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
+              <span>Flashcards ({vocabCount})</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -867,9 +993,9 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         </div>
       )}
 
-      {/* Editorial Article Header & Body */}
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+      {/* Editorial Article Header & Body (compact vertical rhythm) */}
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-3.5 sm:pt-5">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
           <span className="font-semibold text-red-700 dark:text-red-400">{categoryLabel}</span>
           <span aria-hidden="true">·</span>
           <span className="font-medium text-stone-700 dark:text-stone-300">{article.sourceName}</span>
@@ -885,17 +1011,17 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           </span>
         </div>
 
-        <h1 className="mt-3 sm:mt-4 font-serif text-[26px] sm:text-4xl lg:text-[42px] font-semibold tracking-tight leading-[1.2] text-stone-950 dark:text-stone-50">
+        <h1 className="mt-2 sm:mt-3 font-serif text-[25px] sm:text-4xl lg:text-[40px] font-semibold tracking-tight leading-[1.18] text-stone-950 dark:text-stone-50">
           {displayTitle}
         </h1>
 
-        <p className="mt-3.5 sm:mt-5 text-base sm:text-lg text-stone-600 dark:text-stone-300 leading-relaxed font-normal">
+        <p className="mt-2.5 sm:mt-3.5 text-[15px] sm:text-lg text-stone-600 dark:text-stone-300 leading-relaxed font-normal">
           {displaySummary}
         </p>
 
         {/* AI Executive Digest Trigger & Output */}
-        <div className="mt-6 border border-stone-200 dark:border-stone-800 rounded-2xl bg-white dark:bg-stone-900 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="mt-4 border border-stone-200 dark:border-stone-800 rounded-2xl bg-white dark:bg-stone-900 p-3.5 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div>
               <h2 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
                 {t(lang, 'aiDigest')}
@@ -910,7 +1036,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               type="button"
               onClick={handleGenerateDigest}
               disabled={loadingDigest}
-              className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
             >
               {loadingDigest ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -922,14 +1048,14 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           </div>
 
           {digestError && (
-            <p className="mt-3 text-xs text-red-700 dark:text-red-400">{digestError}</p>
+            <p className="mt-2.5 text-xs text-red-700 dark:text-red-400">{digestError}</p>
           )}
 
           {digest && (
-            <ul className="mt-4 pt-4 border-t border-stone-200 dark:border-stone-800 space-y-2.5 text-sm text-stone-700 dark:text-stone-200 leading-relaxed">
+            <ul className="mt-3 pt-3 border-t border-stone-200 dark:border-stone-800 space-y-2 text-sm text-stone-700 dark:text-stone-200 leading-relaxed">
               {(lang === 'en' ? digest.bulletsEn : digest.bulletsVi).map((point, idx) => (
                 <li key={idx} className="flex items-start gap-2.5">
-                  <span className="font-mono text-xs text-red-700 dark:text-red-400 mt-1 shrink-0 tabular-nums">
+                  <span className="font-mono text-xs text-red-700 dark:text-red-400 mt-0.5 shrink-0 tabular-nums">
                     0{idx + 1}.
                   </span>
                   <span>{point}</span>
@@ -940,11 +1066,11 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         </div>
 
         {/* Cover Photography */}
-        <figure className="mt-8">
+        <figure className="mt-5">
           <div className="aspect-[16/9] w-full overflow-hidden rounded-2xl bg-stone-200 dark:bg-stone-800">
             <EditorialImage src={fullImageUrl} alt={displayTitle} category={article.category} />
           </div>
-          <figcaption className="mt-2.5 text-xs text-stone-500 dark:text-stone-400 italic">
+          <figcaption className="mt-1.5 text-xs text-stone-500 dark:text-stone-400 italic">
             {lang === 'vi' ? `Ảnh minh họa · Nguồn: ${article.sourceName}` : `Editorial visual · Source: ${article.sourceName}`}
           </figcaption>
         </figure>
@@ -977,27 +1103,123 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         )}
 
         {lang === 'en' && fullEn && !loadingFullEn && (
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500 dark:text-stone-400">
-            <span>
-              Full English edition — translated paragraph by paragraph ({paragraphs.length} paragraphs from {article.sourceName}).
-            </span>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-3.5 py-2 text-xs text-stone-600 dark:text-stone-300">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span>
+                EN Edition ({paragraphs.length} paras · {article.sourceName})
+              </span>
+              <span aria-hidden="true" className="text-stone-400">·</span>
+              <button
+                type="button"
+                onClick={() => setVocabMode((v) => !v)}
+                className={`font-semibold transition-colors ${
+                  vocabMode ? 'text-red-700 dark:text-red-400 underline' : 'text-stone-500'
+                }`}
+              >
+                {vocabMode ? '✓ Chạm từ để học & lưu Flashcard' : 'Bật chạm từ học EN'}
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => setShowParallelVi((v) => !v)}
               className="font-medium text-red-700 dark:text-red-400 hover:underline whitespace-nowrap"
             >
-              {showParallelVi ? 'Hide Vietnamese original' : 'Show VI/EN side-by-paragraph'}
+              {showParallelVi ? 'Hide VI original' : 'Show VI/EN parallel'}
             </button>
           </div>
         )}
 
+        {/* Tap-to-Save English Vocabulary Lookup Card */}
+        {selectedVocab && (
+          <div className="mt-3 rounded-xl border border-red-700/30 bg-white dark:bg-stone-900 p-3.5 shadow-sm space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <strong className="font-serif text-lg text-stone-950 dark:text-stone-50">
+                  {selectedVocab.word}
+                </strong>
+                {selectedVocab.partOfSpeech && (
+                  <span className="font-mono text-[11px] text-red-700 dark:text-red-400">
+                    ({selectedVocab.partOfSpeech})
+                  </span>
+                )}
+                {selectedVocab.ipa && (
+                  <span className="font-mono text-xs text-stone-500">{selectedVocab.ipa}</span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedVocab(null)}
+                className="p-1 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
+                aria-label="Close vocabulary card"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-sm font-semibold text-stone-800 dark:text-stone-100">
+              {selectedVocab.loading ? 'Đang tra nghĩa báo chí...' : selectedVocab.meaningVi}
+            </p>
+            {selectedVocab.newsNoteVi && (
+              <p className="text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
+                {selectedVocab.newsNoteVi}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={selectedVocab.loading || selectedVocab.saved}
+                onClick={handleSaveSelectedVocab}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  selectedVocab.saved
+                    ? 'bg-emerald-700 text-white'
+                    : 'bg-red-700 hover:bg-red-800 text-white disabled:opacity-50'
+                }`}
+              >
+                {selectedVocab.saved ? <Check className="w-3.5 h-3.5" /> : <BookOpen className="w-3.5 h-3.5" />}
+                <span>{selectedVocab.saved ? 'Đã lưu Flashcard' : 'Lưu vào Flashcard'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const player = new GoogleNewsVoicePlayer();
+                  void player.speak(selectedVocab.word, 'en', 0.95);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs font-medium text-stone-700 dark:text-stone-200"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>Phát âm</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Main Editorial Prose with In-Article Contextual Interlinks */}
-        <div className={`mt-6 space-y-5 ${proseSizeClass} text-stone-800 dark:text-stone-200 max-w-prose`}>
+        <div className={`mt-4 space-y-3.5 ${proseSizeClass} text-stone-800 dark:text-stone-200 max-w-prose`}>
           {paragraphs.map((para, idx) => (
             <React.Fragment key={idx}>
-              <div className={lang === 'en' && showParallelVi ? 'space-y-2 pb-3 border-b border-stone-200/70 dark:border-stone-800/70' : ''}>
+              <div className={lang === 'en' && showParallelVi ? 'space-y-1.5 pb-2.5 border-b border-stone-200/70 dark:border-stone-800/70' : ''}>
                 <p className={idx === 0 ? 'first-letter:font-serif first-letter:text-4xl first-letter:font-semibold first-letter:float-left first-letter:mr-2.5 first-letter:leading-none first-letter:text-red-800 dark:first-letter:text-red-400' : ''}>
-                  {para}
+                  {lang === 'en' && vocabMode
+                    ? para.split(/(\s+)/).map((tok, tIdx) => {
+                        const clean = tok.replace(/[^a-zA-Z'-]/g, '');
+                        if (clean.length >= 4 && /^[a-zA-Z]/.test(clean)) {
+                          return (
+                            <span
+                              key={tIdx}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => void handleLookupWord(clean, para)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') void handleLookupWord(clean, para);
+                              }}
+                              className="cursor-pointer rounded hover:bg-red-100/80 dark:hover:bg-red-900/40 hover:text-red-800 dark:hover:text-red-300 transition-colors"
+                            >
+                              {tok}
+                            </span>
+                          );
+                        }
+                        return <React.Fragment key={tIdx}>{tok}</React.Fragment>;
+                      })
+                    : para}
                 </p>
                 {lang === 'en' && showParallelVi && viParagraphs[idx] && (
                   <p className="text-sm leading-relaxed text-stone-500 dark:text-stone-400 italic">
@@ -1011,18 +1233,18 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   config={adSenseConfig}
                   placement="inArticle"
                   lang={lang}
-                  className="my-6"
+                  className="my-4"
                 />
               )}
 
               {/* Contextual In-Article Interlink Callout (after paragraph 3 or 2nd-to-last if short) */}
               {inArticleInterlinks.length > 0 &&
                 idx === Math.min(3, Math.max(0, paragraphs.length - 2)) && (
-                  <aside className="my-7 rounded-2xl border-l-4 border-red-700 dark:border-red-500 bg-stone-100/80 dark:bg-stone-900/80 px-5 py-4">
+                  <aside className="my-5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-4 py-3.5">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
                       {lang === 'vi' ? 'Tin liên quan nên đọc' : 'Related Stories · Read Next'}
                     </p>
-                    <ul className="mt-2.5 space-y-2.5">
+                    <ul className="mt-2 space-y-2">
                       {inArticleInterlinks.map((rel) => (
                         <li key={rel.id}>
                           <button
@@ -1041,6 +1263,9 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             </React.Fragment>
           ))}
         </div>
+
+        {/* Live Reader Poll & Shareable Poll Results Card */}
+        <ArticlePollCard article={enrichedArticle} lang={lang} />
 
         {/* Quick Reader Reactions + Clickable Topic Interlinks */}
         <div className="mt-10 pt-6 border-t border-stone-200 dark:border-stone-800 space-y-5">
@@ -1451,6 +1676,17 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         shareUrl={shareUrl}
         lang={lang}
       />
+
+      {/* Multi-Source Perspective Comparison Modal */}
+      {showCompareModal && (
+        <MultiSourceCompareModal
+          articles={allArticles}
+          focusArticle={enrichedArticle}
+          lang={lang}
+          onClose={() => setShowCompareModal(false)}
+          onOpenArticle={onSelectArticle}
+        />
+      )}
     </article>
   );
 };

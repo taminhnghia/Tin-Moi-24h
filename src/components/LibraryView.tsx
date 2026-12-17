@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bookmark, Clock, CloudOff, Flame, FolderPlus, Trash2 } from 'lucide-react';
+import { Bookmark, BookOpen, Clock, CloudOff, Flame, FolderPlus, Trash2 } from 'lucide-react';
 import { CATEGORIES, Lang, NewsArticle, ReadingHistoryRecord } from '../types';
 import { formatRelativeTime, t } from '../lib/i18n';
 import { ReadingStreakState, SavedCollectionsState } from '../lib/readerPreferences';
@@ -12,6 +12,8 @@ interface LibraryViewProps {
   allArticles: NewsArticle[];
   streak: ReadingStreakState;
   collections: SavedCollectionsState;
+  vocabCount?: number;
+  onOpenFlashcards?: () => void;
   onAssignFolder: (articleId: string, folderId: string) => void;
   onCreateFolder: (name: string) => void;
   onOpenArticle: (article: NewsArticle) => void;
@@ -26,6 +28,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   allArticles,
   streak,
   collections,
+  vocabCount = 0,
+  onOpenFlashcards,
   onAssignFolder,
   onCreateFolder,
   onOpenArticle,
@@ -86,16 +90,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const goalPct = Math.min(100, Math.round((todayCount / Math.max(1, streak.dailyGoal)) * 100));
 
   return (
-    <section className="max-w-6xl mx-auto px-4 sm:px-6 py-8 pb-24 md:pb-12">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-stone-200 dark:border-stone-800">
+    <section className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24 md:pb-10">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-stone-200 dark:border-stone-800">
         <div>
-          <h1 className="font-serif text-3xl font-semibold text-stone-950 dark:text-stone-50">
+          <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-stone-950 dark:text-stone-50">
             {t(lang, 'navLibrary')}
           </h1>
-          <p className="mt-1.5 text-sm text-stone-500 dark:text-stone-400">
+          <p className="mt-1 text-xs sm:text-sm text-stone-500 dark:text-stone-400">
             {lang === 'vi'
-              ? 'Chuỗi đọc mỗi ngày, tủ bài lưu theo thư mục, lịch sử đồng bộ và kho đọc ngoại tuyến.'
-              : 'Daily reading streak, organized bookmark folders, synced history, and offline vault.'}
+              ? 'Chuỗi đọc mỗi ngày, tủ bài lưu theo thư mục, thẻ từ vựng EN và kho ngoại tuyến.'
+              : 'Daily reading streak, organized bookmark folders, EN flashcards, and offline vault.'}
           </p>
         </div>
 
@@ -111,36 +115,36 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         )}
       </div>
 
-      {/* Reading Streak & Daily Goal Strip */}
-      <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5">
+      {/* Compact Streak + Goal + Bilingual Flashcards Strip */}
+      <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-4">
           <div className="flex items-center justify-between text-xs text-stone-500 dark:text-stone-400">
             <span>{lang === 'vi' ? 'Chuỗi đọc liên tiếp' : 'Current Streak'}</span>
             <Flame className="w-4 h-4 text-red-700 dark:text-red-400" />
           </div>
-          <p className="mt-2 font-serif text-2xl font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+          <p className="mt-1.5 font-serif text-2xl font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
             {streak.currentStreak}{' '}
             <span className="text-sm font-sans font-normal text-stone-500 dark:text-stone-400">
               {lang === 'vi' ? 'ngày' : streak.currentStreak === 1 ? 'day' : 'days'}
             </span>
           </p>
-          <p className="mt-1 text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+          <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400 tabular-nums">
             {lang === 'vi'
               ? `Kỷ lục cao nhất: ${streak.longestStreak} ngày`
               : `Best record: ${streak.longestStreak} days`}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5 md:col-span-2 flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-4">
+        <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-4 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-xs text-stone-500 dark:text-stone-400">
-                {lang === 'vi' ? 'Mục tiêu đọc hôm nay' : "Today's Reading Goal"}
+                {lang === 'vi' ? 'Mục tiêu hôm nay' : "Today's Goal"}
               </p>
               <p className="mt-1 font-serif text-xl font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
                 {todayCount} / {streak.dailyGoal}{' '}
-                <span className="text-sm font-sans font-normal text-stone-500 dark:text-stone-400">
-                  {lang === 'vi' ? 'bài báo' : 'stories'}
+                <span className="text-xs font-sans font-normal text-stone-500 dark:text-stone-400">
+                  {lang === 'vi' ? 'bài' : 'stories'}
                 </span>
               </p>
             </div>
@@ -148,17 +152,37 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               {goalPct}%
             </span>
           </div>
-          <div className="mt-3 h-2 w-full rounded-full bg-stone-200 dark:bg-stone-800 overflow-hidden">
+          <div className="mt-2.5 h-1.5 w-full rounded-full bg-stone-200 dark:bg-stone-800 overflow-hidden">
             <div
               className="h-full bg-red-700 dark:bg-red-500 transition-all duration-300"
               style={{ width: `${goalPct}%` }}
             />
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={onOpenFlashcards}
+          className="text-left rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 hover:border-red-700/50 p-4 flex flex-col justify-between transition-colors"
+        >
+          <div className="flex items-center justify-between text-xs text-stone-500 dark:text-stone-400">
+            <span>{lang === 'vi' ? 'Từ vựng Báo Song ngữ' : 'News Vocab Deck'}</span>
+            <BookOpen className="w-4 h-4 text-red-700 dark:text-red-400" />
+          </div>
+          <p className="mt-1.5 font-serif text-2xl font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+            {vocabCount}{' '}
+            <span className="text-sm font-sans font-normal text-stone-500 dark:text-stone-400">
+              {lang === 'vi' ? 'thẻ Flashcard' : 'cards'}
+            </span>
+          </p>
+          <p className="mt-0.5 text-xs font-medium text-red-700 dark:text-red-400">
+            {lang === 'vi' ? 'Mở bộ thẻ ôn tập →' : 'Study flashcards →'}
+          </p>
+        </button>
       </div>
 
       {/* Segmented filter control */}
-      <div className="mt-6 inline-flex items-center gap-1 p-1 rounded-xl bg-stone-200/70 dark:bg-stone-900 border border-stone-200 dark:border-stone-800">
+      <div className="mt-4 inline-flex items-center gap-1 p-1 rounded-xl bg-stone-200/70 dark:bg-stone-900 border border-stone-200 dark:border-stone-800">
         <button
           type="button"
           onClick={() => setActiveTab('history')}

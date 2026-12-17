@@ -4,6 +4,7 @@ import {
   BellRing,
   Bookmark,
   BookmarkCheck,
+  BookOpen,
   CloudDownload,
   CloudOff,
   Flame,
@@ -12,9 +13,12 @@ import {
   Languages,
   Loader2,
   LogOut,
+  Mic,
   Monitor,
   Moon,
+  PlaySquare,
   RefreshCw,
+  Scale,
   Search,
   Shield,
   SlidersHorizontal,
@@ -60,6 +64,7 @@ import {
   UserRole,
 } from './types';
 import { formatRelativeTime, t } from './lib/i18n';
+import { APP_VERSION } from './lib/version';
 import {
   cacheFeedLocally,
   loadCachedFeedLocally,
@@ -84,6 +89,11 @@ import { BrandLogo } from './components/BrandLogo';
 import { DailyUtilitiesBar } from './components/DailyUtilitiesBar';
 import { DailyBriefingModal } from './components/DailyBriefingModal';
 import { MyFeedDrawer } from './components/MyFeedDrawer';
+import { NewsReelsModal } from './components/NewsReelsModal';
+import { PodcastShowModal } from './components/PodcastShowModal';
+import { MultiSourceCompareModal } from './components/MultiSourceCompareModal';
+import { VocabFlashcardsModal } from './components/VocabFlashcardsModal';
+import { loadVocabFlashcards, VocabFlashcard } from './lib/vocabFlashcards';
 import {
   loadMyFeedPreferences,
   loadReadingStreak,
@@ -136,8 +146,13 @@ export default function App() {
   const [history, setHistory] = useState<ReadingHistoryRecord[]>(() => loadLocalHistory());
   const [offlineVault, setOfflineVault] = useState<Record<string, NewsArticle>>(() => loadOfflineVault());
 
-  // Reader Engagement Utilities: 60s Briefing, My Feed, Reading Streak, Saved Folders
+  // Reader Engagement Utilities: 60s Briefing, News Reels, 2-Host Podcast, Compare, Flashcards
   const [showBriefingModal, setShowBriefingModal] = useState(false);
+  const [showReelsModal, setShowReelsModal] = useState(false);
+  const [showPodcastModal, setShowPodcastModal] = useState(false);
+  const [showCompareModal, setShowCompareModal] = useState(false);
+  const [showFlashcardsModal, setShowFlashcardsModal] = useState(false);
+  const [vocabCards, setVocabCards] = useState<VocabFlashcard[]>(() => loadVocabFlashcards());
   const [showMyFeedDrawer, setShowMyFeedDrawer] = useState(false);
   const [feedMode, setFeedMode] = useState<'all' | 'myfeed'>('all');
   const [myFeedPrefs, setMyFeedPrefs] = useState<MyFeedPreferences>(() => loadMyFeedPreferences());
@@ -858,6 +873,11 @@ export default function App() {
   const secondaryStories = filteredArticles.slice(1, 4);
   const streamStories = filteredArticles.slice(4);
 
+  const bookmarkedIdSet = useMemo(
+    () => new Set(history.filter((h) => h.isBookmarked).map((h) => h.articleId)),
+    [history]
+  );
+
   const resolvedRecommendations = useMemo(() => {
     return recommendations
       .map((rec) => {
@@ -956,9 +976,9 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowAccountMenu((v) => !v)}
-                  className="inline-flex items-center gap-2 min-h-[40px] pl-1.5 pr-3 py-1 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 min-h-[38px] pl-1.5 pr-3 py-1 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
                 >
-                  <span className="w-7 h-7 rounded-full bg-red-700 text-white flex items-center justify-center overflow-hidden text-xs font-semibold">
+                  <span className="w-7 h-7 rounded-full bg-red-700 text-white flex items-center justify-center overflow-hidden text-xs font-semibold shrink-0">
                     {userProfile.photoURL ? (
                       <img
                         src={userProfile.photoURL}
@@ -970,7 +990,12 @@ export default function App() {
                       userProfile.displayName.charAt(0).toUpperCase()
                     )}
                   </span>
-                  <span className="max-w-[110px] truncate">{userProfile.displayName}</span>
+                  <span className="flex flex-col items-start leading-none">
+                    <span className="max-w-[110px] truncate leading-tight">{userProfile.displayName}</span>
+                    <span className="mt-0.5 font-mono text-[10px] leading-none text-stone-500 dark:text-stone-400">
+                      {APP_VERSION}
+                    </span>
+                  </span>
                 </button>
 
                 {showAccountMenu && (
@@ -980,9 +1005,14 @@ export default function App() {
                         {userProfile.displayName}
                       </p>
                       <p className="text-xs text-stone-500 dark:text-stone-400 truncate">{userProfile.email}</p>
-                      <p className="text-xs font-medium text-red-700 dark:text-red-400 mt-1">
-                        {lang === 'vi' ? ROLE_META[userProfile.role].labelVi : ROLE_META[userProfile.role].labelEn}
-                      </p>
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        <p className="text-xs font-medium text-red-700 dark:text-red-400">
+                          {lang === 'vi' ? ROLE_META[userProfile.role].labelVi : ROLE_META[userProfile.role].labelEn}
+                        </p>
+                        <span className="font-mono text-[10px] text-stone-500 dark:text-stone-400">
+                          {APP_VERSION}
+                        </span>
+                      </div>
                     </div>
                     {ROLE_META[userProfile.role].canAccessCMS && (
                       <button
@@ -1013,10 +1043,15 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSignIn}
-                className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
               >
-                <UserIcon className="w-3.5 h-3.5" />
-                <span>{t(lang, 'signIn')}</span>
+                <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="flex flex-col items-start leading-none">
+                  <span className="leading-tight">{t(lang, 'signIn')}</span>
+                  <span className="mt-0.5 font-mono text-[9px] leading-none opacity-75">
+                    {APP_VERSION}
+                  </span>
+                </span>
               </button>
             )}
           </div>
@@ -1036,14 +1071,14 @@ export default function App() {
       {!selectedArticle && activeView !== 'cms' && (
         <div className="border-b border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60">
           {/* Curated Menu combining VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, VietnamNet + My Feed */}
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-5 overflow-x-auto no-scrollbar border-b border-stone-100 dark:border-stone-800/80">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-4 overflow-x-auto no-scrollbar border-b border-stone-100 dark:border-stone-800/80">
             <button
               type="button"
               onClick={() => {
                 setActiveView('home');
                 setFeedMode('myfeed');
               }}
-              className={`py-3 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+              className={`py-2 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
                 feedMode === 'myfeed' && activeView === 'home'
                   ? 'border-red-700 dark:border-red-500 text-red-700 dark:text-red-400 font-semibold'
                   : 'border-transparent text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
@@ -1062,7 +1097,7 @@ export default function App() {
                     setFeedMode('all');
                     setSelectedCategory(cat.id);
                   }}
-                  className={`py-3 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  className={`py-2 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
                     active
                       ? 'border-red-700 dark:border-red-500 text-red-700 dark:text-red-400 font-semibold'
                       : 'border-transparent text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
@@ -1075,16 +1110,16 @@ export default function App() {
           </div>
 
           {/* Operational Utility Controls (compact on mobile: 1 search row + 1 swipeable action strip) */}
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-col md:flex-row md:items-center md:justify-between gap-2">
-            <div className="flex items-center gap-2 w-full md:flex-1 md:max-w-md">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex flex-col md:flex-row md:items-center md:justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 w-full md:flex-1 md:max-w-sm">
               <div className="relative flex-1 min-w-0">
-                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={t(lang, 'searchPlaceholder')}
-                  className="w-full h-9 pl-8 pr-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-red-700/30"
+                  className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-red-700/30"
                 />
               </div>
 
@@ -1092,7 +1127,7 @@ export default function App() {
                 aria-label="Filter by newspaper source"
                 value={selectedSource}
                 onChange={(e) => setSelectedSource(e.target.value)}
-                className="h-9 max-w-[130px] sm:max-w-none px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs text-stone-700 dark:text-stone-200 shrink-0"
+                className="h-8 max-w-[124px] sm:max-w-none px-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs text-stone-700 dark:text-stone-200 shrink-0"
               >
                 <option value="all">{t(lang, 'allSources')}</option>
                 {availableSources.map((src) => (
@@ -1104,11 +1139,51 @@ export default function App() {
             </div>
 
             <div className="flex items-center flex-nowrap md:flex-wrap gap-1.5 overflow-x-auto no-scrollbar">
+              {/* Viral Story Reels 60s Trigger */}
+              <button
+                type="button"
+                onClick={() => setShowReelsModal(true)}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+              >
+                <PlaySquare className="w-3.5 h-3.5 text-red-400 dark:text-red-700" />
+                <span>{lang === 'vi' ? 'Tin Reels' : 'Reels'}</span>
+              </button>
+
+              {/* 2-Host Podcast Show Trigger */}
+              <button
+                type="button"
+                onClick={() => setShowPodcastModal(true)}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-red-700/30 bg-red-50/70 dark:bg-red-950/30 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100/80 dark:hover:bg-red-950/60 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Podcast 2 MC' : 'Podcast'}</span>
+              </button>
+
+              {/* Multi-Source Perspective Comparison */}
+              <button
+                type="button"
+                onClick={() => setShowCompareModal(true)}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Scale className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
+                <span>{lang === 'vi' ? 'Đa góc nhìn' : 'Compare'}</span>
+              </button>
+
+              {/* Bilingual Vocab Flashcards */}
+              <button
+                type="button"
+                onClick={() => setShowFlashcardsModal(true)}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
+                <span>{vocabCards.length > 0 ? `Flashcards (${vocabCards.length})` : 'Flashcards'}</span>
+              </button>
+
               {/* My Feed Topic Follow Customization */}
               <button
                 type="button"
                 onClick={() => setShowMyFeedDrawer(true)}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
                 title={lang === 'vi' ? 'Tùy chỉnh chủ đề theo dõi' : 'Customize My Feed'}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
@@ -1119,18 +1194,18 @@ export default function App() {
               <button
                 type="button"
                 onClick={toggleLang}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
                 title="Switch VI / EN"
               >
                 <Languages className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
-                <span>{lang === 'vi' ? 'VI / EN' : 'EN / VI'}</span>
+                <span>{lang === 'vi' ? 'VI/EN' : 'EN/VI'}</span>
               </button>
 
               {/* Automatic / Light / Dark Mode Switch */}
               <button
                 type="button"
                 onClick={cycleTheme}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
                 title="Auto / Dark / Light Mode"
               >
                 {themePref === 'auto' ? (
@@ -1140,7 +1215,7 @@ export default function App() {
                 ) : (
                   <Sun className="w-3.5 h-3.5" />
                 )}
-                <span className="hidden sm:inline">
+                <span className="hidden xl:inline">
                   {themePref === 'auto'
                     ? t(lang, 'themeAuto')
                     : themePref === 'dark'
@@ -1153,7 +1228,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handlePushToggle}
-                className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   pushPermission === 'granted'
                     ? 'border-emerald-600/30 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
                     : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-stone-700 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800'
@@ -1164,9 +1239,6 @@ export default function App() {
                 ) : (
                   <Bell className="w-3.5 h-3.5" />
                 )}
-                <span className="hidden lg:inline">
-                  {pushPermission === 'granted' ? t(lang, 'pushEnabled') : t(lang, 'pushEnable')}
-                </span>
               </button>
 
               {/* In-App PWA Install Button */}
@@ -1177,10 +1249,10 @@ export default function App() {
                 type="button"
                 onClick={() => void fetchLiveFeeds(true)}
                 disabled={syncingFeed}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncingFeed ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">{syncingFeed ? t(lang, 'syncing') : t(lang, 'syncNow')}</span>
+                <span className="hidden xl:inline">{syncingFeed ? t(lang, 'syncing') : t(lang, 'syncNow')}</span>
               </button>
 
               {/* Gemini AI Classify & Translate Batch Button */}
@@ -1188,7 +1260,7 @@ export default function App() {
                 type="button"
                 onClick={handleRunAiClassification}
                 disabled={classifyingAI}
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
                 {classifyingAI ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1270,6 +1342,9 @@ export default function App() {
             onToggleOffline={handleToggleOffline}
             adSenseConfig={adSenseConfig}
             onPublishRssToCms={handlePublishRssToCms}
+            vocabCount={vocabCards.length}
+            onVocabCardsUpdated={setVocabCards}
+            onOpenFlashcards={() => setShowFlashcardsModal(true)}
             onArticleEnriched={(enriched) => {
               setSelectedArticle((cur) => (cur && cur.id === enriched.id ? enriched : cur));
               setLiveRssArticles((prev) => {
@@ -1302,6 +1377,8 @@ export default function App() {
             allArticles={mergedArticles}
             streak={readingStreak}
             collections={savedCollections}
+            vocabCount={vocabCards.length}
+            onOpenFlashcards={() => setShowFlashcardsModal(true)}
             onAssignFolder={handleAssignFolder}
             onCreateFolder={handleCreateFolder}
             onOpenArticle={handleOpenArticle}
@@ -1408,22 +1485,22 @@ export default function App() {
           </section>
         ) : (
           /* =========================================================
-             FRONT PAGE: 3-TIER EDITORIAL BROADSHEET + ADSENSE + AI SIDEBAR
+             FRONT PAGE: COMPACT 3-TIER EDITORIAL BROADSHEET + SIDEBAR
           ========================================================= */
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24 md:pb-14 space-y-6 sm:space-y-8">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-4 pb-24 md:pb-10 space-y-4 sm:space-y-5">
             {/* Top Leaderboard Google AdSense Unit */}
             <AdSenseSlot config={adSenseConfig} placement="topBanner" lang={lang} />
 
             {loadingFeed && filteredArticles.length === 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-                <div className="lg:col-span-7 h-64 sm:h-80 rounded-2xl bg-stone-200 dark:bg-stone-800 animate-pulse" />
-                <div className="lg:col-span-5 space-y-4">
-                  <div className="h-8 w-2/3 rounded bg-stone-200 dark:bg-stone-800 animate-pulse" />
-                  <div className="h-24 rounded bg-stone-200 dark:bg-stone-800 animate-pulse" />
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <div className="lg:col-span-7 h-60 sm:h-72 rounded-2xl bg-stone-200 dark:bg-stone-800 animate-pulse" />
+                <div className="lg:col-span-5 space-y-3">
+                  <div className="h-7 w-2/3 rounded bg-stone-200 dark:bg-stone-800 animate-pulse" />
+                  <div className="h-20 rounded bg-stone-200 dark:bg-stone-800 animate-pulse" />
                 </div>
               </div>
             ) : filteredArticles.length === 0 ? (
-              <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-12 text-center space-y-3">
+              <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-8 text-center space-y-3">
                 <p className="font-serif text-xl text-stone-900 dark:text-stone-100">
                   {lang === 'vi' ? 'Không tìm thấy bài viết phù hợp' : 'No matching stories found'}
                 </p>
@@ -1441,13 +1518,13 @@ export default function App() {
               </div>
             ) : (
               <>
-                {/* TIER 1: DOMINANT LEAD STORY (2-column balanced split, above-the-fold on mobile) */}
+                {/* TIER 1: DOMINANT LEAD STORY (tight broadsheet split, above-the-fold) */}
                 {leadStory && (
-                  <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-8 items-stretch pb-6 sm:pb-8 border-b border-stone-200 dark:border-stone-800">
+                  <section className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-5 items-stretch pb-4 sm:pb-5 border-b border-stone-200 dark:border-stone-800">
                     <button
                       type="button"
                       onClick={() => handleOpenArticle(leadStory)}
-                      className="lg:col-span-7 aspect-[16/9] sm:aspect-[16/10] lg:aspect-auto lg:min-h-[380px] overflow-hidden rounded-2xl bg-stone-200 dark:bg-stone-800 group text-left"
+                      className="lg:col-span-7 aspect-[16/9] lg:aspect-auto lg:min-h-[300px] overflow-hidden rounded-xl bg-stone-200 dark:bg-stone-800 group text-left"
                     >
                       <EditorialImage
                         src={leadStory.imageUrl}
@@ -1457,9 +1534,9 @@ export default function App() {
                       />
                     </button>
 
-                    <div className="lg:col-span-5 flex flex-col justify-between py-1">
+                    <div className="lg:col-span-5 flex flex-col justify-between py-0.5">
                       <div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
                           {leadStory.isBreaking && (
                             <>
                               <span className="font-bold text-red-700 dark:text-red-400">
@@ -1480,33 +1557,43 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleOpenArticle(leadStory)}
-                          className="mt-3 text-left group"
+                          className="mt-2 text-left group"
                         >
-                          <h1 className="font-serif text-2xl sm:text-3xl lg:text-[34px] font-semibold tracking-tight leading-[1.2] text-stone-950 dark:text-stone-50 group-hover:text-red-700 dark:group-hover:text-red-400 transition-colors">
+                          <h1 className="font-serif text-xl sm:text-2xl lg:text-[30px] font-semibold tracking-tight leading-[1.2] text-stone-950 dark:text-stone-50 group-hover:text-red-700 dark:group-hover:text-red-400 transition-colors">
                             {lang === 'en' ? leadStory.titleEn || leadStory.titleVi : leadStory.titleVi}
                           </h1>
                         </button>
 
-                        <p className="mt-4 text-sm sm:text-[15px] text-stone-600 dark:text-stone-300 leading-relaxed line-clamp-4">
+                        <p className="mt-2.5 text-sm text-stone-600 dark:text-stone-300 leading-relaxed line-clamp-3">
                           {lang === 'en' ? leadStory.summaryEn || leadStory.summaryVi : leadStory.summaryVi}
                         </p>
                       </div>
 
-                      <div className="mt-6 pt-4 border-t border-stone-200 dark:border-stone-800 flex items-center justify-between gap-3">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenArticle(leadStory)}
-                          className="px-4 py-2.5 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition-colors whitespace-nowrap"
-                        >
-                          {lang === 'vi' ? 'Đọc chi tiết' : 'Read Story'}
-                        </button>
+                      <div className="mt-3.5 pt-3 border-t border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenArticle(leadStory)}
+                            className="px-3.5 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition-colors whitespace-nowrap"
+                          >
+                            {lang === 'vi' ? 'Đọc chi tiết' : 'Read Story'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowCompareModal(true)}
+                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-800 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 whitespace-nowrap"
+                          >
+                            <Scale className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
+                            <span>{lang === 'vi' ? 'So sánh báo' : 'Compare'}</span>
+                          </button>
+                        </div>
 
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleToggleOffline(leadStory)}
                             aria-label={t(lang, 'saveOffline')}
-                            className={`min-h-[40px] min-w-[40px] rounded-lg border flex items-center justify-center transition-colors ${
+                            className={`min-h-[38px] min-w-[38px] rounded-lg border flex items-center justify-center transition-colors ${
                               offlineVault[leadStory.id]
                                 ? 'border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                                 : 'border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
@@ -1523,7 +1610,7 @@ export default function App() {
                             type="button"
                             onClick={() => handleToggleBookmark(leadStory)}
                             aria-label={t(lang, 'bookmark')}
-                            className={`min-h-[40px] min-w-[40px] rounded-lg border flex items-center justify-center transition-colors ${
+                            className={`min-h-[38px] min-w-[38px] rounded-lg border flex items-center justify-center transition-colors ${
                               history.find((h) => h.articleId === leadStory.id)?.isBookmarked
                                 ? 'border-red-700/40 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
                                 : 'border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
@@ -1541,15 +1628,15 @@ export default function App() {
                   </section>
                 )}
 
-                {/* TIER 2: SECONDARY FEATURED TRIO */}
+                {/* TIER 2: SECONDARY FEATURED TRIO (tighter editorial cards) */}
                 {secondaryStories.length > 0 && (
-                  <section className="grid grid-cols-1 md:grid-cols-3 gap-6 pb-8 border-b border-stone-200 dark:border-stone-800">
+                  <section className="grid grid-cols-1 md:grid-cols-3 gap-4 pb-4 sm:pb-5 border-b border-stone-200 dark:border-stone-800">
                     {secondaryStories.map((art) => (
                       <article key={art.id} className="group flex flex-col">
                         <button
                           type="button"
                           onClick={() => handleOpenArticle(art)}
-                          className="aspect-[16/10] w-full overflow-hidden rounded-xl bg-stone-200 dark:bg-stone-800"
+                          className="aspect-[16/9] w-full overflow-hidden rounded-xl bg-stone-200 dark:bg-stone-800"
                         >
                           <EditorialImage
                             src={art.imageUrl}
@@ -1558,7 +1645,7 @@ export default function App() {
                             className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                           />
                         </button>
-                        <div className="mt-3.5 flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+                        <div className="mt-2 flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
                           <span className="font-semibold text-red-700 dark:text-red-400">
                             {getCategoryLabel(art.category)}
                           </span>
@@ -1570,13 +1657,13 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleOpenArticle(art)}
-                          className="mt-2 text-left"
+                          className="mt-1 text-left"
                         >
-                          <h2 className="font-serif text-lg sm:text-xl font-semibold leading-snug text-stone-950 dark:text-stone-50 group-hover:text-red-700 dark:group-hover:text-red-400 transition-colors line-clamp-2">
+                          <h2 className="font-serif text-base sm:text-lg font-semibold leading-snug text-stone-950 dark:text-stone-50 group-hover:text-red-700 dark:group-hover:text-red-400 transition-colors line-clamp-2">
                             {lang === 'en' ? art.titleEn || art.titleVi : art.titleVi}
                           </h2>
                         </button>
-                        <p className="mt-2 text-xs sm:text-sm text-stone-600 dark:text-stone-400 leading-relaxed line-clamp-2">
+                        <p className="mt-1 text-xs text-stone-600 dark:text-stone-400 leading-relaxed line-clamp-2">
                           {lang === 'en' ? art.summaryEn || art.summaryVi : art.summaryVi}
                         </p>
                       </article>
@@ -1584,8 +1671,8 @@ export default function App() {
                   </section>
                 )}
 
-                {/* TIER 3: ASYMMETRIC NEWS STREAM (8 cols) + SMART AI & ADSENSE SIDEBAR (4 cols) */}
-                <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                {/* TIER 3: COMPACT NEWS STREAM (8 cols) + SMART AI & PODCAST SIDEBAR (4 cols) */}
+                <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
                   {/* Left 8-col Chronological Feed with Native In-Feed AdSense */}
                   <div className="lg:col-span-8 divide-y divide-stone-200 dark:divide-stone-800">
                     {streamStories.map((art, index) => {
@@ -1599,15 +1686,15 @@ export default function App() {
                       return (
                         <React.Fragment key={art.id}>
                           {showInFeedAd && (
-                            <div className="py-5">
+                            <div className="py-3.5">
                               <AdSenseSlot config={adSenseConfig} placement="inFeed" lang={lang} />
                             </div>
                           )}
-                          <article className="py-5 first:pt-0 group flex gap-4 sm:gap-5 items-start">
+                          <article className="py-3 first:pt-0 group flex gap-3 sm:gap-4 items-start">
                             <button
                               type="button"
                               onClick={() => handleOpenArticle(art)}
-                              className="w-28 h-20 sm:w-44 sm:h-28 rounded-xl overflow-hidden bg-stone-200 dark:bg-stone-800 shrink-0"
+                              className="w-24 h-18 sm:w-40 sm:h-24 rounded-lg overflow-hidden bg-stone-200 dark:bg-stone-800 shrink-0"
                             >
                               <EditorialImage
                                 src={art.imageUrl}
@@ -1679,16 +1766,16 @@ export default function App() {
                     })}
                   </div>
 
-                  {/* Right 4-col Editorial Sidebar: AI Recommendations + AdSense + Offline/Push */}
-                  <aside className="lg:col-span-4 space-y-6 lg:sticky lg:top-20">
+                  {/* Right 4-col Compact Editorial Sidebar: AI Picks + Podcast/Reels + Streak + Offline */}
+                  <aside className="lg:col-span-4 space-y-3.5 lg:sticky lg:top-16">
                     {/* Smart AI Recommendations Rail */}
-                    <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-2xl p-5">
-                      <div className="flex items-center justify-between gap-2 pb-3 border-b border-stone-200 dark:border-stone-800">
+                    <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-xl p-4">
+                      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-stone-200 dark:border-stone-800">
                         <div>
-                          <h2 className="font-serif text-lg font-semibold text-stone-950 dark:text-stone-50">
+                          <h2 className="font-serif text-base font-semibold text-stone-950 dark:text-stone-50">
                             {t(lang, 'recommendedTitle')}
                           </h2>
-                          <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+                          <p className="text-[11px] text-stone-500 dark:text-stone-400">
                             {t(lang, 'recommendedSubtitle')}
                           </p>
                         </div>
@@ -1697,19 +1784,19 @@ export default function App() {
                           onClick={fetchAiRecommendations}
                           disabled={loadingRecs}
                           aria-label={t(lang, 'refreshRecs')}
-                          className="p-2 rounded-lg text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50"
+                          className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50"
                         >
                           <RefreshCw className={`w-4 h-4 ${loadingRecs ? 'animate-spin' : ''}`} />
                         </button>
                       </div>
 
-                      <div className="mt-3 divide-y divide-stone-100 dark:divide-stone-800">
+                      <div className="mt-2 divide-y divide-stone-100 dark:divide-stone-800">
                         {loadingRecs ? (
-                          <p className="py-6 text-xs text-stone-500 text-center">
+                          <p className="py-4 text-xs text-stone-500 text-center">
                             {lang === 'vi' ? 'AI đang cá nhân hóa gợi ý...' : 'Personalizing picks...'}
                           </p>
                         ) : resolvedRecommendations.length === 0 ? (
-                          <div className="py-5 text-center space-y-2.5">
+                          <div className="py-4 text-center space-y-2">
                             <p className="text-xs text-stone-500 dark:text-stone-400">
                               {recsError ||
                                 (lang === 'vi'
@@ -1719,7 +1806,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={fetchAiRecommendations}
-                              className="px-3.5 py-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-medium"
+                              className="px-3 py-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-medium"
                             >
                               {t(lang, 'refreshRecs')}
                             </button>
@@ -1730,7 +1817,7 @@ export default function App() {
                               key={article.id}
                               type="button"
                               onClick={() => handleOpenArticle(article)}
-                              className="w-full py-3.5 text-left group flex items-start gap-3"
+                              className="w-full py-2.5 text-left group flex items-start gap-2.5"
                             >
                               <span className="font-mono text-xs font-semibold text-red-700 dark:text-red-400 mt-0.5 tabular-nums">
                                 0{idx + 1}
@@ -1739,7 +1826,7 @@ export default function App() {
                                 <p className="font-serif text-sm font-semibold text-stone-900 dark:text-stone-100 group-hover:text-red-700 dark:group-hover:text-red-400 transition-colors line-clamp-2 leading-snug">
                                   {lang === 'en' ? article.titleEn || article.titleVi : article.titleVi}
                                 </p>
-                                <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400 line-clamp-1">
+                                <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400 line-clamp-1">
                                   {lang === 'en' ? reasonEn : reasonVi} · {article.sourceName}
                                 </p>
                               </div>
@@ -1752,19 +1839,19 @@ export default function App() {
                     {/* Google AdSense Sidebar Unit */}
                     <AdSenseSlot config={adSenseConfig} placement="sidebar" lang={lang} />
 
-                    {/* Daily Reading Streak & 60s Audio Briefing Card */}
-                    <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-2xl p-5 space-y-3.5">
+                    {/* Daily Streak · Podcast 2 MC · Story Reels Compact Card */}
+                    <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-xl p-4 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-serif text-base font-semibold text-stone-950 dark:text-stone-50">
-                          {lang === 'vi' ? 'Chuỗi đọc báo mỗi ngày' : 'Daily Reading Streak'}
+                        <h3 className="font-serif text-sm font-semibold text-stone-950 dark:text-stone-50">
+                          {lang === 'vi' ? 'Chuỗi đọc & Nghe mỗi ngày' : 'Daily Habit & Audio'}
                         </h3>
                         <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-red-700 dark:text-red-400 tabular-nums">
                           <Flame className="w-3.5 h-3.5" />
                           {readingStreak.currentStreak} {lang === 'vi' ? 'ngày' : 'd'}
                         </span>
                       </div>
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-xs text-stone-600 dark:text-stone-400 tabular-nums">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] text-stone-600 dark:text-stone-400 tabular-nums">
                           <span>
                             {lang === 'vi'
                               ? `Hôm nay: ${readingStreak.todayArticleIds.length}/${readingStreak.dailyGoal} bài`
@@ -1790,47 +1877,56 @@ export default function App() {
                           />
                         </div>
                       </div>
-                      <div className="flex flex-wrap gap-2 pt-1">
+                      <div className="grid grid-cols-2 gap-2 pt-0.5">
                         <button
                           type="button"
-                          onClick={() => setShowBriefingModal(true)}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition-colors"
+                          onClick={() => setShowPodcastModal(true)}
+                          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition-colors"
                         >
-                          <Headphones className="w-3.5 h-3.5" />
-                          <span>{lang === 'vi' ? 'Nghe bản tin 60s' : '60s Briefing'}</span>
+                          <Mic className="w-3.5 h-3.5" />
+                          <span>Podcast 2 MC</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => setActiveView('library')}
-                          className="px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
+                          onClick={() => setShowReelsModal(true)}
+                          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 transition-opacity"
                         >
-                          {lang === 'vi' ? 'Tủ bài lưu' : 'Collections'}
+                          <PlaySquare className="w-3.5 h-3.5" />
+                          <span>Tin Reels 60s</span>
                         </button>
                       </div>
                     </div>
 
                     {/* Offline Vault & Push Summary Card */}
-                    <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-2xl p-5 space-y-3">
-                      <h3 className="font-serif text-base font-semibold text-stone-950 dark:text-stone-50">
-                        {lang === 'vi' ? 'Đọc ngoại tuyến & Thông báo' : 'Offline Reading & Alerts'}
+                    <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-xl p-4 space-y-2.5">
+                      <h3 className="font-serif text-sm font-semibold text-stone-950 dark:text-stone-50">
+                        {lang === 'vi' ? 'Ngoại tuyến · Flashcards · Thông báo' : 'Offline · Vocab · Alerts'}
                       </h3>
                       <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
                         {lang === 'vi'
-                          ? `Bạn hiện lưu ${Object.keys(offlineVault).length} bài báo ngoại tuyến và ${history.length} mục lịch sử đọc.`
-                          : `You currently have ${Object.keys(offlineVault).length} offline stories and ${history.length} history items.`}
+                          ? `${Object.keys(offlineVault).length} bài ngoại tuyến · ${vocabCards.length} thẻ từ vựng EN · ${history.length} tin đã đọc.`
+                          : `${Object.keys(offlineVault).length} offline · ${vocabCards.length} EN flashcards · ${history.length} read.`}
                       </p>
-                      <div className="flex flex-wrap gap-2 pt-1">
+                      <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setActiveView('library')}
-                          className="px-3.5 py-2 rounded-lg border border-stone-300 dark:border-stone-700 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
+                          onClick={() => setShowFlashcardsModal(true)}
+                          className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
                         >
-                          {t(lang, 'offlineTab')}
+                          Flashcards EN
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowBriefingModal(true)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
+                        >
+                          <Headphones className="w-3 h-3" />
+                          <span>60s</span>
                         </button>
                         <button
                           type="button"
                           onClick={handlePushToggle}
-                          className="px-3.5 py-2 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-medium hover:opacity-90"
+                          className="px-2.5 py-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-medium hover:opacity-90"
                         >
                           {pushPermission === 'granted' ? t(lang, 'pushTest') : t(lang, 'pushEnable')}
                         </button>
@@ -1844,8 +1940,8 @@ export default function App() {
         )}
       </main>
 
-      {/* Quiet Editorial Footer (Desktop) */}
-      <footer className="hidden md:block border-t border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-950 py-8">
+      {/* Quiet Editorial Footer (Desktop — compact padding) */}
+      <footer className="hidden md:block border-t border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-950 py-5">
         <div className="max-w-7xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-stone-500 dark:text-stone-400">
           <div className="flex items-center gap-3">
             <BrandLogo size="sm" />
@@ -1855,16 +1951,23 @@ export default function App() {
                 ? 'Tổng hợp tự động từ VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, VietnamNet'
                 : 'Automated Vietnamese press aggregation & bilingual AI curation'}
             </span>
+            <span>·</span>
+            <span className="font-mono text-[11px] font-medium text-stone-600 dark:text-stone-300">
+              {lang === 'vi' ? 'Phiên bản' : 'Version'} {APP_VERSION}
+            </span>
           </div>
-          <div className="flex items-center gap-5">
-            <button type="button" onClick={() => setShowBriefingModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
-              {lang === 'vi' ? 'Bản tin 60s' : '60s Briefing'}
+          <div className="flex items-center gap-4">
+            <button type="button" onClick={() => setShowReelsModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
+              Tin Reels 60s
             </button>
-            <button type="button" onClick={toggleLang} className="hover:text-stone-900 dark:hover:text-stone-100">
-              {lang === 'vi' ? 'English' : 'Tiếng Việt'}
+            <button type="button" onClick={() => setShowPodcastModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
+              Podcast 2 MC
             </button>
-            <button type="button" onClick={() => setActiveView('library')} className="hover:text-stone-900 dark:hover:text-stone-100">
-              {t(lang, 'navLibrary')}
+            <button type="button" onClick={() => setShowCompareModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
+              Đa góc nhìn
+            </button>
+            <button type="button" onClick={() => setShowFlashcardsModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
+              Flashcards EN
             </button>
             <button type="button" onClick={() => setActiveView('cms')} className="hover:text-stone-900 dark:hover:text-stone-100">
               {t(lang, 'navCMS')}
@@ -1872,6 +1975,23 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {/* Compact Editorial Footer (Mobile — sits cleanly above bottom nav) */}
+      {!selectedArticle && (
+        <footer className="md:hidden border-t border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-950 px-4 pt-3.5 pb-20 text-center text-[11px] text-stone-500 dark:text-stone-400">
+          <div className="flex flex-col items-center gap-1">
+            <BrandLogo size="sm" />
+            <p className="text-[11px] text-stone-500 dark:text-stone-400">
+              {lang === 'vi'
+                ? 'Tin tức 24h đa nguồn · Đọc báo AI song ngữ'
+                : '24h Vietnamese Press · Bilingual AI News'}
+            </p>
+            <p className="font-mono text-[10px] font-medium text-stone-600 dark:text-stone-300">
+              {lang === 'vi' ? 'Phiên bản' : 'Version'} {APP_VERSION}
+            </p>
+          </div>
+        </footer>
+      )}
 
       {/* 60-Second Daily Audio/Visual Briefing Modal */}
       {showBriefingModal && (
@@ -1882,6 +2002,48 @@ export default function App() {
           onOpenArticle={handleOpenArticle}
         />
       )}
+
+      {/* Full-Screen Vertical News Reels 60s Swipe Modal */}
+      {showReelsModal && (
+        <NewsReelsModal
+          articles={mergedArticles}
+          lang={lang}
+          bookmarkedIds={bookmarkedIdSet}
+          onToggleBookmark={handleToggleBookmark}
+          onOpenArticle={handleOpenArticle}
+          onClose={() => setShowReelsModal(false)}
+        />
+      )}
+
+      {/* 2-Host Morning/Afternoon Newsroom Podcast Show */}
+      {showPodcastModal && (
+        <PodcastShowModal
+          articles={mergedArticles}
+          lang={lang}
+          onClose={() => setShowPodcastModal(false)}
+          onOpenArticle={handleOpenArticle}
+        />
+      )}
+
+      {/* Multi-Source Newspaper Comparison Modal */}
+      {showCompareModal && (
+        <MultiSourceCompareModal
+          articles={mergedArticles}
+          focusArticle={leadStory}
+          lang={lang}
+          onClose={() => setShowCompareModal(false)}
+          onOpenArticle={handleOpenArticle}
+        />
+      )}
+
+      {/* Bilingual Journalism Vocabulary Flashcards Deck */}
+      <VocabFlashcardsModal
+        open={showFlashcardsModal}
+        cards={vocabCards}
+        lang={lang}
+        onCardsChange={setVocabCards}
+        onClose={() => setShowFlashcardsModal(false)}
+      />
 
       {/* My Feed Topic & Source Follow Drawer */}
       {showMyFeedDrawer && (
