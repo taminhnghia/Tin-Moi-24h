@@ -10,6 +10,10 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 
 async function startServer() {
   const app = createApiApp();
+  app.use((_req, res, next) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
 
   // Periodic background RSS refresh (every 10 minutes, unref'd)
   const refreshTimer = setInterval(() => {

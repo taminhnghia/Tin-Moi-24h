@@ -6,13 +6,32 @@
       "maxDuration": 60
     }
   },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin-allow-popups"
+        }
+      ]
+    }
+  ],
   "rewrites": [
+    {
+      "source": "/__/auth/:path*",
+      "destination": "https://gen-lang-client-0963983235.firebaseapp.com/__/auth/:path*"
+    },
+    {
+      "source": "/__/firebase/:path*",
+      "destination": "https://gen-lang-client-0963983235.firebaseapp.com/__/firebase/:path*"
+    },
     {
       "source": "/api/:path*",
       "destination": "/api?__route=/:path*"
     },
     {
-      "source": "/((?!api/).*)",
+      "source": "/((?!api/|__/).*)",
       "destination": "/index.html"
     }
   ]

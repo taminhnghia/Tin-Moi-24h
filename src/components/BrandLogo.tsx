@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { APP_VERSION } from '../lib/version';
 
 interface BrandLogoProps {
-  size?: 'sm' | 'md';
+  size?: 'xs' | 'sm' | 'md';
   showWordmark?: boolean;
   showVersion?: boolean;
 }
@@ -13,7 +13,12 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   showVersion = true,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
-  const boxSize = size === 'sm' ? 'w-7 h-7 rounded-md' : 'w-8 h-8 rounded-lg';
+  const boxSize =
+    size === 'xs'
+      ? 'w-6 h-6 rounded-md'
+      : size === 'sm'
+        ? 'w-7 h-7 rounded-md'
+        : 'w-8 h-8 rounded-lg';
 
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap shrink-0">

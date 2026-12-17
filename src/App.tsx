@@ -25,6 +25,7 @@ import {
   Sparkles,
   Sun,
   User as UserIcon,
+  X,
 } from 'lucide-react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import {
@@ -43,8 +44,10 @@ import {
 } from 'firebase/firestore';
 import {
   auth,
+  completeGoogleRedirectSignIn,
   db,
   handleFirestoreError,
+  hasPendingRedirectSignIn,
   OperationType,
   signInWithGoogle,
   signOutUser,
@@ -124,6 +127,7 @@ export default function App() {
 
   // Auth & User Profile
   const [authReady, setAuthReady] = useState(false);
+  const [signingIn, setSigningIn] = useState(() => hasPendingRedirectSignIn());
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
 
@@ -152,6 +156,7 @@ export default function App() {
   const [showPodcastModal, setShowPodcastModal] = useState(false);
   const [showCompareModal, setShowCompareModal] = useState(false);
   const [showFlashcardsModal, setShowFlashcardsModal] = useState(false);
+  const [showMobileAccountSheet, setShowMobileAccountSheet] = useState(false);
   const [vocabCards, setVocabCards] = useState<VocabFlashcard[]>(() => loadVocabFlashcards());
   const [showMyFeedDrawer, setShowMyFeedDrawer] = useState(false);
   const [feedMode, setFeedMode] = useState<'all' | 'myfeed'>('all');
@@ -401,6 +406,45 @@ export default function App() {
     });
     return unsubscribe;
   }, [fetchCmsArticles, lang]);
+
+  // Complete Google Sign-In redirect flow on Mobile Chrome / Safari / PWA
+  const redirectCheckedRef = useRef(false);
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setSigningIn(false);
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+
+    if (redirectCheckedRef.current) {
+      return () => window.removeEventListener('pageshow', handlePageShow);
+    }
+    redirectCheckedRef.current = true;
+
+    let active = true;
+    const finishRedirect = async () => {
+      const outcome = await completeGoogleRedirectSignIn();
+      if (!active) return;
+      setSigningIn(false);
+      if (outcome.status === 'signed_in') {
+        showToast(lang === 'vi' ? 'Đăng nhập Google thành công!' : 'Signed in with Google!');
+      } else if (outcome.status === 'partitioned_fallback') {
+        showToast(
+          lang === 'vi'
+            ? 'Chrome chặn cookie bên thứ ba khi chuyển hướng. Hãy bấm "Đăng nhập" thêm 1 lần để mở cửa sổ trực tiếp.'
+            : 'Chrome blocked cross-site redirect storage. Tap Sign In once more to continue via direct popup.'
+        );
+      } else if (outcome.status === 'error') {
+        showToast(outcome.message);
+      }
+    };
+    void finishRedirect();
+    return () => {
+      active = false;
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [lang, showToast]);
 
   // Fetch live Vietnamese RSS feeds from Express backend
   const fetchLiveFeeds = useCallback(
@@ -825,10 +869,17 @@ export default function App() {
   );
 
   const handleSignIn = async () => {
+    if (signingIn) return;
+    setSigningIn(true);
     try {
-      await signInWithGoogle();
+      const result = await signInWithGoogle();
       setShowAccountMenu(false);
+      if (result?.user) {
+        setSigningIn(false);
+        showToast(lang === 'vi' ? 'Đăng nhập Google thành công!' : 'Signed in with Google!');
+      }
     } catch (err) {
+      setSigningIn(false);
       showToast(err instanceof Error ? err.message : 'Đăng nhập không thành công.');
     }
   };
@@ -893,7 +944,7 @@ export default function App() {
           TOP BAR CONTRACT: Strict 1-row, 3-zone header
           [Wordmark] — [4 single-line nav links] — [1 primary action]
       ========================================================= */}
-      <header className="sticky top-0 z-40 bg-[#F9F8F6]/95 dark:bg-stone-950/95 backdrop-blur-md border-b border-stone-200 dark:border-stone-800">
+      <header className="relative z-40 bg-[#F9F8F6]/95 dark:bg-stone-950/95 backdrop-blur-md border-b border-stone-200 dark:border-stone-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-12 md:h-16 flex items-center justify-between gap-4 md:gap-8">
           {/* Zone 1: Single-line brand mark & wordmark */}
           <button
@@ -969,8 +1020,51 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="relative shrink-0">
+          {/* Zone 3: Mobile Bilingual & Flashcards Hub (replaces Account on Mobile) */}
+          <div className="md:hidden inline-flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowFlashcardsModal(true)}
+              className="inline-flex items-center gap-1 h-8 px-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-[11px] font-medium text-stone-800 dark:text-stone-100 active:scale-95 transition-transform whitespace-nowrap"
+              title="Flashcards EN"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-red-700 dark:text-red-400 shrink-0" />
+              <span>Flashcards</span>
+              {vocabCards.length > 0 && (
+                <span className="font-mono text-[10px] font-bold text-red-700 dark:text-red-400">
+                  {vocabCards.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleLang}
+              className="inline-flex items-center gap-1 h-8 px-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-[11px] font-semibold text-stone-800 dark:text-stone-100 active:scale-95 transition-transform whitespace-nowrap"
+              title="Switch VI / EN"
+            >
+              <Languages className="w-3.5 h-3.5 text-red-700 dark:text-red-400 shrink-0" />
+              <span>{lang === 'vi' ? 'VI' : 'EN'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={cycleTheme}
+              aria-label="Theme"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 active:scale-95 transition-transform shrink-0"
+            >
+              {themePref === 'auto' ? (
+                <Monitor className="w-3.5 h-3.5" />
+              ) : themePref === 'dark' ? (
+                <Moon className="w-3.5 h-3.5" />
+              ) : (
+                <Sun className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+
+          {/* Zone 3 (Desktop): Single Primary Account / Sign-In Action */}
+          <div className="hidden md:block relative shrink-0">
             {userProfile ? (
               <>
                 <button
@@ -1043,11 +1137,18 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSignIn}
-                className="inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+                disabled={signingIn}
+                className="inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 disabled:opacity-70 transition-opacity whitespace-nowrap shrink-0"
               >
-                <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                {signingIn ? (
+                  <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                )}
                 <span className="flex flex-col items-start leading-none">
-                  <span className="leading-tight">{t(lang, 'signIn')}</span>
+                  <span className="leading-tight">
+                    {signingIn ? (lang === 'vi' ? 'Đang đăng nhập...' : 'Signing in...') : t(lang, 'signIn')}
+                  </span>
                   <span className="mt-0.5 font-mono text-[9px] leading-none opacity-75">
                     {APP_VERSION}
                   </span>
@@ -1067,48 +1168,82 @@ export default function App() {
         />
       )}
 
-      {/* Curated Vietnamese Press Category Menu & Editorial Utility Strip */}
+      {/* Curated Vietnamese Press Main Category Menu — Sticky at top-0 on both Mobile & Desktop with mini logo icon */}
       {!selectedArticle && activeView !== 'cms' && (
-        <div className="border-b border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60">
-          {/* Curated Menu combining VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, VietnamNet + My Feed */}
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-4 overflow-x-auto no-scrollbar border-b border-stone-100 dark:border-stone-800/80">
+        <nav
+          aria-label={lang === 'vi' ? 'Chuyên mục tin tức' : 'News categories'}
+          className="sticky top-0 z-30 border-b border-stone-200 dark:border-stone-800 bg-white/95 dark:bg-stone-950/95 backdrop-blur-md shadow-[0_1px_3px_rgba(0,0,0,0.05)]"
+        >
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 flex items-center gap-2.5 md:gap-4">
+            {/* Compact brand icon pinned at the start of the sticky menu row (Mobile & Desktop) */}
             <button
               type="button"
+              aria-label="TinMới24"
+              title="TinMới24"
               onClick={() => {
+                setSelectedArticle(null);
                 setActiveView('home');
-                setFeedMode('myfeed');
+                setFeedMode('all');
+                setSelectedCategory('all');
+                if (typeof window !== 'undefined') {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
               }}
-              className={`py-2 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
-                feedMode === 'myfeed' && activeView === 'home'
-                  ? 'border-red-700 dark:border-red-500 text-red-700 dark:text-red-400 font-semibold'
-                  : 'border-transparent text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
-              }`}
+              className="shrink-0 pr-2.5 mr-0.5 border-r border-stone-200 dark:border-stone-800 py-1.5 flex items-center hover:opacity-85 transition-opacity"
             >
-              {lang === 'vi' ? 'Theo dõi' : 'My Feed'}
+              <BrandLogo size="xs" showWordmark={false} showVersion={false} />
             </button>
-            {CATEGORIES.map((cat) => {
-              const active = feedMode === 'all' && selectedCategory === cat.id && activeView === 'home';
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveView('home');
-                    setFeedMode('all');
-                    setSelectedCategory(cat.id);
-                  }}
-                  className={`py-2 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
-                    active
-                      ? 'border-red-700 dark:border-red-500 text-red-700 dark:text-red-400 font-semibold'
-                      : 'border-transparent text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
-                  }`}
-                >
-                  {lang === 'vi' ? cat.labelVi : cat.labelEn}
-                </button>
-              );
-            })}
-          </div>
 
+            <div className="flex-1 min-w-0 flex items-center gap-4 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('home');
+                  setFeedMode('myfeed');
+                  if (typeof window !== 'undefined' && window.scrollY > 120) {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+                className={`py-2.5 md:py-2 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  feedMode === 'myfeed' && activeView === 'home'
+                    ? 'border-red-700 dark:border-red-500 text-red-700 dark:text-red-400 font-semibold'
+                    : 'border-transparent text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
+                }`}
+              >
+                {lang === 'vi' ? 'Theo dõi' : 'My Feed'}
+              </button>
+              {CATEGORIES.map((cat) => {
+                const active = feedMode === 'all' && selectedCategory === cat.id && activeView === 'home';
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveView('home');
+                      setFeedMode('all');
+                      setSelectedCategory(cat.id);
+                      if (typeof window !== 'undefined' && window.scrollY > 120) {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    className={`py-2.5 md:py-2 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                      active
+                        ? 'border-red-700 dark:border-red-500 text-red-700 dark:text-red-400 font-semibold'
+                        : 'border-transparent text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
+                    }`}
+                  >
+                    {lang === 'vi' ? cat.labelVi : cat.labelEn}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </nav>
+      )}
+
+      {/* Editorial Search & Utility Controls Strip (scrolls naturally with page) */}
+      {!selectedArticle && activeView !== 'cms' && (
+        <div className="border-b border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60">
           {/* Operational Utility Controls (compact on mobile: 1 search row + 1 swipeable action strip) */}
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex flex-col md:flex-row md:items-center md:justify-between gap-1.5">
             <div className="flex items-center gap-1.5 w-full md:flex-1 md:max-w-sm">
@@ -1169,43 +1304,43 @@ export default function App() {
                 <span>{lang === 'vi' ? 'Đa góc nhìn' : 'Compare'}</span>
               </button>
 
-              {/* Bilingual Vocab Flashcards */}
+              {/* Bilingual Vocab Flashcards (Desktop strip; Mobile uses 5th Bottom Hub) */}
               <button
                 type="button"
                 onClick={() => setShowFlashcardsModal(true)}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+                className="hidden md:inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
               >
                 <BookOpen className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
                 <span>{vocabCards.length > 0 ? `Flashcards (${vocabCards.length})` : 'Flashcards'}</span>
               </button>
 
-              {/* My Feed Topic Follow Customization */}
+              {/* My Feed Topic Follow Customization (Desktop strip; Mobile uses 5th Bottom Hub) */}
               <button
                 type="button"
                 onClick={() => setShowMyFeedDrawer(true)}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+                className="hidden md:inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
                 title={lang === 'vi' ? 'Tùy chỉnh chủ đề theo dõi' : 'Customize My Feed'}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
                 <span>{lang === 'vi' ? 'Chủ đề' : 'Topics'}</span>
               </button>
 
-              {/* VI / EN Mechanism */}
+              {/* VI / EN Mechanism (Desktop strip; Mobile uses 5th Bottom Hub) */}
               <button
                 type="button"
                 onClick={toggleLang}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+                className="hidden md:inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
                 title="Switch VI / EN"
               >
                 <Languages className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
                 <span>{lang === 'vi' ? 'VI/EN' : 'EN/VI'}</span>
               </button>
 
-              {/* Automatic / Light / Dark Mode Switch */}
+              {/* Automatic / Light / Dark Mode Switch (Desktop strip; Mobile uses 5th Bottom Hub) */}
               <button
                 type="button"
                 onClick={cycleTheme}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+                className="hidden md:inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
                 title="Auto / Dark / Light Mode"
               >
                 {themePref === 'auto' ? (
@@ -1224,11 +1359,11 @@ export default function App() {
                 </span>
               </button>
 
-              {/* Push Notifications Trigger */}
+              {/* Push Notifications Trigger (Desktop strip; Mobile uses 5th Bottom Hub) */}
               <button
                 type="button"
                 onClick={handlePushToggle}
-                className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`hidden md:inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   pushPermission === 'granted'
                     ? 'border-emerald-600/30 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
                     : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-stone-700 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800'
@@ -2061,24 +2196,173 @@ export default function App() {
         />
       )}
 
+      {/* Mobile 5th Hub Bottom Sheet: Account, Sign-In, Topics & Alerts */}
+      {!selectedArticle && showMobileAccountSheet && (
+        <div className="md:hidden fixed inset-0 z-40">
+          <button
+            type="button"
+            aria-label={lang === 'vi' ? 'Đóng menu tài khoản' : 'Close account menu'}
+            onClick={() => setShowMobileAccountSheet(false)}
+            className="absolute inset-0 bg-stone-950/40 backdrop-blur-[1px]"
+          />
+          <div className="absolute left-0 right-0 bottom-[58px] bg-white dark:bg-stone-900 border-t border-stone-200 dark:border-stone-800 rounded-t-2xl shadow-2xl p-4 space-y-3 pb-safe">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-full bg-red-700 text-white flex items-center justify-center overflow-hidden text-sm font-semibold shrink-0">
+                  {userProfile?.photoURL ? (
+                    <img
+                      src={userProfile.photoURL}
+                      alt={userProfile.displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : userProfile ? (
+                    userProfile.displayName.charAt(0).toUpperCase()
+                  ) : (
+                    <UserIcon className="w-4 h-4" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 truncate">
+                    {userProfile ? userProfile.displayName : lang === 'vi' ? 'Tài khoản độc giả' : 'Reader Account'}
+                  </p>
+                  <div className="flex items-center gap-2 text-[11px] text-stone-500 dark:text-stone-400">
+                    <span className="font-mono text-[10px] font-medium text-stone-600 dark:text-stone-300">
+                      {APP_VERSION}
+                    </span>
+                    {userProfile && (
+                      <>
+                        <span>·</span>
+                        <span className="text-red-700 dark:text-red-400 font-medium truncate">
+                          {lang === 'vi' ? ROLE_META[userProfile.role].labelVi : ROLE_META[userProfile.role].labelEn}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMobileAccountSheet(false)}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {userProfile ? (
+              <p className="text-xs text-stone-500 dark:text-stone-400 truncate px-1">{userProfile.email}</p>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileAccountSheet(false);
+                  void handleSignIn();
+                }}
+                disabled={signingIn}
+                className="w-full flex items-center justify-center gap-2 h-11 rounded-xl bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 disabled:opacity-70 transition-opacity"
+              >
+                {signingIn ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <UserIcon className="w-4 h-4" />
+                )}
+                <span>
+                  {signingIn
+                    ? lang === 'vi'
+                      ? 'Đang đăng nhập...'
+                      : 'Signing in...'
+                    : lang === 'vi'
+                      ? `Đăng nhập Google · ${APP_VERSION}`
+                      : `Sign in with Google · ${APP_VERSION}`}
+                </span>
+              </button>
+            )}
+
+            {/* Quick Reader Personalization Controls */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileAccountSheet(false);
+                  setShowMyFeedDrawer(true);
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs font-medium text-stone-700 dark:text-stone-200"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
+                <span>{lang === 'vi' ? 'Chủ đề Theo dõi' : 'My Topics'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handlePushToggle()}
+                className={`flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border text-xs font-medium ${
+                  pushPermission === 'granted'
+                    ? 'border-emerald-600/30 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                    : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-stone-700 dark:text-stone-200'
+                }`}
+              >
+                {pushPermission === 'granted' ? (
+                  <BellRing className="w-3.5 h-3.5" />
+                ) : (
+                  <Bell className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
+                )}
+                <span>{lang === 'vi' ? 'Thông báo nóng' : 'Breaking Alerts'}</span>
+              </button>
+            </div>
+
+            {userProfile && (
+              <div className="pt-1 border-t border-stone-100 dark:border-stone-800 flex items-center gap-2">
+                {ROLE_META[userProfile.role].canAccessCMS && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileAccountSheet(false);
+                      setSelectedArticle(null);
+                      setActiveView('cms');
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1.5 h-10 rounded-xl border border-stone-200 dark:border-stone-800 text-xs font-medium text-stone-700 dark:text-stone-200"
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    <span>{t(lang, 'navCMS')}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMobileAccountSheet(false);
+                    void handleSignOut();
+                  }}
+                  className="flex-1 flex items-center justify-center gap-1.5 h-10 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-xs font-semibold text-red-700 dark:text-red-400"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{t(lang, 'signOut')}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* =========================================================
-          MOBILE THUMB-ZONE BOTTOM NAVIGATION BAR (<= 15% sticky cap)
+          MOBILE THUMB-ZONE BOTTOM NAVIGATION BAR (5 Tabs, <= 15% cap)
           Hidden inside ArticleReader where the dedicated Reader Bar takes over
       ========================================================= */}
       {!selectedArticle && (
         <nav
           aria-label="Mobile Navigation"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-stone-950/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 pb-safe"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white/95 dark:bg-stone-950/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 pb-safe"
         >
-          <div className="h-[58px] grid grid-cols-4 items-center">
+          <div className="h-[58px] grid grid-cols-5 items-center">
             <button
               type="button"
               onClick={() => {
+                setShowMobileAccountSheet(false);
                 setSelectedArticle(null);
                 setActiveView('home');
               }}
               className={`flex flex-col items-center justify-center min-h-[44px] ${
-                activeView === 'home' && !selectedArticle
+                activeView === 'home' && !selectedArticle && !showMobileAccountSheet
                   ? 'text-red-700 dark:text-red-400 font-semibold'
                   : 'text-stone-500 dark:text-stone-400'
               }`}
@@ -2090,11 +2374,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                setShowMobileAccountSheet(false);
                 setSelectedArticle(null);
                 setActiveView('foryou');
               }}
               className={`flex flex-col items-center justify-center min-h-[44px] ${
-                activeView === 'foryou' && !selectedArticle
+                activeView === 'foryou' && !selectedArticle && !showMobileAccountSheet
                   ? 'text-red-700 dark:text-red-400 font-semibold'
                   : 'text-stone-500 dark:text-stone-400'
               }`}
@@ -2106,11 +2391,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                setShowMobileAccountSheet(false);
                 setSelectedArticle(null);
                 setActiveView('library');
               }}
               className={`flex flex-col items-center justify-center min-h-[44px] ${
-                activeView === 'library' && !selectedArticle
+                activeView === 'library' && !selectedArticle && !showMobileAccountSheet
                   ? 'text-red-700 dark:text-red-400 font-semibold'
                   : 'text-stone-500 dark:text-stone-400'
               }`}
@@ -2122,17 +2408,53 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                setShowMobileAccountSheet(false);
                 setSelectedArticle(null);
                 setActiveView('cms');
               }}
               className={`flex flex-col items-center justify-center min-h-[44px] ${
-                activeView === 'cms' && !selectedArticle
+                activeView === 'cms' && !selectedArticle && !showMobileAccountSheet
                   ? 'text-red-700 dark:text-red-400 font-semibold'
                   : 'text-stone-500 dark:text-stone-400'
               }`}
             >
               <Shield className="w-5 h-5" />
               <span className="text-[10px] mt-0.5">CMS</span>
+            </button>
+
+            {/* 5th Tab: Account / Sign-In moved to Bottom Thumb-Zone */}
+            <button
+              type="button"
+              onClick={() => setShowMobileAccountSheet((v) => !v)}
+              className={`flex flex-col items-center justify-center min-h-[44px] px-1 ${
+                showMobileAccountSheet
+                  ? 'text-red-700 dark:text-red-400 font-semibold'
+                  : 'text-stone-500 dark:text-stone-400'
+              }`}
+            >
+              {userProfile ? (
+                <span className="w-5 h-5 rounded-full bg-red-700 text-white flex items-center justify-center overflow-hidden text-[10px] font-bold">
+                  {userProfile.photoURL ? (
+                    <img
+                      src={userProfile.photoURL}
+                      alt={userProfile.displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    userProfile.displayName.charAt(0).toUpperCase()
+                  )}
+                </span>
+              ) : (
+                <UserIcon className="w-5 h-5" />
+              )}
+              <span className="text-[10px] mt-0.5 max-w-[60px] truncate">
+                {userProfile
+                  ? userProfile.displayName.split(' ').slice(-1)[0]
+                  : lang === 'vi'
+                    ? 'Tài khoản'
+                    : 'Account'}
+              </span>
             </button>
           </div>
         </nav>

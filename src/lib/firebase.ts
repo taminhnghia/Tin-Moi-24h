@@ -1,9 +1,37 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  getAuth,
+  getRedirectResult,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type UserCredential,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+const REDIRECT_PENDING_KEY = 'tm24_auth_redirect_pending';
+const PREFER_POPUP_KEY = 'tm24_auth_prefer_popup';
+
+function resolveAuthDomain(): string {
+  const customDomain = (import.meta.env.VITE_FIREBASE_CUSTOM_AUTH_DOMAIN || '').trim();
+  if (
+    customDomain &&
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase() === customDomain.toLowerCase()
+  ) {
+    return customDomain;
+  }
+  return firebaseConfig.authDomain;
+}
+
+const resolvedFirebaseConfig = {
+  ...firebaseConfig,
+  authDomain: resolveAuthDomain(),
+};
+
+const app = initializeApp(resolvedFirebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
@@ -61,22 +89,187 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export async function signInWithGoogle() {
+function getFirebaseErrorCode(err: unknown): string {
+  return typeof err === 'object' && err !== null && 'code' in err
+    ? String((err as { code: unknown }).code)
+    : '';
+}
+
+function formatAuthError(err: unknown): Error {
+  const code = getFirebaseErrorCode(err);
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'tin-moi-24h.vercel.app';
+    return new Error(
+      `Tên miền "${host}" chưa được cấp phép đăng nhập Google SSO trong Firebase Console. Vui lòng vào Firebase Console (gen-lang-client-0963983235) → Authentication → Settings → Authorized domains → thêm "${host}".`
+    );
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return new Error('Bạn đã đóng cửa sổ đăng nhập Google trước khi hoàn tất.');
+  }
+  if (code === 'auth/network-request-failed') {
+    return new Error('Kết nối mạng bị gián đoạn khi đăng nhập. Vui lòng thử lại.');
+  }
+  return err instanceof Error ? err : new Error('Đăng nhập Google không thành công.');
+}
+
+export function isEmbeddedIframe(): boolean {
+  if (typeof window === 'undefined') return false;
   try {
-    return await signInWithPopup(auth, googleProvider);
-  } catch (err: unknown) {
-    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
-    if (code === 'auth/unauthorized-domain') {
-      const host = typeof window !== 'undefined' ? window.location.hostname : 'tin-moi-24h.vercel.app';
-      throw new Error(
-        `Tên miền "${host}" chưa được cấp phép đăng nhập Google SSO trong Firebase Console. Vui lòng vào Firebase Console (gen-lang-client-0963983235) → Authentication → Settings → Authorized domains → thêm "${host}".`
-      );
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function isInAppWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /FBAN|FBAV|FB_IAB|Instagram|Zalo|Line\/|BytedanceWebview|musical_ly|Snapchat|Twitter|MicroMessenger/i.test(
+    ua
+  );
+}
+
+export function isMobileOrStandaloneBrowser(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const mobileUa = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
+  const standalone =
+    window.matchMedia?.('(display-mode: standalone)')?.matches ||
+    Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+  return mobileUa || standalone;
+}
+
+export function hasPendingRedirectSignIn(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = sessionStorage.getItem(REDIRECT_PENDING_KEY);
+    if (!raw) return false;
+    const ts = Number(raw);
+    return Number.isFinite(ts) && Date.now() - ts < 3 * 60 * 1000;
+  } catch {
+    return false;
+  }
+}
+
+export type RedirectSignInOutcome =
+  | { status: 'signed_in'; credential: UserCredential }
+  | { status: 'partitioned_fallback' }
+  | { status: 'error'; message: string }
+  | { status: 'none' };
+
+export async function completeGoogleRedirectSignIn(): Promise<RedirectSignInOutcome> {
+  const wasPending = hasPendingRedirectSignIn();
+  try {
+    const result = await getRedirectResult(auth);
+    if (result?.user) {
+      try {
+        sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+        sessionStorage.removeItem(PREFER_POPUP_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      return { status: 'signed_in', credential: result };
     }
-    throw err;
+    if (wasPending) {
+      try {
+        sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+      } catch {
+        // Ignore
+      }
+      // Wait briefly for auth state restoration before declaring storage-partition fallback
+      if (!auth.currentUser) {
+        try {
+          sessionStorage.setItem(PREFER_POPUP_KEY, '1');
+        } catch {
+          // Ignore
+        }
+        return { status: 'partitioned_fallback' };
+      }
+    }
+    return { status: 'none' };
+  } catch (err) {
+    try {
+      sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    } catch {
+      // Ignore
+    }
+    return { status: 'error', message: formatAuthError(err).message };
+  }
+}
+
+export async function signInWithGoogle(): Promise<UserCredential | null> {
+  if (isInAppWebView()) {
+    throw new Error(
+      'Trình duyệt tích hợp (Zalo/Facebook/Messenger) chặn đăng nhập Google. Hãy bấm nút ⋯ ở góc trên và chọn "Mở bằng Chrome / Safari".'
+    );
+  }
+
+  const embedded = isEmbeddedIframe();
+  const mobile = isMobileOrStandaloneBrowser();
+  let preferPopupOnMobile = false;
+  try {
+    preferPopupOnMobile = sessionStorage.getItem(PREFER_POPUP_KEY) === '1';
+  } catch {
+    preferPopupOnMobile = false;
+  }
+
+  // On top-level Mobile Chrome / Safari / PWA standalone, use full-page redirect first
+  // so mobile browsers never freeze on a blank white __/auth/handler popup tab.
+  if (mobile && !embedded && !preferPopupOnMobile) {
+    try {
+      sessionStorage.setItem(REDIRECT_PENDING_KEY, String(Date.now()));
+    } catch {
+      // Ignore storage errors
+    }
+    try {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    } catch (err) {
+      try {
+        sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+      } catch {
+        // Ignore
+      }
+      throw formatAuthError(err);
+    }
+  }
+
+  // Desktop, AI Studio embedded iframe, or explicit mobile popup fallback
+  try {
+    const res = await signInWithPopup(auth, googleProvider);
+    try {
+      sessionStorage.removeItem(PREFER_POPUP_KEY);
+      sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    } catch {
+      // Ignore
+    }
+    return res;
+  } catch (err: unknown) {
+    const code = getFirebaseErrorCode(err);
+    // Automatic fallback to redirect if popup is blocked on a top-level browser
+    if (
+      !embedded &&
+      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+    ) {
+      try {
+        sessionStorage.setItem(REDIRECT_PENDING_KEY, String(Date.now()));
+      } catch {
+        // Ignore
+      }
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw formatAuthError(err);
   }
 }
 
 export async function signOutUser() {
+  try {
+    sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    sessionStorage.removeItem(PREFER_POPUP_KEY);
+  } catch {
+    // Ignore
+  }
   return signOut(auth);
 }
 
