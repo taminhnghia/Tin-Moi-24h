@@ -9,6 +9,7 @@ import {
   CloudOff,
   ExternalLink,
   Flame,
+  Image as ImageIcon,
   Languages,
   Lightbulb,
   Link2,
@@ -53,6 +54,7 @@ import { formatRelativeTime, t } from '../lib/i18n';
 import { GoogleNewsVoicePlayer } from '../lib/googleTtsPlayer';
 import { EditorialImage } from './EditorialImage';
 import { AdSenseSlot } from './AdSenseSlot';
+import { QuoteShareModal } from './QuoteShareModal';
 
 interface ArticleReaderProps {
   article: NewsArticle;
@@ -104,6 +106,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const [digestError, setDigestError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showSharePanel, setShowSharePanel] = useState(false);
+  const [showQuoteModal, setShowQuoteModal] = useState(false);
   const [readProgress, setReadProgress] = useState(0);
 
   // Reader utility: Font size (persisted) + Audio News TTS + Quick Reactions
@@ -692,22 +695,33 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         />
       </div>
 
-      {/* Reader top utility bar */}
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 pb-4 flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800">
-        <button
-          type="button"
-          onClick={onClose}
-          className="inline-flex items-center gap-2 min-h-[44px] px-3 -ml-3 rounded-lg text-sm font-medium text-stone-700 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>{t(lang, 'back')}</span>
-        </button>
+      {/* Reader top utility bar (single-row swipeable controls on mobile) */}
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-3 sm:pt-6 pb-3 sm:pb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-b border-stone-200 dark:border-stone-800">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-2 min-h-[42px] px-2.5 -ml-2.5 rounded-lg text-sm font-medium text-stone-700 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>{t(lang, 'back')}</span>
+          </button>
 
-        <div className="flex items-center flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setShowQuoteModal(true)}
+            className="sm:hidden inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            <span>{lang === 'vi' ? 'Ảnh Quote' : 'Quote Card'}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center flex-nowrap sm:flex-wrap gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
           <button
             type="button"
             onClick={handleToggleSpeech}
-            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               isSpeaking
                 ? 'border-red-700/40 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300'
                 : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
@@ -738,7 +752,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 setSpeechRate(next);
                 voicePlayerRef.current?.setRate(next);
               }}
-              className="min-h-[40px] px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 font-mono text-xs text-stone-700 dark:text-stone-200"
+              className="min-h-[40px] px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 font-mono text-xs text-stone-700 dark:text-stone-200 whitespace-nowrap shrink-0"
               title="Speech speed"
             >
               {speechRate}x
@@ -749,7 +763,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             type="button"
             onClick={cycleFontScale}
             title={lang === 'vi' ? 'Đổi cỡ chữ đọc báo' : 'Adjust reading font size'}
-            className="inline-flex items-center gap-1 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            className="inline-flex items-center gap-1 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
           >
             <Type className="w-3.5 h-3.5" />
             <span className="uppercase">{fontScale}</span>
@@ -758,16 +772,25 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           <button
             type="button"
             onClick={onToggleLang}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
           >
             <Languages className="w-3.5 h-3.5" />
-            <span>{lang === 'vi' ? 'Đọc bản EN' : 'Read VI'}</span>
+            <span>{lang === 'vi' ? 'Bản EN' : 'Read VI'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowQuoteModal(true)}
+            className="hidden sm:inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border border-red-700/30 bg-red-50/70 dark:bg-red-950/30 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100/70 dark:hover:bg-red-950/60 transition-colors whitespace-nowrap shrink-0"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            <span>{lang === 'vi' ? 'Ảnh Quote' : 'Quote Card'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => onToggleOffline(enrichedArticle)}
-            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               isSavedOffline
                 ? 'border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
                 : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
@@ -780,7 +803,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           <button
             type="button"
             onClick={() => onToggleBookmark(enrichedArticle)}
-            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               isBookmarked
                 ? 'border-red-700/40 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300'
                 : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
@@ -793,7 +816,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           <button
             type="button"
             onClick={handleShare}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
           >
             <Share2 className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">{t(lang, 'share')}</span>
@@ -845,7 +868,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
       )}
 
       {/* Editorial Article Header & Body */}
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-8">
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8">
         <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
           <span className="font-semibold text-red-700 dark:text-red-400">{categoryLabel}</span>
           <span aria-hidden="true">·</span>
@@ -862,11 +885,11 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           </span>
         </div>
 
-        <h1 className="mt-4 font-serif text-3xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight leading-[1.18] text-stone-950 dark:text-stone-50">
+        <h1 className="mt-3 sm:mt-4 font-serif text-[26px] sm:text-4xl lg:text-[42px] font-semibold tracking-tight leading-[1.2] text-stone-950 dark:text-stone-50">
           {displayTitle}
         </h1>
 
-        <p className="mt-5 text-lg text-stone-600 dark:text-stone-300 leading-relaxed font-normal">
+        <p className="mt-3.5 sm:mt-5 text-base sm:text-lg text-stone-600 dark:text-stone-300 leading-relaxed font-normal">
           {displaySummary}
         </p>
 
@@ -1360,6 +1383,74 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           )}
         </section>
       </div>
+
+      {/* Mobile Thumb-Zone Floating Reader Bar (replaces global nav cleanly inside article view) */}
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-stone-950/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 pb-safe">
+        <div className="h-[58px] grid grid-cols-4 items-center px-1">
+          <button
+            type="button"
+            onClick={handleToggleSpeech}
+            className={`flex flex-col items-center justify-center min-h-[44px] ${
+              isSpeaking
+                ? 'text-red-700 dark:text-red-400 font-semibold'
+                : 'text-stone-600 dark:text-stone-300'
+            }`}
+          >
+            {isSpeaking ? <Square className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+            <span className="text-[10px] mt-0.5">
+              {isSpeaking ? (lang === 'vi' ? 'Dừng' : 'Stop') : lang === 'vi' ? 'Nghe báo' : 'Listen'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowQuoteModal(true)}
+            className="flex flex-col items-center justify-center min-h-[44px] text-red-700 dark:text-red-400 font-semibold"
+          >
+            <ImageIcon className="w-5 h-5" />
+            <span className="text-[10px] mt-0.5">{lang === 'vi' ? 'Ảnh Quote' : 'Quote'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onToggleBookmark(enrichedArticle)}
+            className={`flex flex-col items-center justify-center min-h-[44px] ${
+              isBookmarked
+                ? 'text-red-700 dark:text-red-400 font-semibold'
+                : 'text-stone-600 dark:text-stone-300'
+            }`}
+          >
+            {isBookmarked ? <BookmarkCheck className="w-5 h-5" /> : <Bookmark className="w-5 h-5" />}
+            <span className="text-[10px] mt-0.5">{lang === 'vi' ? 'Lưu tin' : 'Save'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const nextStory = sameCategoryRelated[0] || crossCategoryRelated[0];
+              if (nextStory) onSelectArticle(nextStory);
+              else onClose();
+            }}
+            className="flex flex-col items-center justify-center min-h-[44px] text-stone-700 dark:text-stone-200 font-medium"
+          >
+            <ArrowRight className="w-5 h-5" />
+            <span className="text-[10px] mt-0.5">{lang === 'vi' ? 'Tin tiếp' : 'Next'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Viral 4:5 Editorial Quote Share Card Generator Modal */}
+      <QuoteShareModal
+        open={showQuoteModal}
+        onClose={() => setShowQuoteModal(false)}
+        article={enrichedArticle}
+        displayTitle={displayTitle}
+        displaySummary={displaySummary}
+        paragraphs={paragraphs}
+        imageUrl={fullImageUrl}
+        shareUrl={shareUrl}
+        lang={lang}
+      />
     </article>
   );
 };

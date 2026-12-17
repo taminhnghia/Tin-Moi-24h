@@ -874,7 +874,7 @@ export default function App() {
           [Wordmark] — [4 single-line nav links] — [1 primary action]
       ========================================================= */}
       <header className="sticky top-0 z-40 bg-[#F9F8F6]/95 dark:bg-stone-950/95 backdrop-blur-md border-b border-stone-200 dark:border-stone-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-12 md:h-16 flex items-center justify-between gap-4 md:gap-8">
           {/* Zone 1: Single-line brand mark & wordmark */}
           <button
             type="button"
@@ -1074,10 +1074,10 @@ export default function App() {
             })}
           </div>
 
-          {/* Operational Utility Controls (Search, Source Filter, VI/EN, Auto Dark Mode, Push, PWA, Sync, AI) */}
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 flex-1 min-w-[220px] max-w-md">
-              <div className="relative flex-1">
+          {/* Operational Utility Controls (compact on mobile: 1 search row + 1 swipeable action strip) */}
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+            <div className="flex items-center gap-2 w-full md:flex-1 md:max-w-md">
+              <div className="relative flex-1 min-w-0">
                 <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
@@ -1092,7 +1092,7 @@ export default function App() {
                 aria-label="Filter by newspaper source"
                 value={selectedSource}
                 onChange={(e) => setSelectedSource(e.target.value)}
-                className="h-9 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs text-stone-700 dark:text-stone-200"
+                className="h-9 max-w-[130px] sm:max-w-none px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs text-stone-700 dark:text-stone-200 shrink-0"
               >
                 <option value="all">{t(lang, 'allSources')}</option>
                 {availableSources.map((src) => (
@@ -1103,7 +1103,7 @@ export default function App() {
               </select>
             </div>
 
-            <div className="flex items-center flex-wrap gap-1.5">
+            <div className="flex items-center flex-nowrap md:flex-wrap gap-1.5 overflow-x-auto no-scrollbar">
               {/* My Feed Topic Follow Customization */}
               <button
                 type="button"
@@ -1112,7 +1112,7 @@ export default function App() {
                 title={lang === 'vi' ? 'Tùy chỉnh chủ đề theo dõi' : 'Customize My Feed'}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
-                <span className="hidden sm:inline">{lang === 'vi' ? 'Chủ đề' : 'Topics'}</span>
+                <span>{lang === 'vi' ? 'Chủ đề' : 'Topics'}</span>
               </button>
 
               {/* VI / EN Mechanism */}
@@ -1410,13 +1410,13 @@ export default function App() {
           /* =========================================================
              FRONT PAGE: 3-TIER EDITORIAL BROADSHEET + ADSENSE + AI SIDEBAR
           ========================================================= */
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-14 space-y-8">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24 md:pb-14 space-y-6 sm:space-y-8">
             {/* Top Leaderboard Google AdSense Unit */}
             <AdSenseSlot config={adSenseConfig} placement="topBanner" lang={lang} />
 
             {loadingFeed && filteredArticles.length === 0 ? (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-                <div className="lg:col-span-7 h-80 rounded-2xl bg-stone-200 dark:bg-stone-800 animate-pulse" />
+                <div className="lg:col-span-7 h-64 sm:h-80 rounded-2xl bg-stone-200 dark:bg-stone-800 animate-pulse" />
                 <div className="lg:col-span-5 space-y-4">
                   <div className="h-8 w-2/3 rounded bg-stone-200 dark:bg-stone-800 animate-pulse" />
                   <div className="h-24 rounded bg-stone-200 dark:bg-stone-800 animate-pulse" />
@@ -1441,13 +1441,13 @@ export default function App() {
               </div>
             ) : (
               <>
-                {/* TIER 1: DOMINANT LEAD STORY (2-column balanced split) */}
+                {/* TIER 1: DOMINANT LEAD STORY (2-column balanced split, above-the-fold on mobile) */}
                 {leadStory && (
-                  <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch pb-8 border-b border-stone-200 dark:border-stone-800">
+                  <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-8 items-stretch pb-6 sm:pb-8 border-b border-stone-200 dark:border-stone-800">
                     <button
                       type="button"
                       onClick={() => handleOpenArticle(leadStory)}
-                      className="lg:col-span-7 aspect-[16/10] lg:aspect-auto lg:min-h-[380px] overflow-hidden rounded-2xl bg-stone-200 dark:bg-stone-800 group text-left"
+                      className="lg:col-span-7 aspect-[16/9] sm:aspect-[16/10] lg:aspect-auto lg:min-h-[380px] overflow-hidden rounded-2xl bg-stone-200 dark:bg-stone-800 group text-left"
                     >
                       <EditorialImage
                         src={leadStory.imageUrl}
@@ -1901,75 +1901,80 @@ export default function App() {
 
       {/* =========================================================
           MOBILE THUMB-ZONE BOTTOM NAVIGATION BAR (<= 15% sticky cap)
+          Hidden inside ArticleReader where the dedicated Reader Bar takes over
       ========================================================= */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[58px] bg-white/95 dark:bg-stone-950/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 grid grid-cols-4 items-center"
-      >
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedArticle(null);
-            setActiveView('home');
-          }}
-          className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeView === 'home' && !selectedArticle
-              ? 'text-red-700 dark:text-red-400 font-semibold'
-              : 'text-stone-500 dark:text-stone-400'
-          }`}
+      {!selectedArticle && (
+        <nav
+          aria-label="Mobile Navigation"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-stone-950/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 pb-safe"
         >
-          <Home className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5">{t(lang, 'navHome')}</span>
-        </button>
+          <div className="h-[58px] grid grid-cols-4 items-center">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedArticle(null);
+                setActiveView('home');
+              }}
+              className={`flex flex-col items-center justify-center min-h-[44px] ${
+                activeView === 'home' && !selectedArticle
+                  ? 'text-red-700 dark:text-red-400 font-semibold'
+                  : 'text-stone-500 dark:text-stone-400'
+              }`}
+            >
+              <Home className="w-5 h-5" />
+              <span className="text-[10px] mt-0.5">{t(lang, 'navHome')}</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedArticle(null);
-            setActiveView('foryou');
-          }}
-          className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeView === 'foryou' && !selectedArticle
-              ? 'text-red-700 dark:text-red-400 font-semibold'
-              : 'text-stone-500 dark:text-stone-400'
-          }`}
-        >
-          <Sparkles className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5">{t(lang, 'navForYou')}</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedArticle(null);
+                setActiveView('foryou');
+              }}
+              className={`flex flex-col items-center justify-center min-h-[44px] ${
+                activeView === 'foryou' && !selectedArticle
+                  ? 'text-red-700 dark:text-red-400 font-semibold'
+                  : 'text-stone-500 dark:text-stone-400'
+              }`}
+            >
+              <Sparkles className="w-5 h-5" />
+              <span className="text-[10px] mt-0.5">{t(lang, 'navForYou')}</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedArticle(null);
-            setActiveView('library');
-          }}
-          className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeView === 'library' && !selectedArticle
-              ? 'text-red-700 dark:text-red-400 font-semibold'
-              : 'text-stone-500 dark:text-stone-400'
-          }`}
-        >
-          <Bookmark className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5">{lang === 'vi' ? 'Thư viện' : 'Library'}</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedArticle(null);
+                setActiveView('library');
+              }}
+              className={`flex flex-col items-center justify-center min-h-[44px] ${
+                activeView === 'library' && !selectedArticle
+                  ? 'text-red-700 dark:text-red-400 font-semibold'
+                  : 'text-stone-500 dark:text-stone-400'
+              }`}
+            >
+              <Bookmark className="w-5 h-5" />
+              <span className="text-[10px] mt-0.5">{lang === 'vi' ? 'Thư viện' : 'Library'}</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedArticle(null);
-            setActiveView('cms');
-          }}
-          className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeView === 'cms' && !selectedArticle
-              ? 'text-red-700 dark:text-red-400 font-semibold'
-              : 'text-stone-500 dark:text-stone-400'
-          }`}
-        >
-          <Shield className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5">CMS</span>
-        </button>
-      </nav>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedArticle(null);
+                setActiveView('cms');
+              }}
+              className={`flex flex-col items-center justify-center min-h-[44px] ${
+                activeView === 'cms' && !selectedArticle
+                  ? 'text-red-700 dark:text-red-400 font-semibold'
+                  : 'text-stone-500 dark:text-stone-400'
+              }`}
+            >
+              <Shield className="w-5 h-5" />
+              <span className="text-[10px] mt-0.5">CMS</span>
+            </button>
+          </div>
+        </nav>
+      )}
 
       {/* Offline Connectivity Indicator */}
       <OfflineIndicator lang={lang} />
