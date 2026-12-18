@@ -67,7 +67,7 @@ if (!self.define) {
     });
   };
 }
-define(['./workbox-5d155c7a'], (function (workbox) { 'use strict';
+define(['./workbox-9ba2d447'], (function (workbox) { 'use strict';
 
   self.skipWaiting();
   workbox.clientsClaim();
@@ -78,12 +78,12 @@ define(['./workbox-5d155c7a'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "0.8bamngf79n8"
+    "revision": "0.6ldpi4tc21"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
     allowlist: [/^\/$/],
-    denylist: [/^\/api\//]
+    denylist: [/^\/api\//, /^\/__\//]
   }));
   workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
     "cacheName": "google-fonts-cache",
@@ -105,10 +105,19 @@ define(['./workbox-5d155c7a'], (function (workbox) { 'use strict';
   }), 'GET');
   workbox.registerRoute(/\/api\/news\/live.*/i, new workbox.NetworkFirst({
     "cacheName": "tinmoi24-news-feed-cache",
-    "networkTimeoutSeconds": 5,
+    "networkTimeoutSeconds": 3,
     plugins: [new workbox.ExpirationPlugin({
       maxEntries: 30,
       maxAgeSeconds: 259200
+    }), new workbox.CacheableResponsePlugin({
+      statuses: [0, 200]
+    })]
+  }), 'GET');
+  workbox.registerRoute(/\/api\/utilities.*/i, new workbox.StaleWhileRevalidate({
+    "cacheName": "tinmoi24-utilities-cache",
+    plugins: [new workbox.ExpirationPlugin({
+      maxEntries: 12,
+      maxAgeSeconds: 43200
     }), new workbox.CacheableResponsePlugin({
       statuses: [0, 200]
     })]

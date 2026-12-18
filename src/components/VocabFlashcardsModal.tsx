@@ -1,17 +1,26 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Loader2,
+  Plus,
   RotateCcw,
+  Sparkles,
   Trash2,
   Volume2,
   X,
 } from 'lucide-react';
 import { Lang } from '../types';
 import { GoogleNewsVoicePlayer } from '../lib/googleTtsPlayer';
-import { saveVocabFlashcards, VocabFlashcard } from '../lib/vocabFlashcards';
+import {
+  BUILTIN_NEWS_DICT,
+  saveVocabFlashcards,
+  upsertVocabFlashcard,
+  VocabFlashcard,
+} from '../lib/vocabFlashcards';
 
 interface VocabFlashcardsModalProps {
   open: boolean;
@@ -31,6 +40,9 @@ export const VocabFlashcardsModal: React.FC<VocabFlashcardsModalProps> = ({
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [filter, setFilter] = useState<'all' | 'learning' | 'mastered'>('all');
+  const [newWordInput, setNewWordInput] = useState('');
+  const [addingWord, setAddingWord] = useState(false);
+  const [addHint, setAddHint] = useState<string | null>(null);
 
   const filtered = cards.filter((c) => {
     if (filter === 'learning') return !c.mastered;
@@ -72,9 +84,92 @@ export const VocabFlashcardsModal: React.FC<VocabFlashcardsModalProps> = ({
     setFlipped(false);
   };
 
-  return (
+  const handleQuickAddWord = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newWordInput.replace(/[^a-zA-Z'-]/g, '').trim();
+    if (clean.length < 2) {
+      setAddHint(lang === 'vi' ? 'Vui lòng nhập từ tiếng Anh hợp lệ (VD: inflation, dividend).' : 'Please enter a valid English word.');
+      return;
+    }
+    setAddingWord(true);
+    setAddHint(null);
+    const key = clean.toLowerCase();
+    const localHit = BUILTIN_NEWS_DICT[key];
+
+    if (localHit) {
+      const updated = upsertVocabFlashcard({
+        word: clean,
+        partOfSpeech: localHit.partOfSpeech,
+        ipa: localHit.ipa,
+        meaningVi: localHit.meaningVi,
+        newsNoteVi: localHit.newsNoteVi,
+        exampleEn: `Newsroom term: ${clean}`,
+        articleTitle: 'Từ vựng thêm thủ công',
+      });
+      onCardsChange(updated);
+      setFilter('all');
+      setIndex(0);
+      setFlipped(false);
+      setNewWordInput('');
+      setAddingWord(false);
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/ai/vocab', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ word: clean, contextSentence: `Financial and current affairs journalism term: ${clean}` }),
+      });
+      const data = await res.json();
+      const updated = upsertVocabFlashcard({
+        word: String(data.word || clean),
+        partOfSpeech: String(data.partOfSpeech || 'term'),
+        ipa: String(data.ipa || ''),
+        meaningVi: String(data.meaningVi || `Thuật ngữ tiếng Anh "${clean}"`),
+        newsNoteVi: String(data.newsNoteVi || 'Từ vựng tiếng Anh báo chí.'),
+        exampleEn: String(data.exampleEn || ''),
+        articleTitle: 'Từ vựng thêm thủ công',
+      });
+      onCardsChange(updated);
+      setFilter('all');
+      setIndex(0);
+      setFlipped(false);
+      setNewWordInput('');
+    } catch {
+      setAddHint(lang === 'vi' ? 'Không thể tra từ lúc này, thử lại sau.' : 'Lookup failed, please retry.');
+    } finally {
+      setAddingWord(false);
+    }
+  };
+
+  const handleLoadStarterDeck = () => {
+    const starterKeys = ['inflation', 'dividend', 'volatility', 'semiconductor', 'infrastructure', 'immunity'];
+    let latest = cards;
+    for (const k of starterKeys) {
+      const hit = BUILTIN_NEWS_DICT[k];
+      if (!hit) continue;
+      latest = upsertVocabFlashcard({
+        word: k,
+        partOfSpeech: hit.partOfSpeech,
+        ipa: hit.ipa,
+        meaningVi: hit.meaningVi,
+        newsNoteVi: hit.newsNoteVi,
+        exampleEn: `Key business & finance journalism term: "${k}".`,
+        articleTitle: 'Bộ từ vựng báo chí cơ bản',
+      });
+    }
+    onCardsChange(latest);
+    setFilter('all');
+    setIndex(0);
+    setFlipped(false);
+  };
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-stone-950/75 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-stone-950/75 backdrop-blur-sm p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={lang === 'vi' ? 'Bộ thẻ từ vựng Tiếng Anh Báo Chí' : 'Bilingual News Vocabulary Flashcards'}
@@ -155,18 +250,55 @@ export const VocabFlashcardsModal: React.FC<VocabFlashcardsModalProps> = ({
           )}
         </div>
 
+        {/* Quick-Add English Word Lookup Bar */}
+        <form
+          onSubmit={(e) => void handleQuickAddWord(e)}
+          className="px-5 py-2.5 border-b border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 flex items-center gap-2"
+        >
+          <input
+            type="text"
+            value={newWordInput}
+            onChange={(e) => setNewWordInput(e.target.value)}
+            placeholder={
+              lang === 'vi'
+                ? 'Nhập từ tiếng Anh để thêm thẻ ngay (VD: inflation, dividend)...'
+                : 'Type any English word to add a card...'
+            }
+            className="flex-1 min-w-0 h-9 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-red-700/30"
+          />
+          <button
+            type="submit"
+            disabled={addingWord || !newWordInput.trim()}
+            className="inline-flex items-center gap-1 h-9 px-3 rounded-xl bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+          >
+            {addingWord ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+            <span>{lang === 'vi' ? 'Tra & Lưu' : 'Add'}</span>
+          </button>
+        </form>
+        {addHint && (
+          <p className="px-5 pt-2 text-[11px] text-red-700 dark:text-red-400">{addHint}</p>
+        )}
+
         {/* Study Stage */}
         <div className="p-5 overflow-y-auto space-y-4">
           {!current ? (
-            <div className="rounded-2xl border border-dashed border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 p-8 text-center space-y-2">
+            <div className="rounded-2xl border border-dashed border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 p-6 text-center space-y-3">
               <p className="font-serif text-base font-semibold text-stone-900 dark:text-stone-100">
                 {lang === 'vi' ? 'Chưa có thẻ từ vựng nào' : 'No vocabulary flashcards yet'}
               </p>
               <p className="text-xs text-stone-500 dark:text-stone-400 max-w-sm mx-auto leading-relaxed">
                 {lang === 'vi'
-                  ? 'Khi đọc bất kỳ bài báo nào ở chế độ bản Tiếng Anh (Bản EN), bật "Chạm từ học EN" rồi chạm vào bất kỳ từ tiếng Anh nào để tra nghĩa báo chí và lưu vào đây!'
-                  : 'Switch any story to English edition, enable Tap-to-Learn mode, and tap any word to save contextual journalism flashcards here.'}
+                  ? 'Mở bài báo bất kỳ rồi chạm trực tiếp vào từ tiếng Anh (chế độ EN hoặc thuật ngữ EN trong bài VI) để tra nghĩa & lưu Flashcard — hoặc bấm nút dưới để nạp ngay bộ từ báo chí mẫu!'
+                  : 'Open any article and tap any English word to look it up & save, or load a starter journalism deck below.'}
               </p>
+              <button
+                type="button"
+                onClick={handleLoadStarterDeck}
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 transition-opacity"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Nạp 6 từ báo chí mẫu để học thử' : 'Load 6 Starter News Words'}</span>
+              </button>
             </div>
           ) : (
             <>
@@ -296,6 +428,7 @@ export const VocabFlashcardsModal: React.FC<VocabFlashcardsModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

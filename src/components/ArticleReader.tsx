@@ -1,24 +1,30 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Bookmark,
   BookmarkCheck,
   BookOpen,
   Check,
+  ChevronDown,
   CloudDownload,
   CloudOff,
   ExternalLink,
   Flame,
+  Gauge,
   Image as ImageIcon,
   Languages,
   Lightbulb,
   Link2,
   Loader2,
+  Maximize2,
   MessageSquare,
   Scale,
   Send,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   Square,
   ThumbsUp,
@@ -26,6 +32,7 @@ import {
   Type,
   Volume2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   collection,
@@ -61,6 +68,14 @@ import { QuoteShareModal } from './QuoteShareModal';
 import { ArticlePollCard } from './ArticlePollCard';
 import { MultiSourceCompareModal } from './MultiSourceCompareModal';
 import { BUILTIN_NEWS_DICT, upsertVocabFlashcard, VocabFlashcard } from '../lib/vocabFlashcards';
+import {
+  ArticleInlineImage,
+  getCachedFullArticle,
+  prefetchArticleContent,
+  saveCachedFullArticle,
+} from '../lib/articlePrefetch';
+
+import { RsvpSpeedReaderModal } from './RsvpSpeedReaderModal';
 
 interface ArticleReaderProps {
   article: NewsArticle;
@@ -144,7 +159,29 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     return 'md';
   });
   const [voiceState, setVoiceState] = useState<'idle' | 'loading' | 'playing'>('idle');
-  const [speechRate, setSpeechRate] = useState<number>(1.0);
+  const [speechRate, setSpeechRate] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('tm24_speech_rate'));
+      if ([0.9, 1.0, 1.25, 1.5, 1.75, 2.0].includes(saved)) return saved;
+    } catch {
+      // ignore
+    }
+    return 1.0;
+  });
+  const [speedReadMode, setSpeedReadMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tm24_speed_read') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [zoomedPhoto, setZoomedPhoto] = useState<{ url: string; caption?: string } | null>(null);
+  const [showRsvpModal, setShowRsvpModal] = useState(false);
+  const [showReaderToolsMenu, setShowReaderToolsMenu] = useState(false);
+  const [failedInlineUrls, setFailedInlineUrls] = useState<Record<string, boolean>>({});
+  const [proxiedInlineUrls, setProxiedInlineUrls] = useState<Record<string, boolean>>({});
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; ignore: boolean } | null>(null);
   const voicePlayerRef = useRef<GoogleNewsVoicePlayer | null>(null);
   const isSpeaking = voiceState === 'playing' || voiceState === 'loading';
   const [selectedReaction, setSelectedReaction] = useState<'useful' | 'insightful' | 'hot' | null>(() => {
@@ -157,11 +194,19 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     return null;
   });
 
-  // Full Vietnamese article extraction + full English translation state
-  const [fullContentVi, setFullContentVi] = useState<string>(article.contentVi);
-  const [fullImageUrl, setFullImageUrl] = useState<string>(article.imageUrl);
+  // Full Vietnamese article extraction + inline original photos + full English translation (0ms from prefetch!)
+  const initialPrefetched = getCachedFullArticle(article.id);
+  const [fullContentVi, setFullContentVi] = useState<string>(
+    initialPrefetched?.contentVi || article.contentVi
+  );
+  const [fullImageUrl, setFullImageUrl] = useState<string>(
+    initialPrefetched?.imageUrl || article.imageUrl
+  );
+  const [inlineImages, setInlineImages] = useState<ArticleInlineImage[]>(
+    initialPrefetched?.images || []
+  );
   const [loadingFullArticle, setLoadingFullArticle] = useState(false);
-  const [fullExtracted, setFullExtracted] = useState(false);
+  const [fullExtracted, setFullExtracted] = useState<boolean>(Boolean(initialPrefetched));
 
   const [fullEn, setFullEn] = useState<{
     titleEn: string;
@@ -200,9 +245,17 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     setActiveOrigin(article.origin);
     setDigestError(null);
     setCommentError(null);
-    setFullContentVi(article.contentVi);
-    setFullImageUrl(article.imageUrl);
+    const prefetched = getCachedFullArticle(article.id);
+    const resolvedVi = prefetched?.contentVi || article.contentVi;
+    setFullContentVi(resolvedVi);
+    setFullImageUrl(prefetched?.imageUrl || article.imageUrl);
+    setInlineImages(prefetched?.images || []);
+    setFailedInlineUrls({});
+    setProxiedInlineUrls({});
     setEnTranslateError(null);
+    setZoomedPhoto(null);
+    setShowRsvpModal(false);
+    setShowReaderToolsMenu(false);
 
     // Restore cached AI digest immediately if available
     try {
@@ -212,10 +265,10 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
       setDigest(null);
     }
 
-    const alreadyLong =
-      article.contentVi.length > 750 && !article.contentVi.includes('tổng hợp tự động từ nguồn chính thức');
-    setFullExtracted(alreadyLong || !article.sourceUrl);
-    const viParas = article.contentVi.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+    // Re-extract if not in v2 cache yet so original inline photos are loaded too
+    const hasPrefetched = Boolean(prefetched);
+    setFullExtracted(hasPrefetched || !article.sourceUrl);
+    const viParas = resolvedVi.split(/\n+/).map((p) => p.trim()).filter(Boolean);
     const enParas = (article.contentEn || '').split(/\n+/).map((p) => p.trim()).filter(Boolean);
     const hasFullEn =
       enParas.length > 0 &&
@@ -266,23 +319,28 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     };
   }, [lang]);
 
-  // 1. Automatically fetch full multi-paragraph Vietnamese article from source newspaper
+  // 1. Automatically fetch full multi-paragraph Vietnamese article + original photos (0ms if prefetched/cached!)
   useEffect(() => {
+    const cachedHit = getCachedFullArticle(article.id);
+    if (cachedHit && cachedHit.contentVi.length > 180) {
+      setFullContentVi(cachedHit.contentVi);
+      if (cachedHit.imageUrl) setFullImageUrl(cachedHit.imageUrl);
+      setInlineImages(cachedHit.images || []);
+      setFullExtracted(true);
+      setLoadingFullArticle(false);
+      return;
+    }
     if (fullExtracted || !article.sourceUrl) return;
     let cancelled = false;
     const loadFull = async () => {
       setLoadingFullArticle(true);
       try {
-        const res = await fetch('/api/news/extract', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sourceUrl: article.sourceUrl }),
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as { contentVi?: string; imageUrl?: string };
+        const data = await prefetchArticleContent(article.id, article.sourceUrl);
         if (cancelled) return;
-        if (data.contentVi && data.contentVi.length > 180) {
+        if (data?.contentVi && data.contentVi.length > 180) {
+          saveCachedFullArticle(article.id, data);
           setFullContentVi(data.contentVi);
+          setInlineImages(data.images || []);
           setEnTranslateError(null);
           const nextImage = data.imageUrl || article.imageUrl;
           if (data.imageUrl) setFullImageUrl(data.imageUrl);
@@ -291,7 +349,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           setFullEn((prev) =>
             prev &&
             prev.paragraphsEn.length >= Math.max(1, nextViCount - 1) &&
-            prev.contentEn.length >= Math.floor(data.contentVi!.length * 0.5)
+            prev.contentEn.length >= Math.floor(data.contentVi.length * 0.5)
               ? prev
               : null
           );
@@ -329,6 +387,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           titleVi: article.titleVi,
           summaryVi: article.summaryVi,
           contentVi: sourceViContent,
+          mode: 'turbo',
         }),
       });
       const contentType = res.headers.get('content-type') || '';
@@ -521,14 +580,116 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     };
   }, [allArticles, article.id, article.category, article.tags]);
 
-  const cycleFontScale = () => {
-    const order: ('sm' | 'md' | 'lg' | 'xl')[] = ['sm', 'md', 'lg', 'xl'];
-    const next = order[(order.indexOf(fontScale) + 1) % order.length];
+  // Sequential Previous / Next articles for swipe navigation & keyboard shortcuts
+  const { prevArticle, nextArticle } = useMemo(() => {
+    const sameCatStream = allArticles.filter((a) => a.category === article.category);
+    const stream = sameCatStream.length >= 2 ? sameCatStream : allArticles;
+    const currentIdx = stream.findIndex((a) => a.id === article.id);
+    if (currentIdx === -1) {
+      return {
+        prevArticle: null,
+        nextArticle: sameCategoryRelated[0] || crossCategoryRelated[0] || null,
+      };
+    }
+    return {
+      prevArticle: currentIdx > 0 ? stream[currentIdx - 1] : null,
+      nextArticle: currentIdx < stream.length - 1 ? stream[currentIdx + 1] : stream[0] !== article ? stream[0] : null,
+    };
+  }, [allArticles, article, sameCategoryRelated, crossCategoryRelated]);
+
+  // Background prefetch neighbor articles so swipe / next-article switching is instant (0ms!)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (nextArticle?.sourceUrl) {
+        void prefetchArticleContent(nextArticle.id, nextArticle.sourceUrl);
+      }
+      if (prevArticle?.sourceUrl) {
+        void prefetchArticleContent(prevArticle.id, prevArticle.sourceUrl);
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [nextArticle, prevArticle]);
+
+  // Close Reader Tools dropdown on outside click
+  useEffect(() => {
+    if (!showReaderToolsMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
+        setShowReaderToolsMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [showReaderToolsMenu]);
+
+  // Desktop keyboard navigation: ArrowLeft (Prev article) / ArrowRight (Next article)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (showQuoteModal || showCompareModal || zoomedPhoto || showRsvpModal) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (e.key === 'ArrowRight' && nextArticle) {
+        e.preventDefault();
+        onSelectArticle(nextArticle);
+      } else if (e.key === 'ArrowLeft' && prevArticle) {
+        e.preventDefault();
+        onSelectArticle(prevArticle);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [nextArticle, prevArticle, onSelectArticle, showQuoteModal, showCompareModal, zoomedPhoto, showRsvpModal]);
+
+  // Group extracted original inline photos by their target paragraph index
+  const imagesByParagraph = useMemo(() => {
+    const map = new Map<number, ArticleInlineImage[]>();
+    if (!inlineImages.length || paragraphs.length === 0) return map;
+    for (const img of inlineImages) {
+      if (!img.url || failedInlineUrls[img.url]) continue;
+      const clampedIdx = Math.min(Math.max(0, img.afterParagraph), paragraphs.length - 1);
+      const list = map.get(clampedIdx) || [];
+      list.push(img);
+      map.set(clampedIdx, list);
+    }
+    return map;
+  }, [inlineImages, paragraphs.length, failedInlineUrls]);
+
+  const setFontScaleDirect = (next: 'sm' | 'md' | 'lg' | 'xl') => {
     setFontScale(next);
     try {
       localStorage.setItem('tm24_font_scale', next);
     } catch {
       // ignore
+    }
+  };
+
+  const handleTouchStartSwipe = (e: React.TouchEvent<HTMLElement>) => {
+    if (showQuoteModal || showCompareModal || zoomedPhoto || showRsvpModal || selectedVocab) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const el = e.target as HTMLElement | null;
+    const ignore = Boolean(
+      el?.closest('input, textarea, select, button, a, [data-no-swipe="true"], .overflow-x-auto')
+    );
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY, ignore };
+  };
+
+  const handleTouchEndSwipe = (e: React.TouchEvent<HTMLElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || start.ignore) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) >= 78 && Math.abs(dx) > Math.abs(dy) * 1.65) {
+      if (dx < 0 && nextArticle) {
+        onSelectArticle(nextArticle);
+      } else if (dx > 0 && prevArticle) {
+        onSelectArticle(prevArticle);
+      }
     }
   };
 
@@ -570,7 +731,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   // Bilingual English Newsroom Tap-to-Lookup Vocabulary Handler
   const handleLookupWord = async (rawToken: string, contextSentence: string) => {
     const clean = rawToken.replace(/[^a-zA-Z'-]/g, '').trim();
-    if (clean.length < 3) return;
+    if (clean.length < 2) return;
     const key = clean.toLowerCase();
     const localHit = BUILTIN_NEWS_DICT[key];
 
@@ -647,6 +808,83 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     });
     onVocabCardsUpdated?.(updated);
     setSelectedVocab((prev) => (prev ? { ...prev, saved: true } : null));
+  };
+
+  // Detect English terms embedded inside Vietnamese articles (acronyms, dictionary terms, or English orthography)
+  const isEmbeddedEnglishTerm = (clean: string): boolean => {
+    const lower = clean.toLowerCase();
+    if (BUILTIN_NEWS_DICT[lower]) return true;
+    if (/^[A-Z]{2,6}$/.test(clean) && !/^(TP|HCM|UBND|TAND|VKS|CSGT|PCCC|BGD|BYT|TT|THPT|THCS)$/.test(clean)) {
+      return true;
+    }
+    if (clean.length >= 4 && /[fjwz]|(tion|ment|ness|ship|able|ible|ight|ck|sh|ee|oo|ll|ss)$/i.test(clean)) {
+      return true;
+    }
+    return false;
+  };
+
+  // Render Bionic Speed-Reading emphasis (bolds opening ~44% of each word for 30-50% faster scanning)
+  const renderBionicWord = (tok: string) => {
+    if (!speedReadMode) return tok;
+    const chars = Array.from(tok);
+    if (chars.length <= 1) return tok;
+    const leadLen = chars.length <= 3 ? 1 : Math.ceil(chars.length * 0.44);
+    const lead = chars.slice(0, leadLen).join('');
+    const tail = chars.slice(leadLen).join('');
+    return (
+      <>
+        <strong className="font-semibold text-[#141210] dark:text-white">{lead}</strong>
+        <span className="opacity-85">{tail}</span>
+      </>
+    );
+  };
+
+  // Render tappable words for instant Flashcard lookup + optional Bionic Speed-Reading on both Desktop & Mobile
+  const renderTappableText = (
+    text: string,
+    contextSentence: string,
+    enableAllEnglish: boolean,
+    allowBionic = false
+  ) => {
+    const applyBionic = allowBionic && speedReadMode;
+    if (!vocabMode && !applyBionic) return text;
+    return text.split(/(\s+)/).map((tok, tIdx) => {
+      if (!tok || /^\s+$/.test(tok)) {
+        return <React.Fragment key={tIdx}>{tok}</React.Fragment>;
+      }
+      const clean = tok.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, '');
+      const isValidLatin = /^[a-zA-Z][a-zA-Z'-]*$/.test(clean);
+      const shouldMakeTappable =
+        vocabMode &&
+        isValidLatin &&
+        (enableAllEnglish ? clean.length >= 2 : isEmbeddedEnglishTerm(clean));
+
+      if (shouldMakeTappable) {
+        const isActive = selectedVocab?.word.toLowerCase() === clean.toLowerCase();
+        return (
+          <button
+            key={tIdx}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleLookupWord(clean, contextSentence);
+            }}
+            className={`inline p-0 m-0 border-0 bg-transparent font-inherit text-inherit text-left align-baseline cursor-pointer touch-manipulation rounded px-0.5 -mx-0.5 underline decoration-dotted underline-offset-4 transition-colors ${
+              isActive
+                ? 'bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200 decoration-red-700'
+                : 'decoration-stone-400/60 dark:decoration-stone-600 hover:bg-red-100/80 dark:hover:bg-red-900/40 hover:text-red-800 dark:hover:text-red-300 hover:decoration-red-700'
+            }`}
+          >
+            {applyBionic ? renderBionicWord(tok) : tok}
+          </button>
+        );
+      }
+      return (
+        <React.Fragment key={tIdx}>
+          {applyBionic ? renderBionicWord(tok) : tok}
+        </React.Fragment>
+      );
+    });
   };
 
   const handleGenerateDigest = async () => {
@@ -792,161 +1030,275 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const canPublish = user ? ROLE_META[user.role].canPublish : false;
 
   return (
-    <article className="min-h-screen pb-24 md:pb-16">
-      {/* Subtle editorial reading depth progress bar */}
+    <article
+      onTouchStart={handleTouchStartSwipe}
+      onTouchEnd={handleTouchEndSwipe}
+      className="tm24-fade-opacity min-h-screen pb-24 md:pb-16"
+    >
+      {/* Subtle editorial reading depth progress bar with crisp crimson glow */}
       <div className="fixed top-0 left-0 right-0 h-[3px] z-50 bg-transparent pointer-events-none">
         <div
-          className="h-full bg-red-700 dark:bg-red-500 transition-[width] duration-150"
+          className="h-full bg-gradient-to-r from-[#991B1B] via-[#DC2626] to-[#EF4444] tm24-progress-glow transition-[width] duration-150 ease-out"
           style={{ width: `${readProgress}%` }}
         />
       </div>
 
-      {/* Reader top utility bar (single-row swipeable controls on mobile) */}
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-3 sm:pt-6 pb-3 sm:pb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-b border-stone-200 dark:border-stone-800">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex items-center gap-2 min-h-[42px] px-2.5 -ml-2.5 rounded-lg text-sm font-medium text-stone-700 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>{t(lang, 'back')}</span>
-          </button>
+      {/* Compact Single-Row Reader Utility Bar (zero 2-row clutter on Mobile & Desktop) */}
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-3 sm:pt-5 pb-3 flex items-center justify-between gap-2 border-b border-stone-200/90 dark:border-stone-800/80">
+        <button
+          type="button"
+          onClick={onClose}
+          className="tm24-press inline-flex items-center gap-1.5 min-h-[38px] px-2 -ml-2 rounded-lg text-xs sm:text-sm font-medium text-stone-700 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span className="hidden xs:inline sm:inline">{t(lang, 'back')}</span>
+        </button>
 
-          <button
-            type="button"
-            onClick={() => setShowQuoteModal(true)}
-            className="sm:hidden inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
-          >
-            <ImageIcon className="w-3.5 h-3.5" />
-            <span>{lang === 'vi' ? 'Ảnh Quote' : 'Quote Card'}</span>
-          </button>
-        </div>
-
-        <div className="flex items-center flex-nowrap sm:flex-wrap gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
-          <button
-            type="button"
-            onClick={handleToggleSpeech}
-            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              isSpeaking
-                ? 'border-red-700/40 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300'
-                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
-            }`}
-          >
-            {isSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-            <span>
-              {voiceState === 'loading'
-                ? lang === 'vi'
-                  ? 'Đang tạo giọng...'
-                  : 'Loading voice...'
-                : voiceState === 'playing'
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Joined Segmented Audio Control: Listen/Stop + Playback Speed */}
+          <div className="inline-flex items-center rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] overflow-hidden shadow-[0_1px_2px_rgba(20,18,16,0.03)]">
+            <button
+              type="button"
+              onClick={handleToggleSpeech}
+              className={`tm24-press inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                isSpeaking
+                  ? 'bg-red-50 dark:bg-red-950/50 text-[#B91C1C] dark:text-[#F87171]'
+                  : 'text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800'
+              }`}
+            >
+              {voiceState === 'loading' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#B91C1C] dark:text-[#F87171]" />
+              ) : voiceState === 'playing' ? (
+                <Square className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+              )}
+              <span>
+                {voiceState === 'loading'
                   ? lang === 'vi'
-                    ? 'Dừng nghe'
-                    : 'Stop'
-                  : lang === 'vi'
-                    ? 'Nghe báo'
-                    : 'Listen'}
-            </span>
-          </button>
-
-          {isSpeaking && (
+                    ? 'Đang tải...'
+                    : 'Loading...'
+                  : voiceState === 'playing'
+                    ? lang === 'vi'
+                      ? 'Dừng'
+                      : 'Stop'
+                    : lang === 'vi'
+                      ? 'Nghe'
+                      : 'Listen'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => {
-                const rates = [1.0, 1.25, 1.5];
+                const rates = [0.9, 1.0, 1.25, 1.5, 1.75, 2.0];
                 const next = rates[(rates.indexOf(speechRate) + 1) % rates.length];
                 setSpeechRate(next);
+                try {
+                  localStorage.setItem('tm24_speech_rate', String(next));
+                } catch {
+                  // ignore
+                }
                 voicePlayerRef.current?.setRate(next);
               }}
-              className="min-h-[40px] px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 font-mono text-xs text-stone-700 dark:text-stone-200 whitespace-nowrap shrink-0"
-              title="Speech speed"
+              className={`h-9 px-2 border-l border-stone-200 dark:border-stone-800 font-mono text-[11px] font-semibold transition-colors tabular-nums ${
+                speechRate !== 1.0
+                  ? 'bg-red-50/70 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
+                  : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+              }`}
+              title={lang === 'vi' ? 'Tốc độ đọc Audio (0.9x - 2.0x)' : 'Audio speed (0.9x - 2.0x)'}
             >
-              {speechRate}x
+              {speechRate}×
             </button>
-          )}
+          </div>
 
-          <button
-            type="button"
-            onClick={cycleFontScale}
-            title={lang === 'vi' ? 'Đổi cỡ chữ đọc báo' : 'Adjust reading font size'}
-            className="inline-flex items-center gap-1 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Type className="w-3.5 h-3.5" />
-            <span className="uppercase">{fontScale}</span>
-          </button>
-
+          {/* VI / EN Quick Switch */}
           <button
             type="button"
             onClick={onToggleLang}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+            className="tm24-press inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
           >
-            <Languages className="w-3.5 h-3.5" />
-            <span>{lang === 'vi' ? 'Bản EN' : 'Read VI'}</span>
+            <Languages className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+            <span>{lang === 'vi' ? 'EN' : 'VI'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowCompareModal(true)}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Scale className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
-            <span>{lang === 'vi' ? 'Đa góc nhìn' : 'Compare'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowQuoteModal(true)}
-            className="hidden sm:inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-red-700/30 bg-red-50/70 dark:bg-red-950/30 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100/70 dark:hover:bg-red-950/60 transition-colors whitespace-nowrap shrink-0"
-          >
-            <ImageIcon className="w-3.5 h-3.5" />
-            <span>{lang === 'vi' ? 'Ảnh Quote' : 'Quote Card'}</span>
-          </button>
-
-          {onOpenFlashcards && (
-            <button
-              type="button"
-              onClick={onOpenFlashcards}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              <BookOpen className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
-              <span>Flashcards ({vocabCount})</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => onToggleOffline(enrichedArticle)}
-            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              isSavedOffline
-                ? 'border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
-                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
-            }`}
-          >
-            {isSavedOffline ? <CloudOff className="w-3.5 h-3.5" /> : <CloudDownload className="w-3.5 h-3.5" />}
-            <span>{isSavedOffline ? t(lang, 'savedOffline') : t(lang, 'saveOffline')}</span>
-          </button>
-
+          {/* Compact Bookmark Toggle (Desktop & Tablet; Mobile also has bottom thumb bar) */}
           <button
             type="button"
             onClick={() => onToggleBookmark(enrichedArticle)}
-            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            aria-label={isBookmarked ? t(lang, 'bookmarked') : t(lang, 'bookmark')}
+            title={isBookmarked ? t(lang, 'bookmarked') : t(lang, 'bookmark')}
+            className={`hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors ${
               isBookmarked
-                ? 'border-red-700/40 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300'
-                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+                ? 'border-red-700/40 bg-red-50 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
+                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
             }`}
           >
-            {isBookmarked ? <BookmarkCheck className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{isBookmarked ? t(lang, 'bookmarked') : t(lang, 'bookmark')}</span>
+            {isBookmarked ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
           </button>
 
+          {/* Compact Share Trigger */}
           <button
             type="button"
             onClick={handleShare}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+            aria-label={t(lang, 'share')}
+            title={t(lang, 'share')}
+            className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
           >
-            <Share2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t(lang, 'share')}</span>
+            <Share2 className="w-4 h-4" />
           </button>
+
+          {/* Compact Reading Tools Popover (holds Font Size, Bionic, RSVP, Quote, Compare, Flashcards, Offline) */}
+          <div className="relative" ref={toolsMenuRef}>
+            <button
+              type="button"
+              onClick={() => setShowReaderToolsMenu((v) => !v)}
+              aria-expanded={showReaderToolsMenu}
+              className={`tm24-press inline-flex items-center gap-1 h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                showReaderToolsMenu || speedReadMode
+                  ? 'border-[#B91C1C]/45 bg-red-50/80 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
+                  : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>{lang === 'vi' ? 'Tiện ích' : 'Tools'}</span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showReaderToolsMenu ? 'rotate-180' : ''}`} />
+            </button>
+
+            {showReaderToolsMenu && (
+              <div className="tm24-fade-in absolute right-0 top-11 z-50 w-72 rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] shadow-2xl p-3 space-y-3 ring-1 ring-black/5">
+                {/* Font Size 4-Step Segmented Selector */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 px-1">
+                    <span className="inline-flex items-center gap-1">
+                      <Type className="w-3 h-3" />
+                      {lang === 'vi' ? 'Cỡ chữ đọc' : 'Text Size'}
+                    </span>
+                    <span className="font-mono uppercase text-stone-700 dark:text-stone-200">{fontScale}</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-900">
+                    {(['sm', 'md', 'lg', 'xl'] as const).map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => setFontScaleDirect(sz)}
+                        className={`h-8 rounded-lg font-mono text-xs font-semibold uppercase transition-colors ${
+                          fontScale === sz
+                            ? 'bg-white dark:bg-stone-800 text-[#B91C1C] dark:text-[#F87171] shadow-xs'
+                            : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Speed Reading Modes: Bionic + RSVP */}
+                <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-stone-100 dark:border-stone-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSpeedReadMode((prev) => {
+                        const next = !prev;
+                        try {
+                          localStorage.setItem('tm24_speed_read', next ? '1' : '0');
+                        } catch {
+                          // ignore
+                        }
+                        return next;
+                      });
+                    }}
+                    className={`flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-xl border text-xs font-semibold transition-colors ${
+                      speedReadMode
+                        ? 'border-[#B91C1C] bg-[#B91C1C] text-white'
+                        : 'border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'Đọc nhanh' : 'Bionic'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReaderToolsMenu(false);
+                      setShowRsvpModal(true);
+                    }}
+                    className="flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-semibold text-stone-800 dark:text-stone-200 hover:border-[#B91C1C]/40 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
+                  >
+                    <Gauge className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                    <span>RSVP 600</span>
+                  </button>
+                </div>
+
+                {/* Secondary Editorial Actions */}
+                <div className="space-y-1 pt-2 border-t border-stone-100 dark:border-stone-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReaderToolsMenu(false);
+                      setShowQuoteModal(true);
+                    }}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <ImageIcon className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                      {lang === 'vi' ? 'Tạo ảnh Quote chia sẻ' : 'Create Quote Card'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReaderToolsMenu(false);
+                      setShowCompareModal(true);
+                    }}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Scale className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                      {lang === 'vi' ? 'So sánh Đa góc nhìn' : 'Multi-Source Compare'}
+                    </span>
+                  </button>
+
+                  {onOpenFlashcards && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowReaderToolsMenu(false);
+                        onOpenFlashcards();
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <BookOpen className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                        <span>Flashcards</span>
+                      </span>
+                      <span className="font-mono text-[11px] text-stone-500 tabular-nums">{vocabCount}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleOffline(enrichedArticle);
+                      setShowReaderToolsMenu(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium transition-colors ${
+                      isSavedOffline
+                        ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30'
+                        : 'text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      {isSavedOffline ? <CloudOff className="w-3.5 h-3.5" /> : <CloudDownload className="w-3.5 h-3.5 text-stone-500" />}
+                      {isSavedOffline ? t(lang, 'savedOffline') : t(lang, 'saveOffline')}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1012,11 +1364,11 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         </div>
 
         <h1 className="mt-2 sm:mt-3 font-serif text-[25px] sm:text-4xl lg:text-[40px] font-semibold tracking-tight leading-[1.18] text-stone-950 dark:text-stone-50">
-          {displayTitle}
+          {renderTappableText(displayTitle, displayTitle, lang === 'en')}
         </h1>
 
         <p className="mt-2.5 sm:mt-3.5 text-[15px] sm:text-lg text-stone-600 dark:text-stone-300 leading-relaxed font-normal">
-          {displaySummary}
+          {renderTappableText(displaySummary, displaySummary, lang === 'en')}
         </p>
 
         {/* AI Executive Digest Trigger & Output */}
@@ -1065,11 +1417,30 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           )}
         </div>
 
-        {/* Cover Photography */}
+        {/* Cover Photography with Priority LCP Loading & Click-to-Zoom Lightbox */}
         <figure className="mt-5">
-          <div className="aspect-[16/9] w-full overflow-hidden rounded-2xl bg-stone-200 dark:bg-stone-800">
-            <EditorialImage src={fullImageUrl} alt={displayTitle} category={article.category} />
-          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setZoomedPhoto({
+                url: fullImageUrl,
+                caption: `${displayTitle} · ${article.sourceName}`,
+              })
+            }
+            className="group relative block aspect-[16/9] w-full overflow-hidden rounded-2xl bg-stone-200/80 dark:bg-stone-800/80 ring-1 ring-inset ring-black/5 dark:ring-white/10 text-left cursor-zoom-in"
+            title={lang === 'vi' ? 'Nhấn để phóng to ảnh' : 'Click to enlarge image'}
+          >
+            <EditorialImage
+              src={fullImageUrl}
+              alt={displayTitle}
+              category={article.category}
+              priority
+              className="w-full h-full object-cover tm24-img-zoom"
+            />
+            <span className="absolute bottom-3 right-3 inline-flex items-center justify-center w-8 h-8 rounded-lg bg-stone-950/65 text-white opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm">
+              <Maximize2 className="w-3.5 h-3.5" />
+            </span>
+          </button>
           <figcaption className="mt-1.5 text-xs text-stone-500 dark:text-stone-400 italic">
             {lang === 'vi' ? `Ảnh minh họa · Nguồn: ${article.sourceName}` : `Editorial visual · Source: ${article.sourceName}`}
           </figcaption>
@@ -1129,97 +1500,19 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           </div>
         )}
 
-        {/* Tap-to-Save English Vocabulary Lookup Card */}
-        {selectedVocab && (
-          <div className="mt-3 rounded-xl border border-red-700/30 bg-white dark:bg-stone-900 p-3.5 shadow-sm space-y-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-baseline gap-2 flex-wrap">
-                <strong className="font-serif text-lg text-stone-950 dark:text-stone-50">
-                  {selectedVocab.word}
-                </strong>
-                {selectedVocab.partOfSpeech && (
-                  <span className="font-mono text-[11px] text-red-700 dark:text-red-400">
-                    ({selectedVocab.partOfSpeech})
-                  </span>
-                )}
-                {selectedVocab.ipa && (
-                  <span className="font-mono text-xs text-stone-500">{selectedVocab.ipa}</span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedVocab(null)}
-                className="p-1 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
-                aria-label="Close vocabulary card"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-sm font-semibold text-stone-800 dark:text-stone-100">
-              {selectedVocab.loading ? 'Đang tra nghĩa báo chí...' : selectedVocab.meaningVi}
-            </p>
-            {selectedVocab.newsNoteVi && (
-              <p className="text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
-                {selectedVocab.newsNoteVi}
-              </p>
-            )}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                disabled={selectedVocab.loading || selectedVocab.saved}
-                onClick={handleSaveSelectedVocab}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                  selectedVocab.saved
-                    ? 'bg-emerald-700 text-white'
-                    : 'bg-red-700 hover:bg-red-800 text-white disabled:opacity-50'
-                }`}
-              >
-                {selectedVocab.saved ? <Check className="w-3.5 h-3.5" /> : <BookOpen className="w-3.5 h-3.5" />}
-                <span>{selectedVocab.saved ? 'Đã lưu Flashcard' : 'Lưu vào Flashcard'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const player = new GoogleNewsVoicePlayer();
-                  void player.speak(selectedVocab.word, 'en', 0.95);
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs font-medium text-stone-700 dark:text-stone-200"
-              >
-                <Volume2 className="w-3.5 h-3.5" />
-                <span>Phát âm</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Main Editorial Prose with In-Article Contextual Interlinks */}
-        <div className={`mt-4 space-y-3.5 ${proseSizeClass} text-stone-800 dark:text-stone-200 max-w-prose`}>
+        {/* Main Editorial Prose with Bionic Speed-Reading & Contextual Interlinks */}
+        <div className={`mt-4 space-y-4 ${proseSizeClass} text-stone-800 dark:text-stone-200 max-w-prose`}>
           {paragraphs.map((para, idx) => (
             <React.Fragment key={idx}>
               <div className={lang === 'en' && showParallelVi ? 'space-y-1.5 pb-2.5 border-b border-stone-200/70 dark:border-stone-800/70' : ''}>
-                <p className={idx === 0 ? 'first-letter:font-serif first-letter:text-4xl first-letter:font-semibold first-letter:float-left first-letter:mr-2.5 first-letter:leading-none first-letter:text-red-800 dark:first-letter:text-red-400' : ''}>
-                  {lang === 'en' && vocabMode
-                    ? para.split(/(\s+)/).map((tok, tIdx) => {
-                        const clean = tok.replace(/[^a-zA-Z'-]/g, '');
-                        if (clean.length >= 4 && /^[a-zA-Z]/.test(clean)) {
-                          return (
-                            <span
-                              key={tIdx}
-                              role="button"
-                              tabIndex={0}
-                              onClick={() => void handleLookupWord(clean, para)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') void handleLookupWord(clean, para);
-                              }}
-                              className="cursor-pointer rounded hover:bg-red-100/80 dark:hover:bg-red-900/40 hover:text-red-800 dark:hover:text-red-300 transition-colors"
-                            >
-                              {tok}
-                            </span>
-                          );
-                        }
-                        return <React.Fragment key={tIdx}>{tok}</React.Fragment>;
-                      })
-                    : para}
+                <p
+                  className={
+                    idx === 0 && !speedReadMode
+                      ? 'first-letter:font-serif first-letter:text-[3rem] first-letter:font-semibold first-letter:float-left first-letter:mr-2.5 first-letter:mt-1 first-letter:leading-[0.86] first-letter:text-[#B91C1C] dark:first-letter:text-[#F87171]'
+                      : ''
+                  }
+                >
+                  {renderTappableText(para, para, lang === 'en', true)}
                 </p>
                 {lang === 'en' && showParallelVi && viParagraphs[idx] && (
                   <p className="text-sm leading-relaxed text-stone-500 dark:text-stone-400 italic">
@@ -1227,6 +1520,59 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   </p>
                 )}
               </div>
+
+              {/* Original In-Article Illustration Photos Extracted From Source Newspaper */}
+              {(imagesByParagraph.get(idx) || []).map((photo, pIdx) => {
+                const resolvedPhotoUrl = proxiedInlineUrls[photo.url]
+                  ? `/api/news/image-proxy?url=${encodeURIComponent(photo.url)}`
+                  : photo.url;
+                return (
+                  <figure key={`${photo.url}-${pIdx}`} className="my-5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setZoomedPhoto({
+                          url: resolvedPhotoUrl,
+                          caption: photo.caption || `${displayTitle} · ${article.sourceName}`,
+                        })
+                      }
+                      className="group relative block w-full overflow-hidden rounded-2xl bg-stone-200/70 dark:bg-stone-800/70 ring-1 ring-inset ring-black/5 dark:ring-white/10 text-left cursor-zoom-in"
+                      title={lang === 'vi' ? 'Nhấn để phóng to ảnh gốc' : 'Click to enlarge original photo'}
+                    >
+                      <img
+                        src={resolvedPhotoUrl}
+                        alt={photo.caption || displayTitle}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          if (!proxiedInlineUrls[photo.url] && /^https?:\/\//i.test(photo.url)) {
+                            setProxiedInlineUrls((prev) => ({
+                              ...prev,
+                              [photo.url]: true,
+                            }));
+                          } else {
+                            setFailedInlineUrls((prev) => ({
+                              ...prev,
+                              [photo.url]: true,
+                            }));
+                          }
+                        }}
+                        className="w-full max-h-[460px] object-cover tm24-img-zoom"
+                      />
+                      <span className="absolute bottom-3 right-3 inline-flex items-center justify-center w-8 h-8 rounded-lg bg-stone-950/65 text-white opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm">
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      </span>
+                    </button>
+                    <figcaption className="mt-1.5 text-xs text-stone-500 dark:text-stone-400 italic leading-snug">
+                      {photo.caption ||
+                        (lang === 'vi'
+                          ? `Ảnh từ bài viết gốc · ${article.sourceName}`
+                          : `Original article photo · ${article.sourceName}`)}
+                    </figcaption>
+                  </figure>
+                );
+              })}
 
               {idx === 1 && (
                 <AdSenseSlot
@@ -1237,11 +1583,11 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 />
               )}
 
-              {/* Contextual In-Article Interlink Callout (after paragraph 3 or 2nd-to-last if short) */}
+              {/* Contextual In-Article Interlink Callout (prefetches on hover for 0ms open) */}
               {inArticleInterlinks.length > 0 &&
                 idx === Math.min(3, Math.max(0, paragraphs.length - 2)) && (
-                  <aside className="my-5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-4 py-3.5">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
+                  <aside className="my-5 rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412] px-4 py-3.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#B91C1C] dark:text-[#F87171]">
                       {lang === 'vi' ? 'Tin liên quan nên đọc' : 'Related Stories · Read Next'}
                     </p>
                     <ul className="mt-2 space-y-2">
@@ -1249,10 +1595,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                         <li key={rel.id}>
                           <button
                             type="button"
+                            onMouseEnter={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
+                            onTouchStart={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
                             onClick={() => onSelectArticle(rel)}
-                            className="group flex items-start gap-2 text-left text-[15px] font-medium leading-snug text-stone-900 dark:text-stone-100 hover:text-red-700 dark:hover:text-red-400 transition-colors"
+                            className="group flex items-start gap-2 text-left text-[15px] font-medium leading-snug text-stone-900 dark:text-stone-100 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
                           >
-                            <ArrowRight className="w-4 h-4 mt-0.5 shrink-0 text-red-700 dark:text-red-400 group-hover:translate-x-0.5 transition-transform" />
+                            <ArrowRight className="w-4 h-4 mt-0.5 shrink-0 text-[#B91C1C] dark:text-[#F87171] group-hover:translate-x-0.5 transition-transform" />
                             <span>{lang === 'en' ? rel.titleEn || rel.titleVi : rel.titleVi}</span>
                           </button>
                         </li>
@@ -1263,6 +1611,48 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             </React.Fragment>
           ))}
         </div>
+
+        {/* Previous / Next Article Editorial Switcher (supports Touch Swipe & Keyboard ← / →) */}
+        {(prevArticle || nextArticle) && (
+          <nav
+            aria-label={lang === 'vi' ? 'Chuyển bài viết' : 'Article navigation'}
+            className="mt-8 pt-5 border-t border-stone-200/90 dark:border-stone-800/80 grid grid-cols-1 sm:grid-cols-2 gap-3"
+          >
+            {prevArticle ? (
+              <button
+                type="button"
+                onClick={() => onSelectArticle(prevArticle)}
+                className="tm24-card-hover group flex flex-col items-start text-left p-3.5 rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412]"
+              >
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                  <ArrowLeft className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                  {lang === 'vi' ? 'Bài trước (vuốt phải)' : 'Previous (swipe right)'}
+                </span>
+                <span className="mt-1 font-serif text-sm font-semibold text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2 transition-colors">
+                  {lang === 'en' ? prevArticle.titleEn || prevArticle.titleVi : prevArticle.titleVi}
+                </span>
+              </button>
+            ) : (
+              <div className="hidden sm:block" />
+            )}
+
+            {nextArticle && (
+              <button
+                type="button"
+                onClick={() => onSelectArticle(nextArticle)}
+                className="tm24-card-hover group flex flex-col items-end text-right p-3.5 rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412]"
+              >
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                  {lang === 'vi' ? 'Bài kế tiếp (vuốt trái)' : 'Next (swipe left)'}
+                  <ArrowRight className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                </span>
+                <span className="mt-1 font-serif text-sm font-semibold text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2 transition-colors">
+                  {lang === 'en' ? nextArticle.titleEn || nextArticle.titleVi : nextArticle.titleVi}
+                </span>
+              </button>
+            )}
+          </nav>
+        )}
 
         {/* Live Reader Poll & Shareable Poll Results Card */}
         <ArticlePollCard article={enrichedArticle} lang={lang} />
@@ -1652,7 +2042,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           <button
             type="button"
             onClick={() => {
-              const nextStory = sameCategoryRelated[0] || crossCategoryRelated[0];
+              const nextStory = nextArticle || sameCategoryRelated[0] || crossCategoryRelated[0];
               if (nextStory) onSelectArticle(nextStory);
               else onClose();
             }}
@@ -1677,6 +2067,93 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         lang={lang}
       />
 
+      {/* Floating Tap-to-Save English Vocabulary Lookup Popup (Portaled to document.body so it ALWAYS appears in viewport!) */}
+      {selectedVocab &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-label="Tra từ vựng Flashcard"
+            className="tm24-sheet-up fixed bottom-[68px] md:bottom-6 left-3 right-3 md:left-auto md:right-6 md:w-[410px] z-[90] rounded-2xl border border-red-700/35 bg-white dark:bg-[#161412] p-4 shadow-2xl space-y-2.5 ring-1 ring-stone-950/15"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <strong className="font-serif text-xl text-stone-950 dark:text-stone-50">
+                  {selectedVocab.word}
+                </strong>
+                {selectedVocab.partOfSpeech && (
+                  <span className="font-mono text-[11px] font-medium text-red-700 dark:text-red-400">
+                    ({selectedVocab.partOfSpeech})
+                  </span>
+                )}
+                {selectedVocab.ipa && (
+                  <span className="font-mono text-xs text-stone-500">{selectedVocab.ipa}</span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedVocab(null)}
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800 hover:text-stone-700 dark:hover:text-stone-200 shrink-0"
+                aria-label="Close vocabulary card"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 leading-snug">
+              {selectedVocab.loading ? 'Đang tra nghĩa báo chí...' : selectedVocab.meaningVi}
+            </p>
+
+            {selectedVocab.newsNoteVi && (
+              <p className="text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
+                {selectedVocab.newsNoteVi}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={selectedVocab.loading || selectedVocab.saved}
+                onClick={handleSaveSelectedVocab}
+                className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-semibold transition-colors ${
+                  selectedVocab.saved
+                    ? 'bg-emerald-700 text-white'
+                    : 'bg-red-700 hover:bg-red-800 text-white disabled:opacity-50'
+                }`}
+              >
+                {selectedVocab.saved ? <Check className="w-3.5 h-3.5" /> : <BookOpen className="w-3.5 h-3.5" />}
+                <span>{selectedVocab.saved ? 'Đã lưu Flashcard' : 'Lưu vào Flashcard'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const player = new GoogleNewsVoicePlayer();
+                  void player.speak(selectedVocab.word, 'en', 0.95);
+                }}
+                className="inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>Phát âm</span>
+              </button>
+
+              {onOpenFlashcards && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedVocab(null);
+                    onOpenFlashcards();
+                  }}
+                  className="inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 ml-auto"
+                >
+                  <span>Mở thẻ ({vocabCount})</span>
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
       {/* Multi-Source Perspective Comparison Modal */}
       {showCompareModal && (
         <MultiSourceCompareModal
@@ -1686,6 +2163,65 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           onClose={() => setShowCompareModal(false)}
           onOpenArticle={onSelectArticle}
         />
+      )}
+
+      {/* Clean Editorial Photo Lightbox Zoom (Portaled to document.body) */}
+      {zoomedPhoto &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setZoomedPhoto(null)}
+            className="tm24-fade-opacity fixed inset-0 z-[90] bg-stone-950/88 backdrop-blur-sm flex items-center justify-center p-4 cursor-zoom-out"
+          >
+            <button
+              type="button"
+              onClick={() => setZoomedPhoto(null)}
+              aria-label={t(lang, 'close')}
+              className="absolute top-4 right-4 w-10 h-10 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <div className="max-w-5xl w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+              <img
+                src={zoomedPhoto.url}
+                alt={zoomedPhoto.caption || displayTitle}
+                referrerPolicy="no-referrer"
+                className="w-full max-h-[82vh] object-contain rounded-xl shadow-2xl"
+              />
+              {zoomedPhoto.caption && (
+                <p className="text-center text-xs text-stone-300 font-serif">
+                  {zoomedPhoto.caption}
+                </p>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Instant Portaled RSVP Speed Reader Modal (250-650 WPM) */}
+      {showRsvpModal && (
+        <RsvpSpeedReaderModal
+          title={displayTitle}
+          summary={displaySummary}
+          paragraphs={paragraphs}
+          lang={lang}
+          onClose={() => setShowRsvpModal(false)}
+        />
+      )}
+
+      {/* Floating Reading Depth & Smooth Scroll-to-Top Action */}
+      {readProgress >= 18 && !selectedVocab && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label={lang === 'vi' ? 'Lên đầu bài viết' : 'Back to top'}
+          className="tm24-fade-in tm24-press fixed bottom-20 md:bottom-6 right-4 z-40 inline-flex items-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200/90 dark:border-stone-700/80 bg-white/95 dark:bg-[#161412]/95 text-stone-800 dark:text-stone-100 shadow-lg backdrop-blur-md hover:border-[#B91C1C]/40"
+        >
+          <ArrowUp className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+          <span className="font-mono text-[11px] font-semibold tabular-nums">{readProgress}%</span>
+        </button>
       )}
     </article>
   );

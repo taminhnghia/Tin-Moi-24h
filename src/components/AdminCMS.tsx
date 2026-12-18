@@ -103,6 +103,46 @@ const DEFAULT_SEED_SOURCES: Omit<NewsSourceConfig, 'id'>[] = [
     enabled: true,
     autoSyncMinutes: 15,
   },
+  {
+    name: 'CafeF',
+    domain: 'cafef.vn',
+    rssUrl: 'https://cafef.vn/thi-truong-chung-khoan.rss',
+    defaultCategory: 'kinh-doanh',
+    enabled: true,
+    autoSyncMinutes: 10,
+  },
+  {
+    name: 'VnEconomy',
+    domain: 'vneconomy.vn',
+    rssUrl: 'https://vneconomy.vn/dau-tu.rss',
+    defaultCategory: 'kinh-doanh',
+    enabled: true,
+    autoSyncMinutes: 15,
+  },
+  {
+    name: 'CafeBiz',
+    domain: 'cafebiz.vn',
+    rssUrl: 'https://cafebiz.vn/rss/home.rss',
+    defaultCategory: 'kinh-doanh',
+    enabled: true,
+    autoSyncMinutes: 15,
+  },
+  {
+    name: 'Vietstock',
+    domain: 'vietstock.vn',
+    rssUrl: 'https://vietstock.vn/830/chung-khoan/co-phieu.rss',
+    defaultCategory: 'kinh-doanh',
+    enabled: true,
+    autoSyncMinutes: 15,
+  },
+  {
+    name: 'Sức khỏe & Đời sống',
+    domain: 'suckhoedoisong.vn',
+    rssUrl: 'https://suckhoedoisong.vn/rss/home.rss',
+    defaultCategory: 'suc-khoe',
+    enabled: true,
+    autoSyncMinutes: 15,
+  },
 ];
 
 function makeSafeDocId(prefix: string, raw: string): string {
@@ -1041,7 +1081,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                     </h2>
                     <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
                       {lang === 'vi'
-                        ? 'Hỗ trợ tên miền chính thống: vnexpress.net, tuoitre.vn, thanhnien.vn, dantri.com.vn, vietnamnet.vn, cafef.vn...'
+                        ? 'Hỗ trợ tên miền chính thống: vnexpress.net, tuoitre.vn, thanhnien.vn, dantri.com.vn, vietnamnet.vn, cafef.vn, vneconomy.vn, cafebiz.vn, vietstock.vn, suckhoedoisong.vn...'
                         : 'Supports allowlisted Vietnamese press domains (vnexpress.net, tuoitre.vn, thanhnien.vn, dantri.com.vn, vietnamnet.vn).'}
                     </p>
                   </div>

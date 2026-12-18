@@ -22,6 +22,7 @@ interface EditorialImageProps {
   alt: string;
   category: CategoryId;
   className?: string;
+  priority?: boolean;
 }
 
 export const EditorialImage: React.FC<EditorialImageProps> = ({
@@ -29,15 +30,26 @@ export const EditorialImage: React.FC<EditorialImageProps> = ({
   alt,
   category,
   className = 'w-full h-full object-cover',
+  priority = false,
 }) => {
   const fallbackSrc = CATEGORY_FALLBACKS[category] || CATEGORY_FALLBACKS['thoi-su'];
-  const [currentSrc, setCurrentSrc] = useState<string>(src && src.trim() ? src : fallbackSrc);
+  const cleanSrc = src && src.trim() ? src.trim() : '';
+  const [stage, setStage] = useState<'direct' | 'proxy' | 'fallback'>(cleanSrc ? 'direct' : 'fallback');
+  const [loaded, setLoaded] = useState(false);
   const [failedCompletely, setFailedCompletely] = useState(false);
 
   useEffect(() => {
-    setCurrentSrc(src && src.trim() ? src : fallbackSrc);
+    setStage(cleanSrc ? 'direct' : 'fallback');
+    setLoaded(false);
     setFailedCompletely(false);
-  }, [src, fallbackSrc]);
+  }, [cleanSrc, fallbackSrc]);
+
+  const currentSrc =
+    stage === 'direct' && cleanSrc
+      ? cleanSrc
+      : stage === 'proxy' && cleanSrc
+        ? `/api/news/image-proxy?url=${encodeURIComponent(cleanSrc)}`
+        : fallbackSrc;
 
   if (failedCompletely) {
     return (
@@ -55,11 +67,16 @@ export const EditorialImage: React.FC<EditorialImageProps> = ({
       src={currentSrc}
       alt={alt}
       referrerPolicy="no-referrer"
-      loading="lazy"
-      className={className}
+      loading={priority ? 'eager' : 'lazy'}
+      decoding={priority ? 'sync' : 'async'}
+      fetchPriority={priority ? 'high' : 'auto'}
+      onLoad={() => setLoaded(true)}
+      className={`${className} transition-opacity duration-300 ease-out ${loaded || priority ? 'opacity-100' : 'opacity-0'}`}
       onError={() => {
-        if (currentSrc !== fallbackSrc) {
-          setCurrentSrc(fallbackSrc);
+        if (stage === 'direct' && /^https?:\/\//i.test(cleanSrc)) {
+          setStage('proxy');
+        } else if (stage !== 'fallback') {
+          setStage('fallback');
         } else {
           setFailedCompletely(true);
         }

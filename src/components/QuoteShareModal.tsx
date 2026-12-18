@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Download, Image as ImageIcon, Share2, X } from 'lucide-react';
 import { CATEGORIES, Lang, NewsArticle } from '../types';
 
@@ -366,9 +367,11 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
     }
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-stone-950/75 backdrop-blur-sm p-0 sm:p-4"
+      className="tm24-fade-opacity fixed inset-0 z-[92] flex items-end sm:items-center justify-center bg-stone-950/75 backdrop-blur-sm p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={lang === 'vi' ? 'Tạo ảnh Quote chia sẻ mạng xã hội' : 'Editorial Quote Share Card'}
@@ -536,6 +539,7 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

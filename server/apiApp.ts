@@ -37,15 +37,21 @@ function detectTtsLanguage(text: string, preferredLang?: string): 'vi-VN' | 'en-
   return 'en-US';
 }
 
+const headlineTranslationCache = new Map<string, { titleEn: string; summaryEn: string }>();
+
 // Optional Free-Tier OpenAI-compatible LLM failover: Groq Free (14.4k req/day) or OpenRouter Free
-async function callFreeLlmJson<T>(systemPrompt: string, userPrompt: string): Promise<{ data: T; engine: string } | null> {
+async function callFreeLlmJson<T>(
+  systemPrompt: string,
+  userPrompt: string,
+  options?: { fast?: boolean }
+): Promise<{ data: T; engine: string } | null> {
   const providers: { name: string; url: string; key: string; model: string }[] = [];
   if (process.env.GROQ_API_KEY) {
     providers.push({
-      name: 'groq-free',
+      name: options?.fast ? 'groq-8b-instant' : 'groq-free',
       url: 'https://api.groq.com/openai/v1/chat/completions',
       key: process.env.GROQ_API_KEY,
-      model: 'llama-3.3-70b-versatile',
+      model: options?.fast ? 'llama-3.1-8b-instant' : 'llama-3.3-70b-versatile',
     });
   }
   if (process.env.OPENROUTER_API_KEY) {
@@ -67,14 +73,14 @@ async function callFreeLlmJson<T>(systemPrompt: string, userPrompt: string): Pro
         },
         body: JSON.stringify({
           model: p.model,
-          temperature: 0.2,
+          temperature: 0.15,
           response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: `${systemPrompt} Return valid JSON only.` },
             { role: 'user', content: userPrompt },
           ],
         }),
-        signal: AbortSignal.timeout(18000),
+        signal: AbortSignal.timeout(options?.fast ? 9000 : 18000),
       });
       if (!resp.ok) continue;
       const json = (await resp.json()) as {
@@ -91,19 +97,27 @@ async function callFreeLlmJson<T>(systemPrompt: string, userPrompt: string): Pro
   return null;
 }
 
-// Zero-key Google Translate Free (works cleanly on fresh Vercel edge/serverless IPs)
-async function tryFreeGoogleTranslate(text: string, sl = 'vi', tl = 'en'): Promise<string | null> {
+let googleTranslateCooldownUntil = 0;
+
+// Zero-key Google Translate Free (works cleanly in ~150-350ms on fresh Vercel edge/serverless IPs)
+async function tryFreeGoogleTranslate(text: string, sl = 'vi', tl = 'en', timeoutMs = 1800): Promise<string | null> {
   const cleaned = text.trim();
   if (!cleaned) return '';
+  if (Date.now() < googleTranslateCooldownUntil) return null;
   try {
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&q=${encodeURIComponent(cleaned.slice(0, 1800))}`;
     const resp = await fetch(url, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      if (resp.status === 429 || resp.status === 403) {
+        googleTranslateCooldownUntil = Date.now() + 5 * 60 * 1000;
+      }
+      return null;
+    }
     const ct = resp.headers.get('content-type') || '';
     if (!ct.includes('json')) return null;
     const arr = (await resp.json()) as unknown[];
@@ -116,6 +130,67 @@ async function tryFreeGoogleTranslate(text: string, sl = 'vi', tl = 'en'): Promi
   } catch {
     return null;
   }
+}
+
+// Ultra-fast parallel batch Google Translate (packs multiple items into ~1300-char chunks -> ~200-400ms total!)
+async function tryBatchGoogleTranslate(items: string[], sl = 'vi', tl = 'en'): Promise<(string | null)[]> {
+  if (items.length === 0) return [];
+  if (Date.now() < googleTranslateCooldownUntil) return new Array(items.length).fill(null);
+  const sanitized = items.map((s) => s.replace(/[\r\n]+/g, ' ').trim());
+  const DELIM = '\n';
+  const MAX_CHUNK_CHARS = 1300;
+
+  type ChunkGroup = { indices: number[]; lines: string[] };
+  const groups: ChunkGroup[] = [];
+  let cur: ChunkGroup = { indices: [], lines: [] };
+  let curLen = 0;
+
+  for (let i = 0; i < sanitized.length; i++) {
+    const line = sanitized[i];
+    if (!line) continue;
+    const addLen = line.length + 2;
+    if (cur.lines.length > 0 && curLen + addLen > MAX_CHUNK_CHARS) {
+      groups.push(cur);
+      cur = { indices: [i], lines: [line] };
+      curLen = addLen;
+    } else {
+      cur.indices.push(i);
+      cur.lines.push(line);
+      curLen += addLen;
+    }
+  }
+  if (cur.lines.length > 0) groups.push(cur);
+
+  const output: (string | null)[] = new Array(items.length).fill(null);
+  const batchTimeout = process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY ? 1500 : 3800;
+
+  await Promise.all(
+    groups.map(async (group) => {
+      const payload = group.lines.join(DELIM);
+      const translated = await tryFreeGoogleTranslate(payload, sl, tl, batchTimeout);
+      if (!translated) return;
+      const splitLines = translated
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+
+      if (splitLines.length === group.lines.length) {
+        group.indices.forEach((origIdx, pos) => {
+          output[origIdx] = splitLines[pos] || null;
+        });
+      } else {
+        // Fallback: translate this group's items in parallel individually to preserve exact 1-to-1 boundaries
+        const singles = await Promise.all(
+          group.lines.map((line) => tryFreeGoogleTranslate(line, sl, tl, batchTimeout))
+        );
+        group.indices.forEach((origIdx, pos) => {
+          output[origIdx] = singles[pos] || null;
+        });
+      }
+    })
+  );
+
+  return output;
 }
 
 // Zero-key Authentic Google TTS MP3 (100% free, verified 200 audio/mpeg in ~130ms, auto vi/en)
@@ -255,6 +330,14 @@ const ALLOWED_RSS_HOSTS = new Set([
   'vietnamnet.vn',
   'baodautu.vn',
   'cafef.vn',
+  'cafebiz.vn',
+  'vneconomy.vn',
+  'vietstock.vn',
+  'suckhoedoisong.vn',
+  'alobacsi.com',
+  'thesaigontimes.vn',
+  'tinnhanhchungkhoan.vn',
+  'nguoiquansat.vn',
   'laodong.vn',
   'nhandan.vn',
   'vtv.vn',
@@ -303,9 +386,11 @@ interface DefaultFeedConfig {
   domain: string;
   rssUrl: string;
   defaultCategory: CategoryId;
+  strictCategory?: boolean;
 }
 
 const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
+  // Báo tổng hợp chính thống hàng đầu
   {
     id: 'vnexpress-home',
     name: 'VnExpress',
@@ -319,6 +404,7 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     domain: 'vnexpress.net',
     rssUrl: 'https://vnexpress.net/rss/kinh-doanh.rss',
     defaultCategory: 'kinh-doanh',
+    strictCategory: true,
   },
   {
     id: 'vnexpress-sohoa',
@@ -326,6 +412,7 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     domain: 'vnexpress.net',
     rssUrl: 'https://vnexpress.net/rss/so-hoa.rss',
     defaultCategory: 'cong-nghe',
+    strictCategory: true,
   },
   {
     id: 'vnexpress-thegioi',
@@ -333,6 +420,7 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     domain: 'vnexpress.net',
     rssUrl: 'https://vnexpress.net/rss/the-gioi.rss',
     defaultCategory: 'the-gioi',
+    strictCategory: true,
   },
   {
     id: 'tuoitre-home',
@@ -361,6 +449,107 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     domain: 'vietnamnet.vn',
     rssUrl: 'https://vietnamnet.vn/rss/the-thao.rss',
     defaultCategory: 'the-thao',
+    strictCategory: true,
+  },
+
+  // Báo Kinh doanh · Tài chính · Đầu tư nổi tiếng tại Việt Nam
+  {
+    id: 'cafef-chungkhoan',
+    name: 'CafeF',
+    domain: 'cafef.vn',
+    rssUrl: 'https://cafef.vn/thi-truong-chung-khoan.rss',
+    defaultCategory: 'kinh-doanh',
+    strictCategory: true,
+  },
+  {
+    id: 'cafef-taichinh',
+    name: 'CafeF',
+    domain: 'cafef.vn',
+    rssUrl: 'https://cafef.vn/tai-chinh-ngan-hang.rss',
+    defaultCategory: 'kinh-doanh',
+    strictCategory: true,
+  },
+  {
+    id: 'cafef-batdongsan',
+    name: 'CafeF',
+    domain: 'cafef.vn',
+    rssUrl: 'https://cafef.vn/bat-dong-san.rss',
+    defaultCategory: 'bat-dong-san',
+    strictCategory: true,
+  },
+  {
+    id: 'vneconomy-dautu',
+    name: 'VnEconomy',
+    domain: 'vneconomy.vn',
+    rssUrl: 'https://vneconomy.vn/dau-tu.rss',
+    defaultCategory: 'kinh-doanh',
+    strictCategory: true,
+  },
+  {
+    id: 'vneconomy-taichinh',
+    name: 'VnEconomy',
+    domain: 'vneconomy.vn',
+    rssUrl: 'https://vneconomy.vn/tai-chinh.rss',
+    defaultCategory: 'kinh-doanh',
+    strictCategory: true,
+  },
+  {
+    id: 'cafebiz-home',
+    name: 'CafeBiz',
+    domain: 'cafebiz.vn',
+    rssUrl: 'https://cafebiz.vn/rss/home.rss',
+    defaultCategory: 'kinh-doanh',
+    strictCategory: true,
+  },
+  {
+    id: 'vietstock-cophieu',
+    name: 'Vietstock',
+    domain: 'vietstock.vn',
+    rssUrl: 'https://vietstock.vn/830/chung-khoan/co-phieu.rss',
+    defaultCategory: 'kinh-doanh',
+    strictCategory: true,
+  },
+
+  // Báo Sức khỏe · Y tế uy tín tại Việt Nam
+  {
+    id: 'suckhoedoisong-home',
+    name: 'Sức khỏe & Đời sống',
+    domain: 'suckhoedoisong.vn',
+    rssUrl: 'https://suckhoedoisong.vn/rss/home.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+  {
+    id: 'suckhoedoisong-yte',
+    name: 'Sức khỏe & Đời sống',
+    domain: 'suckhoedoisong.vn',
+    rssUrl: 'https://suckhoedoisong.vn/rss/y-te.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+  {
+    id: 'vnexpress-suckhoe',
+    name: 'VnExpress',
+    domain: 'vnexpress.net',
+    rssUrl: 'https://vnexpress.net/rss/suc-khoe.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+  {
+    id: 'dantri-suckhoe',
+    name: 'Dân Trí',
+    domain: 'dantri.com.vn',
+    rssUrl: 'https://dantri.com.vn/rss/suc-khoe.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+  {
+    id: 'tuoitre-suckhoe',
+    name: 'Tuổi Trẻ',
+    domain: 'tuoitre.vn',
+    rssUrl: 'https://tuoitre.vn/rss/suc-khoe.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
   },
 ];
 
@@ -385,7 +574,7 @@ export interface AggregatedArticle {
 }
 
 const rssParser = new Parser({
-  timeout: 7000,
+  timeout: 4200,
   headers: {
     'User-Agent': 'TinMoi24NewsAggregator/1.0 (+https://tinmoi24.vn)',
     Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
@@ -509,24 +698,174 @@ function stripHtml(html: string): string {
     .trim();
 }
 
+export interface ExtractedArticleImage {
+  url: string;
+  caption?: string;
+  afterParagraph: number;
+}
+
 // In-memory caches (effective in long-lived Node & warm Vercel lambdas)
-const fullArticleCache = new Map<string, { contentVi: string; imageUrl?: string; fetchedAt: number }>();
+const fullArticleCache = new Map<
+  string,
+  { contentVi: string; imageUrl?: string; images: ExtractedArticleImage[]; fetchedAt: number }
+>();
 const fullTranslationCache = new Map<
   string,
   { titleEn: string; summaryEn: string; contentEn: string; paragraphsEn: string[] }
 >();
 const FULL_ARTICLE_TTL_MS = 30 * 60 * 1000;
 
+function resolveAndValidateArticleImage(rawUrl: string | undefined, baseUrl: string): string | null {
+  if (!rawUrl) return null;
+  let candidate = decodeHtmlEntities(rawUrl).trim().replace(/^['"]|['"]$/g, '');
+  if (!candidate || candidate.startsWith('data:') || candidate.startsWith('javascript:')) return null;
+  if (candidate.includes(',')) {
+    // Pick the highest-resolution entry from srcset when multiple descriptors exist
+    const parts = candidate
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    candidate = (parts[parts.length - 1] || parts[0] || '').split(/\s+/)[0] || '';
+  } else if (candidate.includes(' ')) {
+    candidate = candidate.split(/\s+/)[0] || '';
+  }
+  if (candidate.startsWith('//')) {
+    candidate = `https:${candidate}`;
+  } else if (candidate.startsWith('/')) {
+    try {
+      candidate = new URL(candidate, baseUrl).toString();
+    } catch {
+      return null;
+    }
+  }
+  if (!isSafeHttpUrl(candidate)) return null;
+  const lower = candidate.toLowerCase();
+  if (
+    /\.(svg|ico|gif)(\?|$)/i.test(lower) ||
+    /(logo|favicon|icon|user[-_]?avatar|author[-_]?avatar|ava_inter|static\.thanhnien\.com\.vn\/thanhnien\.vn\/image\/|static\.mediacdn\.vn|author|banner|advert|doubleclick|pixel|spacer|blank|1x1|loading|placeholder|transparent|facebook\.com\/tr|google-analytics|badge|button|share|social|vccorp-s|google-news|userlogin|nguonuutien|menu-myvne|videodt360|subscribe|qr-?code|app-?store|play-?store)/i.test(
+      lower
+    ) ||
+    /\/(?:zoom|thumb_w)\/(?:[1-9]\d|[12]\d\d)(?:_|\b|\/)/i.test(lower)
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
+function normalizeImgKey(url: string): string {
+  try {
+    const u = new URL(url);
+    const filename = u.pathname.split('/').pop() || u.pathname;
+    return filename.toLowerCase().replace(/\?.*$/, '');
+  } catch {
+    return url.toLowerCase();
+  }
+}
+
+/**
+ * Extracts the complete inner HTML of an element starting at `openTagStart` by counting
+ * balanced `<tagName` and `</tagName>` occurrences (fixes nested-div truncation on VN press!).
+ */
+function extractBalancedInnerHtml(html: string, openTagStart: number, tagName: string): string | null {
+  const openEnd = html.indexOf('>', openTagStart);
+  if (openEnd === -1) return null;
+  const tagRe = new RegExp(`<(\\/)?${tagName}\\b[^>]*>`, 'gi');
+  tagRe.lastIndex = openEnd + 1;
+  let depth = 1;
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(html)) !== null) {
+    if (m[1]) {
+      depth -= 1;
+      if (depth === 0) {
+        return html.slice(openEnd + 1, m.index);
+      }
+    } else if (!m[0].endsWith('/>')) {
+      depth += 1;
+    }
+    if (m.index - openEnd > 140_000) break;
+  }
+  return html.slice(openEnd + 1, Math.min(html.length, openEnd + 65_000));
+}
+
+function extractImageFromHtmlBlock(
+  block: string,
+  baseUrl: string
+): { url: string; caption?: string } | null {
+  const imgMatch = block.match(/<img\b[^>]*>/i);
+  const sourceMatch = block.match(/<source\b[^>]*>/i);
+  if (!imgMatch && !sourceMatch) return null;
+  const tag = imgMatch?.[0] || '';
+  const srcTag = sourceMatch?.[0] || '';
+
+  const getAttrFrom = (el: string, name: string): string | undefined => {
+    if (!el) return undefined;
+    const m =
+      el.match(new RegExp(`\\b${name}=["']([^"']+)["']`, 'i')) ||
+      el.match(new RegExp(`\\b${name}=([^\\s>]+)`, 'i'));
+    return m?.[1];
+  };
+
+  // Reject tiny icons / UI buttons / avatars
+  const widthAttr = Number(getAttrFrom(tag, 'width') || getAttrFrom(tag, 'w'));
+  const heightAttr = Number(getAttrFrom(tag, 'height') || getAttrFrom(tag, 'h'));
+  if (
+    (Number.isFinite(widthAttr) && widthAttr > 0 && widthAttr < 180) ||
+    (Number.isFinite(heightAttr) && heightAttr > 0 && heightAttr < 110)
+  ) {
+    return null;
+  }
+
+  const rawCandidates = [
+    getAttrFrom(tag, 'data-original'),
+    getAttrFrom(tag, 'data-zoom-src'),
+    getAttrFrom(tag, 'data-src'),
+    getAttrFrom(tag, 'data-lazy-src'),
+    getAttrFrom(tag, 'data-ll-src'),
+    getAttrFrom(srcTag, 'data-srcset'),
+    getAttrFrom(srcTag, 'srcset'),
+    getAttrFrom(tag, 'data-srcset'),
+    getAttrFrom(tag, 'srcset'),
+    getAttrFrom(tag, 'src'),
+  ];
+
+  let resolvedUrl: string | null = null;
+  for (const cand of rawCandidates) {
+    const valid = resolveAndValidateArticleImage(cand, baseUrl);
+    if (valid) {
+      resolvedUrl = valid;
+      break;
+    }
+  }
+  if (!resolvedUrl) return null;
+
+  // Extract editorial caption from figcaption, PhotoCMS_Caption, p.Image, or meaningful alt/title text
+  let caption = '';
+  const figcapMatch =
+    block.match(/<figcaption[^>]*>([\s\S]*?)<\/figcaption>/i) ||
+    block.match(/<(?:div|p)[^>]+class=["'][^"']*(?:PhotoCMS_Caption|caption|Image|img-caption|desc_cation|fig-caption)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|p)>/i);
+  if (figcapMatch?.[1]) {
+    caption = stripHtml(figcapMatch[1]).slice(0, 260);
+  }
+  if (!caption) {
+    const alt = stripHtml(getAttrFrom(tag, 'alt') || getAttrFrom(tag, 'title') || '');
+    if (alt.length >= 12 && !/\.(jpg|jpeg|png|webp)$/i.test(alt)) {
+      caption = alt.slice(0, 220);
+    }
+  }
+
+  return { url: resolvedUrl, caption: caption || undefined };
+}
+
 async function extractFullVietnameseArticle(
   sourceUrl: string
-): Promise<{ contentVi: string; imageUrl?: string } | null> {
+): Promise<{ contentVi: string; imageUrl?: string; images: ExtractedArticleImage[] } | null> {
   if (!isAllowedRssUrl(sourceUrl)) {
     return null;
   }
 
   const cached = fullArticleCache.get(sourceUrl);
   if (cached && Date.now() - cached.fetchedAt < FULL_ARTICLE_TTL_MS) {
-    return { contentVi: cached.contentVi, imageUrl: cached.imageUrl };
+    return { contentVi: cached.contentVi, imageUrl: cached.imageUrl, images: cached.images };
   }
 
   const response = await fetch(sourceUrl, {
@@ -544,6 +883,7 @@ async function extractFullVietnameseArticle(
     return null;
   }
 
+  const finalUrl = response.url || sourceUrl;
   if (response.url && !isAllowedRssUrl(response.url)) {
     return null;
   }
@@ -551,10 +891,11 @@ async function extractFullVietnameseArticle(
   const html = await response.text();
 
   const ogImgMatch =
-    html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
-    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
-  const ogImage = ogImgMatch?.[1] && isSafeHttpUrl(ogImgMatch[1]) ? ogImgMatch[1] : undefined;
+    html.match(/<meta[^>]+(?:property|name)=["']?(?:og:image|twitter:image)["']?[^>]+content=["']?([^"'\s>]+)["']?/i) ||
+    html.match(/<meta[^>]+content=["']?([^"'\s>]+)["']?[^>]+(?:property|name)=["']?(?:og:image|twitter:image)["']?/i);
+  let ogImage = resolveAndValidateArticleImage(ogImgMatch?.[1], finalUrl) || undefined;
 
+  // Keep <figure> & photo containers intact so we extract ALL original editorial photography + captions!
   const cleaned = html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -563,72 +904,188 @@ async function extractFullVietnameseArticle(
     .replace(/<header[\s\S]*?<\/header>/gi, ' ')
     .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
     .replace(/<aside[\s\S]*?<\/aside>/gi, ' ')
-    .replace(/<form[\s\S]*?<\/form>/gi, ' ')
-    .replace(/<figure[\s\S]*?<\/figure>/gi, ' ');
+    .replace(/<form[\s\S]*?<\/form>/gi, ' ');
 
   const noisePattern =
     /^(xem thêm|đọc thêm|tin liên quan|theo dõi|bình luận|chia sẻ|nguồn:|ảnh:|video:|copyright|bản quyền|tòa soạn|hotline|liên hệ quảng cáo|đăng ký nhận tin|tải app|bạn có thể quan tâm|cùng chuyên mục|tin mới nhất)/i;
 
-  const extractParagraphsFromHtml = (fragment: string): string[] => {
-    const pMatches = Array.from(fragment.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi));
-    const list: string[] = [];
-    const seen = new Set<string>();
-    for (const m of pMatches) {
-      const text = stripHtml(m[1] || '');
+  const extractStructuredFromHtml = (
+    fragment: string
+  ): { paragraphs: string[]; images: ExtractedArticleImage[] } => {
+    const paragraphs: string[] = [];
+    const images: ExtractedArticleImage[] = [];
+    const seenPara = new Set<string>();
+    const seenImgKeys = new Set<string>();
+    if (ogImage) {
+      seenImgKeys.add(normalizeImgKey(ogImage));
+    }
+
+    // Sequential cursor walk handling nested VCSortableInPreviewMode / figure / table.picture / p / standalone img
+    const openerRe =
+      /<(figure)\b[^>]*>|<(div)\b[^>]+class=["'][^"']*(?:VCSortableInPreviewMode|image-box|photo-box|tplCaption|fig-picture)[^"']*["'][^>]*>|<(table)\b[^>]+class=["'][^"']*(?:picture|image)[^"']*["'][^>]*>|<(p)\b[^>]*>|<(img)\b[^>]*>/gi;
+
+    let pos = 0;
+    let m: RegExpExecArray | null;
+    while ((m = openerRe.exec(fragment)) !== null) {
+      if (m.index < pos) continue;
+      const tagName = (m[1] || m[2] || m[3] || m[4] || m[5] || '').toLowerCase();
+
+      if (tagName === 'img') {
+        const block = m[0];
+        const extractedImg = extractImageFromHtmlBlock(block, finalUrl);
+        if (extractedImg && images.length < 10) {
+          const imgKey = normalizeImgKey(extractedImg.url);
+          if (!seenImgKeys.has(imgKey)) {
+            seenImgKeys.add(imgKey);
+            images.push({
+              url: extractedImg.url,
+              caption: extractedImg.caption,
+              afterParagraph: Math.max(0, paragraphs.length - 1),
+            });
+          }
+        }
+        pos = m.index + block.length;
+        continue;
+      }
+
+      const inner = extractBalancedInnerHtml(fragment, m.index, tagName);
+      if (inner === null) continue;
+      const closeTagLen = tagName.length + 3;
+      const openEnd = fragment.indexOf('>', m.index);
+      const blockEnd = openEnd + 1 + inner.length + closeTagLen;
+      const fullBlock = fragment.slice(m.index, Math.min(fragment.length, blockEnd));
+      pos = blockEnd;
+      openerRe.lastIndex = pos;
+
+      if (tagName !== 'p') {
+        // Photo wrapper (<figure>, VCSortableInPreviewMode, table.picture)
+        const extractedImg = extractImageFromHtmlBlock(fullBlock, finalUrl);
+        if (extractedImg && images.length < 10) {
+          const imgKey = normalizeImgKey(extractedImg.url);
+          if (!seenImgKeys.has(imgKey)) {
+            seenImgKeys.add(imgKey);
+            images.push({
+              url: extractedImg.url,
+              caption: extractedImg.caption,
+              afterParagraph: Math.max(0, paragraphs.length - 1),
+            });
+          }
+        }
+        continue;
+      }
+
+      // Inside <p>: extract embedded photo if present
+      if (/<img\b/i.test(fullBlock)) {
+        const extractedImg = extractImageFromHtmlBlock(fullBlock, finalUrl);
+        if (extractedImg && images.length < 10) {
+          const imgKey = normalizeImgKey(extractedImg.url);
+          if (!seenImgKeys.has(imgKey)) {
+            seenImgKeys.add(imgKey);
+            images.push({
+              url: extractedImg.url,
+              caption: extractedImg.caption,
+              afterParagraph: Math.max(0, paragraphs.length - 1),
+            });
+          }
+        }
+      }
+
+      // Skip caption paragraphs (VnExpress p.Image / p.caption)
+      if (/class=["'][^"']*(?:Image|caption|PhotoCMS_Caption)[^"']*["']/i.test(m[0])) {
+        continue;
+      }
+
+      const text = stripHtml(inner);
       if (text.length < 35) continue;
       if (noisePattern.test(text)) continue;
       const key = text.slice(0, 80).toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      list.push(text);
-      if (list.length >= 28) break;
+      if (seenPara.has(key)) continue;
+      seenPara.add(key);
+      paragraphs.push(text);
+      if (paragraphs.length >= 28) break;
     }
-    return list;
+
+    return { paragraphs, images };
   };
 
+  // Use balanced element extraction so nested <div> tags NEVER cut off article bodies or photos!
   const candidateFragments: string[] = [];
-  const contentContainerPatterns = [
-    /<div[^>]+class=["'][^"']*(?:detail-content|maincontent|fck_detail|singular-content|article-body|content-detail|detail__content)[^"']*["'][^>]*>([\s\S]{300,60000}?)<\/div>/gi,
-    /<article[^>]*>([\s\S]*?)<\/article>/gi,
+  const containerOpeners = [
+    /<(div)\b[^>]+class=["'][^"']*(?:fck_detail|detail-content|detail__content|detail-cmain|maincontent|singular-content|article-body|content-detail|content_detail|contentdetail|cms-body|knc-content|detail-body|post-content|main-detail-body)[^"']*["'][^>]*>/gi,
+    /<(article)\b[^>]*>/gi,
   ];
 
-  for (const pattern of contentContainerPatterns) {
-    for (const m of cleaned.matchAll(pattern)) {
-      if (m[1]) candidateFragments.push(m[1]);
+  for (const opener of containerOpeners) {
+    let m: RegExpExecArray | null;
+    while ((m = opener.exec(cleaned)) !== null) {
+      const tag = (m[1] || 'div').toLowerCase();
+      const inner = extractBalancedInnerHtml(cleaned, m.index, tag);
+      if (inner && inner.length >= 250) {
+        candidateFragments.push(inner);
+      }
     }
   }
 
-  let bestParagraphs: string[] = [];
+  let bestResult: { paragraphs: string[]; images: ExtractedArticleImage[] } = {
+    paragraphs: [],
+    images: [],
+  };
   let bestScore = 0;
 
   for (const frag of candidateFragments) {
-    const paras = extractParagraphsFromHtml(frag);
-    const score = paras.reduce((sum, p) => sum + p.length, 0);
+    const res = extractStructuredFromHtml(frag);
+    const score = res.paragraphs.reduce((sum, p) => sum + p.length, 0) + res.images.length * 240;
     if (score > bestScore) {
       bestScore = score;
-      bestParagraphs = paras;
+      bestResult = res;
     }
   }
 
-  if (bestParagraphs.length < 3 || bestScore < 400) {
-    const fullPageParas = extractParagraphsFromHtml(cleaned);
-    const fullScore = fullPageParas.reduce((sum, p) => sum + p.length, 0);
+  if (bestResult.paragraphs.length < 3 || bestScore < 400) {
+    const fullPageRes = extractStructuredFromHtml(cleaned);
+    const fullScore =
+      fullPageRes.paragraphs.reduce((sum, p) => sum + p.length, 0) + fullPageRes.images.length * 140;
     if (fullScore > bestScore) {
-      bestParagraphs = fullPageParas;
+      bestResult = fullPageRes;
     }
   }
 
-  if (bestParagraphs.length === 0) {
+  if (bestResult.paragraphs.length === 0) {
     return null;
   }
 
-  const fullContent = bestParagraphs.join('\n\n').slice(0, 22000);
+  // If cover og:image was missing, promote the first extracted article photo as cover!
+  if (!ogImage && bestResult.images.length > 0) {
+    ogImage = bestResult.images[0].url;
+  }
+
+  // Spread any inline images that all landed on paragraph 0 smoothly across the article body
+  const totalParas = bestResult.paragraphs.length;
+  const normalizedImages: ExtractedArticleImage[] = [];
+  let lastAnchor = -1;
+  for (let i = 0; i < bestResult.images.length; i++) {
+    const img = bestResult.images[i];
+    let anchor = Math.min(Math.max(0, img.afterParagraph), Math.max(0, totalParas - 1));
+    if (anchor <= lastAnchor && totalParas > 2) {
+      const spreadStep = Math.max(1, Math.floor(totalParas / (bestResult.images.length + 1)));
+      anchor = Math.min(totalParas - 1, lastAnchor + spreadStep);
+    }
+    lastAnchor = anchor;
+    normalizedImages.push({
+      url: img.url,
+      caption: img.caption,
+      afterParagraph: anchor,
+    });
+  }
+
+  const fullContent = bestResult.paragraphs.join('\n\n').slice(0, 22000);
   fullArticleCache.set(sourceUrl, {
     contentVi: fullContent,
     imageUrl: ogImage,
+    images: normalizedImages,
     fetchedAt: Date.now(),
   });
-  return { contentVi: fullContent, imageUrl: ogImage };
+  return { contentVi: fullContent, imageUrl: ogImage, images: normalizedImages };
 }
 
 function extractImageFromItem(item: Record<string, unknown>, fallbackCategory: CategoryId): string {
@@ -670,7 +1127,7 @@ function inferCategoryHeuristic(title: string, summary: string, fallback: Catego
   if (/(ô tô|xe điện|xe máy|vinfast|toyota|hyundai|cao tốc|giao thông|lái xe)/.test(text)) {
     return 'xe';
   }
-  if (/(chứng khoán|vn-index|ngân hàng|lãi suất|xuất khẩu|gdp|doanh nghiệp|tỷ giá|vàng|kinh tế|thương mại)/.test(text)) {
+  if (/(chứng khoán|vn-index|cổ phiếu|trái phiếu|đầu tư|fdi|tài chính|ngân hàng|lãi suất|xuất khẩu|gdp|doanh nghiệp|tỷ giá|vàng|kinh tế|thương mại|lợi nhuận|doanh thu)/.test(text)) {
     return 'kinh-doanh';
   }
   if (/(bóng đá|v-league|premier league|champions league|sea games|aff|quần vợt|thể thao|hlv|đội tuyển|ghi bàn)/.test(text)) {
@@ -679,7 +1136,7 @@ function inferCategoryHeuristic(title: string, summary: string, fallback: Catego
   if (/(công an|khởi tố|bắt giam|tòa án|xét xử|lừa đảo|pháp luật|vi phạm|truy tố)/.test(text)) {
     return 'phap-luat';
   }
-  if (/(bệnh viện|y tế|sức khỏe|bác sĩ|ung thư|dinh dưỡng|vaccine|phẫu thuật|dịch bệnh)/.test(text)) {
+  if (/(bệnh viện|y tế|sức khỏe|bác sĩ|ung thư|dinh dưỡng|vaccine|phẫu thuật|dịch bệnh|tim mạch|huyết áp|tiểu đường|đột quỵ|giấc ngủ|thuốc|bệnh nhân)/.test(text)) {
     return 'suc-khoe';
   }
   if (/(giáo dục|đại học|tuyển sinh|học sinh|thi tốt nghiệp|sinh viên|trường học)/.test(text)) {
@@ -816,11 +1273,13 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
   const results = await Promise.allSettled(
     feedsToFetch.map(async (feedCfg) => {
       const parsed = await rssParser.parseURL(feedCfg.rssUrl);
-      const items = (parsed.items || []).slice(0, 6);
+      const items = (parsed.items || []).slice(0, 5);
       const mapped: AggregatedArticle[] = items.map((item, idx) => {
         const rawTitle = stripHtml(String(item.title || '')).slice(0, 220);
         const rawSummary = stripHtml(String(item.contentSnippet || item.summary || item.content || '')).slice(0, 500);
-        const category = inferCategoryHeuristic(rawTitle, rawSummary, feedCfg.defaultCategory);
+        const category = feedCfg.strictCategory
+          ? feedCfg.defaultCategory
+          : inferCategoryHeuristic(rawTitle, rawSummary, feedCfg.defaultCategory);
         const imageUrl = extractImageFromItem(item as unknown as Record<string, unknown>, category);
         const link = isSafeHttpUrl(String(item.link || '')) ? String(item.link) : `https://${feedCfg.domain}`;
         const pubDate = item.isoDate || item.pubDate ? new Date(String(item.isoDate || item.pubDate)) : new Date();
@@ -839,7 +1298,7 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
           sourceUrl: link,
           imageUrl,
           tags: [feedCfg.name],
-          isBreaking: idx === 0 && (feedCfg.id === 'vnexpress-home' || feedCfg.id === 'tuoitre-home'),
+          isBreaking: idx === 0 && (feedCfg.id === 'vnexpress-home' || feedCfg.id === 'tuoitre-home' || feedCfg.id === 'cafef-chungkhoan'),
           isFeatured: idx === 0,
           aiClassified: false,
           publishedAt: validIso,
@@ -874,7 +1333,7 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
   collected.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
 
   const liveCount = collected.length;
-  const finalArticles = liveCount >= 4 ? collected.slice(0, 36) : [...collected, ...getStarterFallbackArticles()];
+  const finalArticles = liveCount >= 4 ? collected.slice(0, 80) : [...collected, ...getStarterFallbackArticles()];
 
   cachedArticles = finalArticles;
   lastFetchedAt = Date.now();
@@ -916,7 +1375,10 @@ const VN_CITIES: Record<string, { id: string; nameVi: string; nameEn: string; la
 
 const weatherCache = new Map<string, { data: { tempC: number; humidity: number; weatherCode: number; windKmh: number }; ts: number }>();
 let fxCache: { usdVnd: number; eurVnd: number; updatedAt: string; ts: number } | null = null;
+let vnIndexCache: { value: number; change: number; changePercent: number; updatedAt: string; ts: number } | null = null;
+let goldCache: { usdPerOz: number; updatedAt: string; ts: number } | null = null;
 const UTILITIES_TTL_MS = 20 * 60 * 1000;
+const MARKET_TTL_MS = 5 * 60 * 1000;
 
 export function createApiApp(options?: { isServerless?: boolean }): express.Express {
   const isServerless = Boolean(options?.isServerless);
@@ -937,7 +1399,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     });
   });
 
-  // Live Vietnamese Daily Utilities: Weather (Open-Meteo) + FX USD/EUR -> VND
+  // Live Vietnamese Daily Utilities: Weather (Open-Meteo) + FX USD/EUR + Live VN-Index + Live Gold XAU
   router.get('/utilities/daily', async (req, res) => {
     const rawCity = String(req.query.city || 'hcm').toLowerCase();
     const city = VN_CITIES[rawCity] || VN_CITIES.hcm;
@@ -947,6 +1409,8 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     const weatherFresh = weatherCache.has(city.id) && now - weatherCache.get(city.id)!.ts < UTILITIES_TTL_MS;
 
     let fx = fxCache && now - fxCache.ts < UTILITIES_TTL_MS ? fxCache : null;
+    let vnIndex = vnIndexCache && now - vnIndexCache.ts < MARKET_TTL_MS ? vnIndexCache : null;
+    let gold = goldCache && now - goldCache.ts < MARKET_TTL_MS ? goldCache : null;
 
     const tasks: Promise<void>[] = [];
 
@@ -1013,21 +1477,157 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       );
     }
 
+    if (!vnIndex) {
+      tasks.push(
+        (async () => {
+          // Primary: Yahoo Finance HOSE ^VNINDEX.VN (~66ms)
+          try {
+            const resp = await fetch(
+              'https://query1.finance.yahoo.com/v8/finance/chart/%5EVNINDEX.VN?interval=1d&range=2d',
+              {
+                headers: { 'User-Agent': 'Mozilla/5.0' },
+                signal: AbortSignal.timeout(2600),
+              }
+            );
+            if (resp.ok) {
+              const json = (await resp.json()) as {
+                chart?: {
+                  result?: {
+                    meta?: {
+                      regularMarketPrice?: number;
+                      chartPreviousClose?: number;
+                      previousClose?: number;
+                      regularMarketTime?: number;
+                    };
+                  }[];
+                };
+              };
+              const meta = json.chart?.result?.[0]?.meta;
+              const price = Number(meta?.regularMarketPrice);
+              const prev = Number(meta?.chartPreviousClose ?? meta?.previousClose);
+              if (Number.isFinite(price) && price > 500) {
+                const chg = Number.isFinite(prev) && prev > 0 ? Number((price - prev).toFixed(2)) : 0;
+                const pct = Number.isFinite(prev) && prev > 0 ? Number(((chg / prev) * 100).toFixed(2)) : 0;
+                vnIndexCache = {
+                  value: Number(price.toFixed(2)),
+                  change: chg,
+                  changePercent: pct,
+                  updatedAt: meta?.regularMarketTime
+                    ? new Date(meta.regularMarketTime * 1000).toISOString()
+                    : new Date().toISOString(),
+                  ts: Date.now(),
+                };
+                vnIndex = vnIndexCache;
+                return;
+              }
+            }
+          } catch {
+            // Fall through to CafeF VN-Index
+          }
+
+          // Failover: CafeF live VN-Index history API
+          try {
+            const resp = await fetch(
+              'https://cafef.vn/du-lieu/Ajax/PageNew/DataHistory/PriceHistory.ashx?Symbol=VNINDEX&StartDate=&EndDate=&PageIndex=1&PageSize=2',
+              {
+                headers: { 'User-Agent': 'Mozilla/5.0' },
+                signal: AbortSignal.timeout(2800),
+              }
+            );
+            if (resp.ok) {
+              const json = (await resp.json()) as {
+                Data?: { ClosePriceIndex?: number; ChgIndex?: number; PctIndex?: number; DateIndex?: string };
+              };
+              const price = Number(json.Data?.ClosePriceIndex);
+              if (Number.isFinite(price) && price > 500) {
+                vnIndexCache = {
+                  value: Number(price.toFixed(2)),
+                  change: Number((Number(json.Data?.ChgIndex) || 0).toFixed(2)),
+                  changePercent: Number((Number(json.Data?.PctIndex) || 0).toFixed(2)),
+                  updatedAt: json.Data?.DateIndex || new Date().toISOString(),
+                  ts: Date.now(),
+                };
+                vnIndex = vnIndexCache;
+              }
+            }
+          } catch {
+            // Keep previous vnIndexCache if available
+          }
+        })()
+      );
+    }
+
+    if (!gold) {
+      tasks.push(
+        (async () => {
+          try {
+            const resp = await fetch('https://api.gold-api.com/price/XAU', {
+              headers: { 'User-Agent': 'Mozilla/5.0' },
+              signal: AbortSignal.timeout(2600),
+            });
+            if (resp.ok) {
+              const json = (await resp.json()) as { price?: number; updatedAt?: string };
+              const price = Number(json.price);
+              if (Number.isFinite(price) && price > 1000) {
+                goldCache = {
+                  usdPerOz: Number(price.toFixed(1)),
+                  updatedAt: json.updatedAt || new Date().toISOString(),
+                  ts: Date.now(),
+                };
+                gold = goldCache;
+              }
+            }
+          } catch {
+            // Keep previous goldCache if available
+          }
+        })()
+      );
+    }
+
     await Promise.allSettled(tasks);
 
+    const activeFx = fx || fxCache;
+    const activeVnIndex = vnIndex || vnIndexCache;
+    const activeGold = gold || goldCache;
+    const vndPerTaelEstimate =
+      activeGold && activeFx
+        ? Number(((activeGold.usdPerOz * 1.20565 * activeFx.usdVnd) / 1_000_000).toFixed(2))
+        : null;
+
+    res.setHeader('Cache-Control', 'public, max-age=120, s-maxage=300, stale-while-revalidate=900');
     return res.json({
       city: { id: city.id, nameVi: city.nameVi, nameEn: city.nameEn },
       cities: Object.values(VN_CITIES).map((c) => ({ id: c.id, nameVi: c.nameVi, nameEn: c.nameEn })),
       weather,
-      fx: fx ? { usdVnd: fx.usdVnd, eurVnd: fx.eurVnd, updatedAt: fx.updatedAt } : null,
+      fx: activeFx ? { usdVnd: activeFx.usdVnd, eurVnd: activeFx.eurVnd, updatedAt: activeFx.updatedAt } : null,
+      vnIndex: activeVnIndex
+        ? {
+            value: activeVnIndex.value,
+            change: activeVnIndex.change,
+            changePercent: activeVnIndex.changePercent,
+            updatedAt: activeVnIndex.updatedAt,
+          }
+        : null,
+      gold: activeGold
+        ? {
+            usdPerOz: activeGold.usdPerOz,
+            vndPerTaelMil: vndPerTaelEstimate,
+            updatedAt: activeGold.updatedAt,
+          }
+        : null,
       updatedAt: new Date().toISOString(),
     });
   });
 
-  // 1. Live Vietnamese RSS Aggregator Endpoint
+  // 1. Live Vietnamese RSS Aggregator Endpoint (Edge CDN cached for sub-100ms global response)
   router.get('/news/live', async (req, res) => {
     try {
       const force = req.query.force === '1' || req.query.force === 'true';
+      if (!force) {
+        res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
+      } else {
+        res.setHeader('Cache-Control', 'no-store');
+      }
       const isFresh = cachedArticles.length > 0 && Date.now() - lastFetchedAt < CACHE_TTL_MS;
       if (!force && isFresh) {
         return res.json({
@@ -1382,12 +1982,294 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     }
   });
 
-  // 6. Full-Article Vietnamese -> English Paragraph Translation (Gemini Free -> Groq/OpenRouter Free -> Google Translate Free)
+  // 5b. SSRF-Safe Newspaper Image Proxy (bypasses strict Referer/hotlink blocks on Vietnamese press CDNs)
+  const ALLOWED_IMAGE_CDN_SUFFIXES = [
+    'vnecdn.net',
+    'vnexpress.net',
+    'tuoitre.vn',
+    'tuoitrecdn.com',
+    'thanhnien.vn',
+    'thanhnien.com.vn',
+    'dantri.com.vn',
+    'vietnamnet.vn',
+    'vnncdn.net',
+    'mediacdn.vn',
+    'cafef.vn',
+    'cafefcdn.com',
+    'cafebiz.vn',
+    'cafebizcdn.com',
+    'vneconomy.vn',
+    'nhipcaudautu.vn',
+    'baodautu.vn',
+    'suckhoedoisong.vn',
+    'vietstock.vn',
+    '24hmoney.vn',
+    'tinnhanhchungkhoan.vn',
+    'zdn.vn',
+    'znews.vn',
+    'zingnews.vn',
+    'kenh14cdn.com',
+    'sohacdn.com',
+    'genkcdn.vn',
+    'laodong.vn',
+    'nhandan.vn',
+    'tienphong.vn',
+    'vtcnews.vn',
+    'nguoiduatin.vn',
+    'plo.vn',
+    'sggp.org.vn',
+    'nld.com.vn',
+    'vietnamplus.vn',
+    'baochinhphu.vn',
+    'baotintuc.vn',
+    'wp.com',
+    'cloudfront.net',
+    'akamaized.net',
+  ];
+
+  const isAllowedImageProxyUrl = (rawUrl: string): URL | null => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+      if (parsed.username || parsed.password) return null;
+      if (parsed.port && parsed.port !== '80' && parsed.port !== '443') return null;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        !host ||
+        host === 'localhost' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ||
+        host.includes(':')
+      ) {
+        return null;
+      }
+      const allowed = ALLOWED_IMAGE_CDN_SUFFIXES.some(
+        (suffix) => host === suffix || host.endsWith(`.${suffix}`)
+      );
+      return allowed ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const resolvePressReferer = (parsed: URL): string => {
+    const host = parsed.hostname.toLowerCase();
+    if (host.endsWith('vnecdn.net')) return 'https://vnexpress.net/';
+    if (host.endsWith('vnncdn.net')) return 'https://vietnamnet.vn/';
+    if (host.endsWith('cafefcdn.com')) return 'https://cafef.vn/';
+    if (host.endsWith('cafebizcdn.com')) return 'https://cafebiz.vn/';
+    if (host.endsWith('mediacdn.vn')) return 'https://suckhoedoisong.vn/';
+    if (host.endsWith('dantri.com.vn')) return 'https://dantri.com.vn/';
+    if (host.endsWith('tuoitre.vn') || host.endsWith('tuoitrecdn.com')) return 'https://tuoitre.vn/';
+    if (host.endsWith('thanhnien.vn') || host.endsWith('thanhnien.com.vn')) return 'https://thanhnien.vn/';
+    return `${parsed.origin}/`;
+  };
+
+  router.get('/news/image-proxy', async (req, res) => {
+    const rawUrl = String(req.query.url || '').trim();
+    if (!rawUrl || rawUrl.length > 1200) {
+      return res.status(400).json({ error: 'Invalid image URL' });
+    }
+
+    let currentUrl = isAllowedImageProxyUrl(rawUrl);
+    if (!currentUrl) {
+      return res.status(403).json({ error: 'Image host not allowed' });
+    }
+
+    try {
+      let upstream: Response | null = null;
+      for (let hop = 0; hop < 3; hop += 1) {
+        const resp = await fetch(currentUrl.toString(), {
+          redirect: 'manual',
+          signal: AbortSignal.timeout(8000),
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Accept: 'image/avif,image/webp,image/apng,image/jpeg,image/png,*/*;q=0.8',
+            Referer: resolvePressReferer(currentUrl),
+          },
+        });
+        if (resp.status >= 300 && resp.status < 400) {
+          const location = resp.headers.get('location');
+          if (!location) break;
+          const nextParsed = isAllowedImageProxyUrl(new URL(location, currentUrl).toString());
+          if (!nextParsed) {
+            return res.status(403).json({ error: 'Redirect image host not allowed' });
+          }
+          currentUrl = nextParsed;
+          continue;
+        }
+        upstream = resp;
+        break;
+      }
+
+      if (!upstream || !upstream.ok) {
+        return res.status(502).json({ error: 'Upstream image unavailable' });
+      }
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+      if (!contentType.startsWith('image/') || contentType === 'image/svg+xml') {
+        return res.status(415).json({ error: 'Unsupported media type' });
+      }
+
+      const contentLenHeader = Number(upstream.headers.get('content-length') || '0');
+      if (Number.isFinite(contentLenHeader) && contentLenHeader > 6 * 1024 * 1024) {
+        return res.status(413).json({ error: 'Image too large' });
+      }
+
+      const buffer = Buffer.from(await upstream.arrayBuffer());
+      if (buffer.byteLength === 0 || buffer.byteLength > 6 * 1024 * 1024) {
+        return res.status(413).json({ error: 'Invalid image payload size' });
+      }
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'");
+      return res.send(buffer);
+    } catch {
+      return res.status(502).json({ error: 'Failed to fetch upstream image' });
+    }
+  });
+
+  // 6a. Ultra-Fast Batch Headline & Summary VI -> EN Translation (translates front page in ~250-450ms)
+  router.post('/ai/translate-headlines', async (req, res) => {
+    const rawItems = Array.isArray(req.body?.articles) ? req.body.articles.slice(0, 24) : [];
+    if (rawItems.length === 0) {
+      return res.status(400).json({ error: 'Danh sách tiêu đề cần dịch đang trống.' });
+    }
+
+    const items: { id: string; titleVi: string; summaryVi: string }[] = rawItems.map(
+      (a: Record<string, unknown>) => ({
+        id: String(a.id || '').slice(0, 120),
+        titleVi: String(a.titleVi || '').trim().slice(0, 240),
+        summaryVi: String(a.summaryVi || '').trim().slice(0, 360),
+      })
+    );
+
+    const resolved = new Map<string, { titleEn: string; summaryEn: string }>();
+    const missing: typeof items = [];
+
+    for (const item of items) {
+      const cacheKey = `${item.id}:${item.titleVi.slice(0, 48)}`;
+      const hit = headlineTranslationCache.get(cacheKey);
+      if (hit) {
+        resolved.set(item.id, hit);
+      } else if (item.titleVi) {
+        missing.push(item);
+      }
+    }
+
+    let engine = 'cache';
+    if (missing.length > 0) {
+      // Tier 1 (Turbo): Parallel chunked Google Translate (~250-450ms for 20 articles!)
+      const flatInputs: string[] = [];
+      for (const m of missing) {
+        flatInputs.push(m.titleVi);
+        flatInputs.push(m.summaryVi || m.titleVi);
+      }
+      const batchTranslated = await tryBatchGoogleTranslate(flatInputs, 'vi', 'en');
+      const gtOk = batchTranslated.some(Boolean);
+
+      if (gtOk) {
+        engine = 'turbo-translate';
+        missing.forEach((m, idx) => {
+          const titleEn = batchTranslated[idx * 2] || m.titleVi;
+          const summaryEn = batchTranslated[idx * 2 + 1] || m.summaryVi || titleEn;
+          const entry = { titleEn, summaryEn };
+          resolved.set(m.id, entry);
+          if (headlineTranslationCache.size >= 500) {
+            const firstKey = headlineTranslationCache.keys().next().value;
+            if (firstKey) headlineTranslationCache.delete(firstKey);
+          }
+          headlineTranslationCache.set(`${m.id}:${m.titleVi.slice(0, 48)}`, entry);
+        });
+      } else if (process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY) {
+        // Tier 2: Fast Groq 8B Instant / OpenRouter
+        const freeLlm = await callFreeLlmJson<{ translations?: { id: string; titleEn: string; summaryEn: string }[] }>(
+          'Translate Vietnamese news headlines and summaries to crisp journalistic English. Return JSON {"translations":[{"id","titleEn","summaryEn"}]}.',
+          JSON.stringify(missing),
+          { fast: true }
+        );
+        if (freeLlm?.data?.translations?.length) {
+          engine = freeLlm.engine;
+          for (const tr of freeLlm.data.translations) {
+            const src = missing.find((m) => m.id === tr.id);
+            if (!src) continue;
+            const entry = {
+              titleEn: String(tr.titleEn || src.titleVi),
+              summaryEn: String(tr.summaryEn || src.summaryVi),
+            };
+            resolved.set(src.id, entry);
+            headlineTranslationCache.set(`${src.id}:${src.titleVi.slice(0, 48)}`, entry);
+          }
+        }
+      } else if (process.env.GEMINI_API_KEY) {
+        try {
+          const interaction = await getAiClient().interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            store: false,
+            system_instruction:
+              'Translate each Vietnamese news item into concise journalistic English titleEn and summaryEn. Return JSON array matching ids.',
+            input: JSON.stringify(missing),
+            generation_config: { thinking_level: 'minimal' },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    titleEn: { type: 'string' },
+                    summaryEn: { type: 'string' },
+                  },
+                  required: ['id', 'titleEn', 'summaryEn'],
+                },
+              },
+            },
+          });
+          const parsed = JSON.parse(interaction.output_text?.trim() || '[]') as {
+            id: string;
+            titleEn: string;
+            summaryEn: string;
+          }[];
+          engine = 'gemini-free';
+          for (const tr of parsed) {
+            const src = missing.find((m) => m.id === tr.id);
+            if (!src) continue;
+            const entry = {
+              titleEn: String(tr.titleEn || src.titleVi),
+              summaryEn: String(tr.summaryEn || src.summaryVi),
+            };
+            resolved.set(src.id, entry);
+            headlineTranslationCache.set(`${src.id}:${src.titleVi.slice(0, 48)}`, entry);
+          }
+        } catch {
+          // Graceful fallback below
+        }
+      }
+    }
+
+    const translations = items
+      .map((item) => {
+        const hit = resolved.get(item.id);
+        return hit ? { id: item.id, ...hit } : null;
+      })
+      .filter(Boolean);
+
+    return res.json({ translations, engine });
+  });
+
+  // 6b. Turbo Full-Article Vietnamese -> English Paragraph Translation (Parallel Batch ~350ms -> Gemini/Groq failover)
   router.post('/ai/translate-article', async (req, res) => {
     const articleId = String(req.body?.id || '').slice(0, 120);
     const titleVi = String(req.body?.titleVi || '').trim().slice(0, 300);
     const summaryVi = String(req.body?.summaryVi || '').trim().slice(0, 1400);
     const contentVi = String(req.body?.contentVi || '').trim().slice(0, 18000);
+    const preferAiPolish = req.body?.mode === 'ai';
 
     if (!titleVi || !contentVi) {
       return res.status(400).json({ error: 'Thiếu tiêu đề hoặc nội dung tiếng Việt để dịch toàn bài.' });
@@ -1399,19 +2281,48 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       .filter(Boolean)
       .slice(0, 28);
 
-    const cacheKey = `${articleId}:${paragraphsVi.length}:${contentVi.length}:${titleVi.slice(0, 40)}`;
+    const cacheKey = `${articleId}:${paragraphsVi.length}:${contentVi.length}:${titleVi.slice(0, 40)}:${preferAiPolish ? 'ai' : 'turbo'}`;
     const cached = fullTranslationCache.get(cacheKey);
     if (cached) {
       return res.json({ ...cached, cached: true });
     }
 
-    const BATCH_SIZE = 6;
+    const saveFullCache = (val: { titleEn: string; summaryEn: string; paragraphsEn: string[]; contentEn: string }) => {
+      if (fullTranslationCache.size >= 120) {
+        const firstKey = fullTranslationCache.keys().next().value;
+        if (firstKey) fullTranslationCache.delete(firstKey);
+      }
+      fullTranslationCache.set(cacheKey, val);
+    };
+
+    // Tier 1 (Turbo Default): Ultra-Fast Parallel Chunked Google Translate (~300-550ms for full 15-paragraph article!)
+    if (!preferAiPolish) {
+      const batchInput = [titleVi, summaryVi || titleVi, ...paragraphsVi];
+      const batchOut = await tryBatchGoogleTranslate(batchInput, 'vi', 'en');
+      const gtTitle = batchOut[0];
+      const gtSummary = batchOut[1];
+      const gtParas = batchOut.slice(2);
+
+      if (gtTitle && gtParas.some(Boolean)) {
+        const translatedParagraphs = paragraphsVi.map((p, idx) => gtParas[idx] || p);
+        const result = {
+          titleEn: gtTitle,
+          summaryEn: summaryVi ? gtSummary || summaryVi : '',
+          paragraphsEn: translatedParagraphs,
+          contentEn: translatedParagraphs.join('\n\n'),
+        };
+        saveFullCache(result);
+        return res.json({ ...result, engine: 'turbo-translate', cached: false });
+      }
+    }
+
+    const BATCH_SIZE = 8;
     const chunks: string[][] = [];
     for (let i = 0; i < paragraphsVi.length; i += BATCH_SIZE) {
       chunks.push(paragraphsVi.slice(i, i + BATCH_SIZE));
     }
 
-    // Tier 1: Gemini Free Tier (parallel 6-paragraph chunks)
+    // Tier 2: Gemini Flash Lite (parallel 8-paragraph chunks with minimal thinking)
     if (process.env.GEMINI_API_KEY) {
       try {
         const [firstRes, ...restRes] = await Promise.all([
@@ -1487,24 +2398,26 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
           paragraphsEn: translatedParagraphs.length > 0 ? translatedParagraphs : paragraphsVi,
           contentEn: (translatedParagraphs.length > 0 ? translatedParagraphs : paragraphsVi).join('\n\n'),
         };
-        fullTranslationCache.set(cacheKey, result);
+        saveFullCache(result);
         return res.json({ ...result, engine: 'gemini-free', cached: false });
       } catch {
-        // Fall through to Groq / OpenRouter Free / Google Translate Free
+        // Fall through to Groq 8B Instant / OpenRouter / Google Translate
       }
     }
 
-    // Tier 2: Groq Free / OpenRouter Free (parallel 6-paragraph chunks)
+    // Tier 3: Groq 8B Instant / OpenRouter Free (parallel chunks)
     if (process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY) {
       const [firstFree, ...restFree] = await Promise.all([
         callFreeLlmJson<{ titleEn?: string; summaryEn?: string; paragraphsEn?: string[] }>(
           'Vietnamese-to-English newsroom translator. Return JSON {"titleEn","summaryEn","paragraphsEn":[same exact length 1-to-1 as paragraphsVi]}.',
-          JSON.stringify({ titleVi, summaryVi, paragraphsVi: chunks[0] || [] })
+          JSON.stringify({ titleVi, summaryVi, paragraphsVi: chunks[0] || [] }),
+          { fast: true }
         ),
         ...chunks.slice(1).map((batch) =>
           callFreeLlmJson<{ paragraphsEn?: string[] }>(
             'Vietnamese-to-English newsroom translator. Return JSON {"paragraphsEn":[same exact length 1-to-1 as paragraphsVi]}.',
-            JSON.stringify({ paragraphsVi: batch })
+            JSON.stringify({ paragraphsVi: batch }),
+            { fast: true }
           )
         ),
       ]);
@@ -1519,28 +2432,28 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
           paragraphsEn: translatedParagraphs,
           contentEn: translatedParagraphs.join('\n\n'),
         };
-        fullTranslationCache.set(cacheKey, result);
+        saveFullCache(result);
         return res.json({ ...result, engine: firstFree.engine, cached: false });
       }
     }
 
-    // Tier 3: Zero-Key Google Translate Free (works on fresh Vercel IPs, 1-to-1 paragraphs)
-    const [gtTitle, gtSummary, ...gtParas] = await Promise.all([
-      tryFreeGoogleTranslate(titleVi, 'vi', 'en'),
-      summaryVi ? tryFreeGoogleTranslate(summaryVi, 'vi', 'en') : Promise.resolve(''),
-      ...paragraphsVi.map((p) => tryFreeGoogleTranslate(p, 'vi', 'en')),
-    ]);
-
-    if (gtTitle && gtParas.some(Boolean)) {
-      const translatedParagraphs = paragraphsVi.map((p, idx) => gtParas[idx] || p);
-      const result = {
-        titleEn: gtTitle,
-        summaryEn: gtSummary || summaryVi,
-        paragraphsEn: translatedParagraphs,
-        contentEn: translatedParagraphs.join('\n\n'),
-      };
-      fullTranslationCache.set(cacheKey, result);
-      return res.json({ ...result, engine: 'google-translate-free', cached: false });
+    // Fallback if preferAiPolish failed and turbo wasn't tried yet
+    if (preferAiPolish) {
+      const batchOut = await tryBatchGoogleTranslate([titleVi, summaryVi || titleVi, ...paragraphsVi], 'vi', 'en');
+      const gtTitle = batchOut[0];
+      const gtSummary = batchOut[1];
+      const gtParas = batchOut.slice(2);
+      if (gtTitle && gtParas.some(Boolean)) {
+        const translatedParagraphs = paragraphsVi.map((p, idx) => gtParas[idx] || p);
+        const result = {
+          titleEn: gtTitle,
+          summaryEn: summaryVi ? gtSummary || summaryVi : '',
+          paragraphsEn: translatedParagraphs,
+          contentEn: translatedParagraphs.join('\n\n'),
+        };
+        saveFullCache(result);
+        return res.json({ ...result, engine: 'turbo-translate', cached: false });
+      }
     }
 
     return res.status(503).json({
@@ -1549,7 +2462,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     });
   });
 
-  // 7. Authentic Google Vietnamese/English TTS (Gemini Free TTS -> Zero-Key Google Translate TTS MP3!)
+  // 7. Ultra-Fast Google Vietnamese/English TTS (~140ms Google TTS MP3 primary -> fast-timeout Gemini TTS failover)
   router.post('/ai/tts', async (req, res) => {
     const rawText = String(req.body?.text || '').replace(/\s+/g, ' ').trim().slice(0, 1400);
     if (!rawText) {
@@ -1564,54 +2477,20 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       return res.json({ ...cached, cached: true });
     }
 
-    // Tier 1: Gemini Free TTS (if GEMINI_API_KEY configured)
-    if (process.env.GEMINI_API_KEY) {
-      try {
-        const interaction = await getAudioAiClient().interactions.create({
-          model: 'gemini-3.8-flash-lite-tts',
-          input: [
-            {
-              type: 'text',
-              text: rawText,
-              annotations: [
-                {
-                  type: 'speech_metadata',
-                  style:
-                    language === 'vi-VN'
-                      ? 'Phát thanh viên thời sự Việt Nam chuyên nghiệp, giọng đọc chuẩn, rõ ràng, tự nhiên và ấm áp'
-                      : 'Clear, articulate, professional news anchor',
-                },
-              ],
-            },
-          ],
-          response_format: { type: 'audio' },
-          generation_config: {
-            speech_config: [{ language, voice: 'Kore' }],
-          },
-          store: false,
-        });
-
-        const audio = interaction.output_audio;
-        if (audio?.data) {
-          const payload = {
-            audioBase64: audio.data,
-            mimeType: audio.mime_type || 'audio/wav',
-            language,
-            engine: 'google-gemini-tts',
-          };
-          if (ttsAudioCache.size >= 24) {
-            const firstKey = ttsAudioCache.keys().next().value;
-            if (firstKey) ttsAudioCache.delete(firstKey);
-          }
-          ttsAudioCache.set(cacheKey, payload);
-          return res.json({ ...payload, cached: false });
-        }
-      } catch {
-        // Fall through seamlessly to Zero-Key Authentic Google TTS MP3
+    const saveTtsCache = (payload: {
+      audioBase64: string;
+      mimeType: string;
+      language: 'vi-VN' | 'en-US';
+      engine: string;
+    }) => {
+      if (ttsAudioCache.size >= 60) {
+        const firstKey = ttsAudioCache.keys().next().value;
+        if (firstKey) ttsAudioCache.delete(firstKey);
       }
-    }
+      ttsAudioCache.set(cacheKey, payload);
+    };
 
-    // Tier 2: Zero-Key Authentic Google Tiếng Việt / English MP3 (100% Free, ~130ms, works on iOS/Android/Desktop!)
+    // Tier 1 (Turbo Default): Zero-Key Authentic Google Tiếng Việt / English MP3 (~140-260ms, works on iOS/Android/Desktop!)
     const mp3Base64 = await fetchFreeGoogleTtsMp3(rawText, language);
     if (mp3Base64) {
       const payload = {
@@ -1620,12 +2499,54 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
         language,
         engine: 'google-tts-free',
       };
-      if (ttsAudioCache.size >= 24) {
-        const firstKey = ttsAudioCache.keys().next().value;
-        if (firstKey) ttsAudioCache.delete(firstKey);
-      }
-      ttsAudioCache.set(cacheKey, payload);
+      saveTtsCache(payload);
       return res.json({ ...payload, cached: false });
+    }
+
+    // Tier 2 (Failover with strict 4.5s timeout so audio NEVER hangs for 30s!)
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const interaction = await Promise.race([
+          getAudioAiClient().interactions.create({
+            model: 'gemini-3.8-flash-lite-tts',
+            input: [
+              {
+                type: 'text',
+                text: rawText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style:
+                      language === 'vi-VN'
+                        ? 'Phát thanh viên thời sự Việt Nam chuyên nghiệp, giọng đọc chuẩn, rõ ràng, tự nhiên và ấm áp'
+                        : 'Clear, articulate, professional news anchor',
+                  },
+                ],
+              },
+            ],
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [{ language, voice: 'Kore' }],
+            },
+            store: false,
+          }),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
+        ]);
+
+        const audio = interaction?.output_audio;
+        if (audio?.data) {
+          const payload = {
+            audioBase64: audio.data,
+            mimeType: audio.mime_type || 'audio/wav',
+            language,
+            engine: 'google-gemini-tts',
+          };
+          saveTtsCache(payload);
+          return res.json({ ...payload, cached: false });
+        }
+      } catch {
+        // Fall through cleanly
+      }
     }
 
     return res.status(503).json({
@@ -1917,6 +2838,161 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     counts[optionIndex] += 1;
     pollVotesStore.set(articleId, counts);
     return res.json({ articleId, counts, total: counts[0] + counts[1] + counts[2] });
+  });
+
+  // 12. Dynamic SEO Google News XML Sitemap (/sitemap.xml & /api/sitemap.xml) + RSS 2.0 Feed (/rss.xml)
+  const escapeXml = (str: string): string =>
+    String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+
+  const resolveSiteOrigin = (req: express.Request): string => {
+    const envUrl = String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    if (envUrl && /^https?:\/\//i.test(envUrl)) return envUrl;
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'tin-moi-24h.vercel.app')
+      .split(',')[0]
+      .trim();
+    if (host.includes('localhost') || host.startsWith('127.') || host.startsWith('0.0.0.0')) {
+      return 'https://tin-moi-24h.vercel.app';
+    }
+    return `${proto}://${host}`;
+  };
+
+  const SEO_CATEGORIES = [
+    'thoi-su',
+    'the-gioi',
+    'kinh-doanh',
+    'cong-nghe',
+    'the-thao',
+    'giai-tri',
+    'suc-khoe',
+    'giao-duc',
+    'du-lich',
+    'bat-dong-san',
+    'xe',
+    'doi-song',
+  ];
+
+  const handleSitemapXml = async (req: express.Request, res: express.Response) => {
+    try {
+      const origin = resolveSiteOrigin(req);
+      const live = await fetchLiveVietnameseFeeds();
+      const nowIso = new Date().toISOString();
+      const items = (live.articles || []).slice(0, 60);
+
+      const categoryEntries = SEO_CATEGORIES.map(
+        (cat) => `  <url>
+    <loc>${escapeXml(`${origin}/?category=${cat}`)}</loc>
+    <lastmod>${nowIso}</lastmod>
+    <changefreq>hourly</changefreq>
+    <priority>0.85</priority>
+  </url>`
+      ).join('\n');
+
+      const articleEntries = items
+        .map((a) => {
+          const pubDate = a.publishedAt || nowIso;
+          const loc = `${origin}/?article=${encodeURIComponent(a.id)}`;
+          const imgTag =
+            a.imageUrl && /^https?:\/\//i.test(a.imageUrl)
+              ? `\n    <image:image><image:loc>${escapeXml(a.imageUrl)}</image:loc><image:title>${escapeXml(a.titleVi.slice(0, 140))}</image:title></image:image>`
+              : '';
+          return `  <url>
+    <loc>${escapeXml(loc)}</loc>
+    <lastmod>${escapeXml(pubDate)}</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.75</priority>
+    <news:news>
+      <news:publication>
+        <news:name>TinMới24</news:name>
+        <news:language>vi</news:language>
+      </news:publication>
+      <news:publication_date>${escapeXml(pubDate)}</news:publication_date>
+      <news:title>${escapeXml(a.titleVi.slice(0, 180))}</news:title>
+    </news:news>${imgTag}
+  </url>`;
+        })
+        .join('\n');
+
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>${escapeXml(`${origin}/`)}</loc>
+    <lastmod>${nowIso}</lastmod>
+    <changefreq>always</changefreq>
+    <priority>1.0</priority>
+  </url>
+${categoryEntries}
+${articleEntries}
+</urlset>`;
+
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800');
+      return res.send(xml);
+    } catch {
+      return res.status(500).type('text/plain').send('Sitemap temporarily unavailable');
+    }
+  };
+
+  const handleRssXml = async (req: express.Request, res: express.Response) => {
+    try {
+      const origin = resolveSiteOrigin(req);
+      const live = await fetchLiveVietnameseFeeds();
+      const items = (live.articles || []).slice(0, 30);
+      const rssItems = items
+        .map((a) => {
+          const link = `${origin}/?article=${encodeURIComponent(a.id)}`;
+          const pubRfc = new Date(a.publishedAt || Date.now()).toUTCString();
+          return `    <item>
+      <title>${escapeXml(a.titleVi)}</title>
+      <link>${escapeXml(link)}</link>
+      <guid isPermaLink="true">${escapeXml(link)}</guid>
+      <pubDate>${escapeXml(pubRfc)}</pubDate>
+      <category>${escapeXml(a.category)}</category>
+      <source url="${escapeXml(a.sourceUrl || origin)}">${escapeXml(a.sourceName)}</source>
+      <description>${escapeXml(a.summaryVi || a.titleVi)}</description>
+    </item>`;
+        })
+        .join('\n');
+
+      const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>TinMới24 — Báo Tổng Hợp AI Việt Nam</title>
+    <link>${escapeXml(`${origin}/`)}</link>
+    <atom:link href="${escapeXml(`${origin}/rss.xml`)}" rel="self" type="application/rss+xml" />
+    <description>Tin nóng cập nhật tự động 24/7 từ các báo uy tín hàng đầu Việt Nam tích hợp AI tóm tắt &amp; song ngữ VI/EN.</description>
+    <language>vi-vn</language>
+    <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
+${rssItems}
+  </channel>
+</rss>`;
+
+      res.setHeader('Content-Type', 'application/rss+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800');
+      return res.send(rssXml);
+    } catch {
+      return res.status(500).type('text/plain').send('RSS feed temporarily unavailable');
+    }
+  };
+
+  router.get('/sitemap.xml', (req, res) => {
+    void handleSitemapXml(req, res);
+  });
+  router.get('/rss.xml', (req, res) => {
+    void handleRssXml(req, res);
+  });
+  app.get('/sitemap.xml', (req, res) => {
+    void handleSitemapXml(req, res);
+  });
+  app.get('/rss.xml', (req, res) => {
+    void handleRssXml(req, res);
   });
 
   app.use('/api', router);

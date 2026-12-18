@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Cloud, CloudRain, Headphones, Sun } from 'lucide-react';
+import { Cloud, CloudRain, Headphones, Sun, TrendingDown, TrendingUp } from 'lucide-react';
 import { Lang } from '../types';
 import { formatVietnamSolarAndLunar } from '../lib/vietnameseLunar';
 
@@ -8,6 +8,17 @@ interface DailyUtilitiesPayload {
   cities: { id: string; nameVi: string; nameEn: string }[];
   weather: { tempC: number; humidity: number; weatherCode: number; windKmh: number } | null;
   fx: { usdVnd: number; eurVnd: number; updatedAt: string } | null;
+  vnIndex?: {
+    value: number;
+    change: number;
+    changePercent: number;
+    updatedAt: string;
+  } | null;
+  gold?: {
+    usdPerOz: number;
+    vndPerTaelMil: number | null;
+    updatedAt: string;
+  } | null;
 }
 
 const DEFAULT_CITIES = [
@@ -81,17 +92,20 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
 
   const cities = data?.cities && data.cities.length > 0 ? data.cities : DEFAULT_CITIES;
   const weatherMeta = data?.weather ? describeWeatherCode(data.weather.weatherCode, lang) : null;
+  const vnIndex = data?.vnIndex ?? null;
+  const gold = data?.gold ?? null;
+  const vnUp = (vnIndex?.change ?? 0) >= 0;
 
   return (
-    <div className="border-b border-stone-200 dark:border-stone-800 bg-[#F4F1EA] dark:bg-stone-900/80">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 sm:py-2 flex flex-nowrap items-center justify-between gap-4 overflow-x-auto no-scrollbar text-[11px] sm:text-xs text-stone-600 dark:text-stone-300">
-        {/* Left: Solar + Vietnamese Lunar Date · Live Weather · Live USD/EUR FX */}
+    <div className="border-b border-stone-200/90 dark:border-stone-800/80 bg-[#F4F1EA] dark:bg-[#13110F]">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 sm:py-2 flex flex-nowrap items-center justify-between gap-3 overflow-x-auto no-scrollbar text-[11px] sm:text-xs text-stone-600 dark:text-stone-300">
+        {/* Left: Solar + Lunar · Weather · Live VN-Index · Live Gold · Live USD/EUR */}
         <div className="flex flex-nowrap items-center gap-x-2.5 sm:gap-x-3 shrink-0">
           <span className="font-medium text-stone-800 dark:text-stone-100 whitespace-nowrap">
             {dateInfo.solarLabel}
           </span>
-          <span aria-hidden="true" className="text-stone-400">·</span>
-          <span className="text-stone-600 dark:text-stone-400 whitespace-nowrap">
+          <span aria-hidden="true" className="hidden sm:inline text-stone-400">·</span>
+          <span className="hidden sm:inline text-stone-600 dark:text-stone-400 whitespace-nowrap">
             {dateInfo.lunarLabel}
           </span>
 
@@ -121,20 +135,77 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
                   <Cloud className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400" />
                 )}
                 <strong className="font-mono font-medium">{data.weather.tempC}°C</strong>
-                <span className="hidden md:inline text-stone-500 dark:text-stone-400">{weatherMeta.label}</span>
+                <span className="hidden xl:inline text-stone-500 dark:text-stone-400">{weatherMeta.label}</span>
               </span>
             )}
           </div>
 
+          {/* Live HOSE VN-Index */}
+          {vnIndex && (
+            <>
+              <span aria-hidden="true" className="text-stone-400">·</span>
+              <span
+                title={`HOSE VN-Index: ${vnIndex.value.toLocaleString('en-US', { minimumFractionDigits: 2 })} (${vnUp ? '+' : ''}${vnIndex.change.toFixed(2)} / ${vnUp ? '+' : ''}${vnIndex.changePercent.toFixed(2)}%)`}
+                className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px] whitespace-nowrap"
+              >
+                <span className="font-sans font-semibold text-stone-700 dark:text-stone-300">VN-Index</span>
+                <strong className="text-stone-900 dark:text-stone-100">
+                  {vnIndex.value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </strong>
+                <span
+                  className={`inline-flex items-center gap-0.5 font-semibold ${
+                    vnUp ? 'text-emerald-700 dark:text-emerald-400' : 'text-[#B91C1C] dark:text-[#F87171]'
+                  }`}
+                >
+                  {vnUp ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                  <span>
+                    {vnUp ? '+' : ''}
+                    {vnIndex.changePercent.toFixed(2)}%
+                  </span>
+                </span>
+              </span>
+            </>
+          )}
+
+          {/* Live Gold (XAU Spot + Estimated VND/tael) */}
+          {gold && (
+            <>
+              <span aria-hidden="true" className="text-stone-400">·</span>
+              <span
+                title={
+                  lang === 'vi'
+                    ? `Vàng thế giới XAU: $${gold.usdPerOz.toLocaleString('en-US')}/oz${gold.vndPerTaelMil ? ` (~${gold.vndPerTaelMil} triệu VND/lượng quy đổi)` : ''}`
+                    : `Gold Spot XAU: $${gold.usdPerOz.toLocaleString('en-US')}/oz`
+                }
+                className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px] whitespace-nowrap text-stone-600 dark:text-stone-400"
+              >
+                <span className="font-sans font-semibold text-amber-800 dark:text-amber-400">
+                  {lang === 'vi' ? 'Vàng' : 'Gold'}
+                </span>
+                <strong className="text-stone-900 dark:text-stone-100">
+                  {lang === 'vi' && gold.vndPerTaelMil
+                    ? `~${gold.vndPerTaelMil.toFixed(1)}tr`
+                    : `$${Math.round(gold.usdPerOz).toLocaleString('en-US')}`}
+                </strong>
+                <span className="hidden xl:inline text-stone-500 dark:text-stone-400">
+                  {lang === 'vi' && gold.vndPerTaelMil
+                    ? `($${Math.round(gold.usdPerOz).toLocaleString('en-US')}/oz)`
+                    : '/oz'}
+                </span>
+              </span>
+            </>
+          )}
+
+          {/* Live USD / EUR */}
           {data?.fx && (
             <>
               <span aria-hidden="true" className="hidden lg:inline text-stone-400">·</span>
-              <span className="hidden lg:inline-flex items-center gap-2 font-mono tabular-nums text-[11px] text-stone-600 dark:text-stone-400 whitespace-nowrap">
+              <span className="hidden lg:inline-flex items-center gap-1.5 font-mono tabular-nums text-[11px] text-stone-600 dark:text-stone-400 whitespace-nowrap">
                 <span>
                   USD <strong className="text-stone-800 dark:text-stone-200">{data.fx.usdVnd.toLocaleString('vi-VN')}₫</strong>
                 </span>
-                <span aria-hidden="true">/</span>
-                <span>
+                <span aria-hidden="true" className="hidden 2xl:inline">/</span>
+                <span className="hidden 2xl:inline">
                   EUR <strong className="text-stone-800 dark:text-stone-200">{data.fx.eurVnd.toLocaleString('vi-VN')}₫</strong>
                 </span>
               </span>
@@ -147,7 +218,7 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
           <button
             type="button"
             onClick={onOpenBriefing}
-            className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold text-red-700 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold text-[#B91C1C] dark:text-[#F87171] hover:text-[#991B1B] dark:hover:text-red-300 transition-colors whitespace-nowrap shrink-0"
           >
             <Headphones className="w-3.5 h-3.5" />
             <span>

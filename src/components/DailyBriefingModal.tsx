@@ -5,17 +5,22 @@ import {
   ChevronRight,
   Headphones,
   Loader2,
+  SlidersHorizontal,
+  Sparkles,
   Square,
   X,
 } from 'lucide-react';
 import { CATEGORIES, Lang, NewsArticle } from '../types';
 import { formatRelativeTime } from '../lib/i18n';
 import { GoogleNewsVoicePlayer } from '../lib/googleTtsPlayer';
+import { MyFeedPreferences } from '../lib/readerPreferences';
 import { EditorialImage } from './EditorialImage';
 
 interface DailyBriefingModalProps {
   articles: NewsArticle[];
   lang: Lang;
+  myFeedPrefs?: MyFeedPreferences;
+  onOpenMyFeed?: () => void;
   onClose: () => void;
   onOpenArticle: (article: NewsArticle) => void;
 }
@@ -23,23 +28,69 @@ interface DailyBriefingModalProps {
 export const DailyBriefingModal: React.FC<DailyBriefingModalProps> = ({
   articles,
   lang,
+  myFeedPrefs,
+  onOpenMyFeed,
   onClose,
   onOpenArticle,
 }) => {
-  const briefingItems = useMemo(() => articles.slice(0, 5), [articles]);
+  // Personalized Top 5 stories matched to followed categories, sources, and keywords
+  const personalItems = useMemo(() => {
+    if (!myFeedPrefs) return [];
+    const catSet = new Set(myFeedPrefs.categories || []);
+    const srcSet = new Set((myFeedPrefs.sources || []).map((s) => s.toLowerCase()));
+    const keywords = (myFeedPrefs.keywords || []).map((k) => k.trim().toLowerCase()).filter(Boolean);
+    if (catSet.size === 0 && srcSet.size === 0 && keywords.length === 0) return [];
+
+    const scored = articles
+      .map((a) => {
+        let score = 0;
+        if (catSet.has(a.category)) score += 3;
+        if (srcSet.has(a.sourceName.toLowerCase())) score += 4;
+        if (keywords.length > 0) {
+          const hay = `${a.titleVi} ${a.summaryVi} ${a.tags.join(' ')}`.toLowerCase();
+          for (const kw of keywords) {
+            if (hay.includes(kw)) score += 5;
+          }
+        }
+        return { article: a, score };
+      })
+      .filter((entry) => entry.score > 0)
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          new Date(b.article.publishedAt).getTime() - new Date(a.article.publishedAt).getTime()
+      );
+
+    return scored.slice(0, 5).map((entry) => entry.article);
+  }, [articles, myFeedPrefs]);
+
+  const breakingItems = useMemo(() => articles.slice(0, 5), [articles]);
+
+  const [mode, setMode] = useState<'personal' | 'breaking'>(() =>
+    personalItems.length >= 2 ? 'personal' : 'breaking'
+  );
+  const briefingItems = mode === 'personal' && personalItems.length > 0 ? personalItems : breakingItems;
+
   const [index, setIndex] = useState(0);
   const [voiceState, setVoiceState] = useState<'idle' | 'loading' | 'playing'>('idle');
-  const [speed, setSpeed] = useState<1 | 1.25 | 1.5>(1);
+  const [speed, setSpeed] = useState<1 | 1.25 | 1.5 | 1.75>(1);
   const playerRef = useRef<GoogleNewsVoicePlayer | null>(null);
   const speedRef = useRef<number>(1);
   speedRef.current = speed;
 
-  const current = briefingItems[index] || null;
+  const current = briefingItems[index] || briefingItems[0] || null;
 
   const stopAudio = useCallback(() => {
     playerRef.current?.stop();
     setVoiceState('idle');
   }, []);
+
+  const switchMode = (nextMode: 'personal' | 'breaking') => {
+    if (nextMode === mode) return;
+    stopAudio();
+    setMode(nextMode);
+    setIndex(0);
+  };
 
   const speakAt = useCallback(
     (startIdx: number, rate: number) => {
@@ -126,12 +177,12 @@ export const DailyBriefingModal: React.FC<DailyBriefingModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={editionLabel}
-      className="fixed inset-0 z-50 bg-stone-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+      className="tm24-fade-opacity fixed inset-0 z-[92] bg-stone-950/70 backdrop-blur-xs flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-2xl rounded-2xl border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Top Briefing Progress & Header */}
-        <div className="px-5 pt-4 pb-3 border-b border-stone-200 dark:border-stone-800">
-          <div className="grid grid-cols-5 gap-1.5 mb-3">
+      <div className="w-full max-w-2xl rounded-2xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-[#141210] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+        {/* Top Briefing Progress, Mode Switcher & Audio Controls */}
+        <div className="px-5 pt-4 pb-3 border-b border-stone-200 dark:border-stone-800 space-y-2.5">
+          <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${briefingItems.length}, minmax(0, 1fr))` }}>
             {briefingItems.map((item, i) => (
               <button
                 key={item.id}
@@ -145,23 +196,23 @@ export const DailyBriefingModal: React.FC<DailyBriefingModalProps> = ({
               >
                 <span
                   className={`block h-full transition-all duration-200 ${
-                    i <= index ? 'bg-red-700 dark:bg-red-500 w-full' : 'w-0'
+                    i <= index ? 'bg-[#B91C1C] dark:bg-[#F87171] w-full' : 'w-0'
                   }`}
                 />
               </button>
             ))}
           </div>
 
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
-              <span className="font-mono font-semibold text-red-700 dark:text-red-400 tabular-nums">
-                0{index + 1} / 0{briefingItems.length}
+              <span className="font-mono font-semibold text-[#B91C1C] dark:text-[#F87171] tabular-nums">
+                0{Math.min(index + 1, briefingItems.length)} / 0{briefingItems.length}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-semibold text-stone-900 dark:text-stone-100">{editionLabel}</span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -171,10 +222,10 @@ export const DailyBriefingModal: React.FC<DailyBriefingModalProps> = ({
                     speakAt(index, speed);
                   }
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`tm24-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   isSpeaking
-                    ? 'bg-red-700 text-white'
-                    : 'border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-100 hover:bg-stone-200/70 dark:hover:bg-stone-800'
+                    ? 'bg-[#B91C1C] text-white'
+                    : 'border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161412] text-stone-800 dark:text-stone-100 hover:bg-stone-200/70 dark:hover:bg-stone-800'
                 }`}
               >
                 {voiceState === 'loading' ? (
@@ -182,36 +233,36 @@ export const DailyBriefingModal: React.FC<DailyBriefingModalProps> = ({
                 ) : voiceState === 'playing' ? (
                   <Square className="w-3.5 h-3.5" />
                 ) : (
-                  <Headphones className="w-3.5 h-3.5" />
+                  <Headphones className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
                 )}
                 <span>
                   {voiceState === 'loading'
                     ? lang === 'vi'
-                      ? 'Đang tạo giọng...'
-                      : 'Loading voice...'
+                      ? 'Đang tải...'
+                      : 'Loading...'
                     : voiceState === 'playing'
                       ? lang === 'vi'
                         ? 'Dừng đọc'
-                        : 'Stop Audio'
+                        : 'Stop'
                       : lang === 'vi'
-                        ? 'Nghe cả 5 tin'
-                        : 'Listen to All 5'}
+                        ? `Nghe cả ${briefingItems.length} tin`
+                        : `Listen (${briefingItems.length})`}
                 </span>
               </button>
 
-              {isSpeaking && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextSpeed: 1 | 1.25 | 1.5 = speed === 1 ? 1.25 : speed === 1.25 ? 1.5 : 1;
-                    setSpeed(nextSpeed);
-                    playerRef.current?.setRate(nextSpeed);
-                  }}
-                  className="px-2 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 font-mono text-[11px] font-semibold text-stone-700 dark:text-stone-200 tabular-nums"
-                >
-                  {speed}x
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const order: (1 | 1.25 | 1.5 | 1.75)[] = [1, 1.25, 1.5, 1.75];
+                  const nextSpeed = order[(order.indexOf(speed) + 1) % order.length];
+                  setSpeed(nextSpeed);
+                  playerRef.current?.setRate(nextSpeed);
+                }}
+                title={lang === 'vi' ? 'Tốc độ đọc bản tin' : 'Audio briefing speed'}
+                className="px-2 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161412] font-mono text-[11px] font-semibold text-stone-700 dark:text-stone-200 tabular-nums"
+              >
+                {speed}×
+              </button>
 
               <button
                 type="button"
@@ -225,6 +276,50 @@ export const DailyBriefingModal: React.FC<DailyBriefingModalProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
+          </div>
+
+          {/* Personalized Morning Digest vs Breaking 60s Mode Switcher */}
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="inline-flex items-center rounded-lg bg-stone-200/75 dark:bg-stone-900 p-0.5 text-xs">
+              <button
+                type="button"
+                disabled={personalItems.length === 0}
+                onClick={() => switchMode('personal')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold transition-colors disabled:opacity-45 ${
+                  mode === 'personal' && personalItems.length > 0
+                    ? 'bg-white dark:bg-[#161412] text-[#B91C1C] dark:text-[#F87171] shadow-xs'
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>{lang === 'vi' ? 'Tin sáng của bạn' : 'Your Digest'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMode('breaking')}
+                className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                  mode === 'breaking' || personalItems.length === 0
+                    ? 'bg-white dark:bg-[#161412] text-[#B91C1C] dark:text-[#F87171] shadow-xs'
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                }`}
+              >
+                {lang === 'vi' ? 'Tin nóng 60s' : 'Top 5 Breaking'}
+              </button>
+            </div>
+
+            {onOpenMyFeed && (
+              <button
+                type="button"
+                onClick={() => {
+                  stopAudio();
+                  onOpenMyFeed();
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-stone-600 dark:text-stone-400 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>{lang === 'vi' ? 'Tùy chỉnh chủ đề' : 'Edit Topics'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -240,7 +335,7 @@ export const DailyBriefingModal: React.FC<DailyBriefingModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
-            <span className="font-semibold text-red-700 dark:text-red-400">
+            <span className="font-semibold text-[#B91C1C] dark:text-[#F87171]">
               {getCategoryName(current.category)}
             </span>
             <span aria-hidden="true">·</span>
@@ -259,7 +354,7 @@ export const DailyBriefingModal: React.FC<DailyBriefingModalProps> = ({
         </div>
 
         {/* Footer Controls */}
-        <div className="px-5 py-4 border-t border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 flex items-center justify-between gap-3">
+        <div className="px-5 py-4 border-t border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -295,7 +390,7 @@ export const DailyBriefingModal: React.FC<DailyBriefingModalProps> = ({
               onClose();
               onOpenArticle(current);
             }}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition-colors whitespace-nowrap"
+            className="tm24-press inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] transition-colors whitespace-nowrap"
           >
             <span>{lang === 'vi' ? 'Đọc toàn bài' : 'Read Full Story'}</span>
             <ArrowRight className="w-3.5 h-3.5" />

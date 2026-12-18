@@ -170,6 +170,72 @@ export const BUILTIN_NEWS_DICT: Record<
     meaningVi: 'Bền vững',
     newsNoteVi: 'Phổ biến trong các bài về tăng trưởng xanh, ESG và quy hoạch đô thị.',
   },
+  dividend: {
+    partOfSpeech: 'n',
+    ipa: '/ˈdɪv.ɪ.dend/',
+    meaningVi: 'Cổ tức',
+    newsNoteVi: 'Khoản lợi nhuận doanh nghiệp chia cho cổ đông bằng tiền mặt hoặc cổ phiếu.',
+  },
+  benchmark: {
+    partOfSpeech: 'n',
+    ipa: '/ˈbentʃ.mɑːk/',
+    meaningVi: 'Chỉ số chuẩn, mức tham chiếu',
+    newsNoteVi: 'Hay dùng trong tài chính như benchmark index (chỉ số chuẩn) hay benchmark interest rate (lãi suất điều hành).',
+  },
+  fintech: {
+    partOfSpeech: 'n',
+    ipa: '/ˈfɪn.tek/',
+    meaningVi: 'Công nghệ tài chính',
+    newsNoteVi: 'Ví điện tử, thanh toán số, ngân hàng số và nền tảng đầu tư ứng dụng công nghệ.',
+  },
+  startup: {
+    partOfSpeech: 'n',
+    ipa: '/ˈstɑːt.ʌp/',
+    meaningVi: 'Doanh nghiệp khởi nghiệp',
+    newsNoteVi: 'Công ty công nghệ hoặc mô hình kinh doanh mới đang gọi vốn tăng trưởng nhanh.',
+  },
+  ai: {
+    partOfSpeech: 'n',
+    ipa: '/ˌeɪˈaɪ/',
+    meaningVi: 'Trí tuệ nhân tạo (Artificial Intelligence)',
+    newsNoteVi: 'Từ khóa xuất hiện dày đặc trong báo công nghệ, kinh tế và y tế hiện đại.',
+  },
+  gdp: {
+    partOfSpeech: 'n',
+    ipa: '/ˌdʒiː.diːˈpiː/',
+    meaningVi: 'Tổng sản phẩm quốc nội',
+    newsNoteVi: 'Thước đo quy mô và tốc độ tăng trưởng của một nền kinh tế.',
+  },
+  ipo: {
+    partOfSpeech: 'n',
+    ipa: '/ˌaɪ.piːˈəʊ/',
+    meaningVi: 'Phát hành cổ phiếu lần đầu ra công chúng',
+    newsNoteVi: 'Cột mốc doanh nghiệp chính thức lên sàn chứng khoán huy động vốn đại chúng.',
+  },
+  fed: {
+    partOfSpeech: 'n',
+    ipa: '/fed/',
+    meaningVi: 'Cục Dự trữ Liên bang Mỹ (Federal Reserve)',
+    newsNoteVi: 'Quyết định lãi suất của Fed ảnh hưởng trực tiếp tới tỷ giá, giá vàng và chứng khoán toàn cầu.',
+  },
+  vaccine: {
+    partOfSpeech: 'n',
+    ipa: '/ˈvæk.siːn/',
+    meaningVi: 'Vắc-xin phòng bệnh',
+    newsNoteVi: 'Thuật ngữ cốt lõi trong các bài báo Y tế và Sức khỏe cộng đồng.',
+  },
+  immunity: {
+    partOfSpeech: 'n',
+    ipa: '/ɪˈmjuː.nə.ti/',
+    meaningVi: 'Hệ miễn dịch / Khả năng miễn dịch',
+    newsNoteVi: 'Thường gặp trong các bài tư vấn dinh dưỡng, phòng bệnh và nghiên cứu y khoa.',
+  },
+  cholesterol: {
+    partOfSpeech: 'n',
+    ipa: '/kəˈles.tər.ɒl/',
+    meaningVi: 'Mỡ máu (Cholesterol)',
+    newsNoteVi: 'Chỉ số quan trọng liên quan đến sức khỏe tim mạch và chế độ ăn uống.',
+  },
 };
 
 export function loadVocabFlashcards(): VocabFlashcard[] {

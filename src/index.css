@@ -7,15 +7,37 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --tm24-canvas: #F8F6F2;
+  --tm24-surface: #FFFFFF;
+  --tm24-surface-muted: #F2EFE9;
+  --tm24-ink: #141210;
+  --tm24-crimson: #B91C1C;
+  --tm24-crimson-deep: #991B1B;
+  --tm24-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark {
+  --tm24-canvas: #0C0B0A;
+  --tm24-surface: #161412;
+  --tm24-surface-muted: #1E1B18;
+  --tm24-ink: #F4F2ED;
+  --tm24-crimson: #EF4444;
+  --tm24-crimson-deep: #DC2626;
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
   }
 
   body {
     overscroll-behavior-y: contain;
+    background-color: var(--tm24-canvas);
+    color: var(--tm24-ink);
   }
 
   .dark body {
@@ -37,6 +59,129 @@
 
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Crisp compositor-only editorial motion & shimmer */
+@keyframes tm24-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tm24-sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tm24-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes tm24-fade-opacity {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.tm24-fade-in {
+  animation: tm24-fade-in 180ms var(--tm24-ease) backwards;
+}
+
+.tm24-fade-opacity {
+  animation: tm24-fade-opacity 180ms var(--tm24-ease) backwards;
+}
+
+.tm24-stagger-1 {
+  animation: tm24-fade-in 210ms var(--tm24-ease) 25ms backwards;
+}
+
+.tm24-stagger-2 {
+  animation: tm24-fade-in 210ms var(--tm24-ease) 60ms backwards;
+}
+
+.tm24-stagger-3 {
+  animation: tm24-fade-in 210ms var(--tm24-ease) 95ms backwards;
+}
+
+.tm24-sheet-up {
+  animation: tm24-sheet-up 200ms var(--tm24-ease) backwards;
+}
+
+.tm24-progress-glow {
+  box-shadow: 0 0 10px rgba(220, 38, 38, 0.45);
+}
+
+.tm24-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(214, 206, 190, 0.35) 25%,
+    rgba(244, 240, 232, 0.72) 50%,
+    rgba(214, 206, 190, 0.35) 75%
+  );
+  background-size: 200% 100%;
+  animation: tm24-shimmer 1.35s linear infinite;
+}
+
+.dark .tm24-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(41, 37, 36, 0.65) 25%,
+    rgba(68, 64, 60, 0.78) 50%,
+    rgba(41, 37, 36, 0.65) 75%
+  );
+  background-size: 200% 100%;
+}
+
+/* Editorial card crisp hover elevation & tactile press */
+.tm24-card {
+  transition: transform 180ms var(--tm24-ease), border-color 180ms ease, box-shadow 180ms ease;
+}
+
+@media (hover: hover) {
+  .tm24-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px -14px rgba(20, 18, 16, 0.16);
+  }
+
+  .dark .tm24-card:hover {
+    box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.58);
+  }
+}
+
+.tm24-press {
+  transition: transform 140ms var(--tm24-ease), background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.tm24-press:active {
+  transform: scale(0.975);
+}
+
+.tm24-img-zoom {
+  transition: transform 360ms var(--tm24-ease), opacity 280ms ease;
+  will-change: transform;
+}
+
+.group:hover .tm24-img-zoom {
+  transform: scale(1.035);
 }
 
 @media (prefers-reduced-motion: reduce) {

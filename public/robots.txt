@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Allow: /api/sitemap.xml
+Allow: /api/rss.xml
+
+# Google News & Discover
+User-agent: Googlebot-News
+Allow: /
+
+Sitemap: https://tin-moi-24h.vercel.app/sitemap.xml

@@ -3,16 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>TinMới24 — Báo Tổng Hợp AI Việt Nam</title>
+    <title>TinMới24 — Báo Tổng Hợp AI Việt Nam & Song Ngữ VI/EN</title>
     <meta
       name="description"
-      content="Cổng tin tức tự động tổng hợp từ các báo lớn tại Việt Nam, phân loại & gợi ý bằng AI, bản tin nhanh 60 giây, song ngữ VI/EN, đọc ngoại tuyến và quản trị CMS."
+      content="Đọc tin tức tổng hợp thời gian thực từ VnExpress, Tuổi Trẻ, Dân Trí, CafeF, VietnamNet với AI tóm tắt 60s, nghe báo nhanh, song ngữ VI/EN và đọc ngoại tuyến."
     />
+    <meta
+      name="keywords"
+      content="tin mới 24h, báo tổng hợp việt nam, tin tức ai, đọc báo song ngữ vi en, nghe báo audio, vnexpress, tuổi trẻ, dân trí, cafef, tin kinh doanh chứng khoán, tin sức khỏe"
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="author" content="TinMới24 Editorial" />
+    <meta name="publisher" content="TinMới24" />
     <meta name="theme-color" content="#B91C1C" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="TinMới24" />
+
+    <!-- Canonical, Multilingual Hreflang & RSS Auto-Discovery -->
+    <link rel="canonical" href="https://tin-moi-24h.vercel.app/" />
+    <link rel="alternate" hreflang="vi-VN" href="https://tin-moi-24h.vercel.app/" />
+    <link rel="alternate" hreflang="en" href="https://tin-moi-24h.vercel.app/?lang=en" />
+    <link rel="alternate" hreflang="x-default" href="https://tin-moi-24h.vercel.app/" />
+    <link rel="alternate" type="application/rss+xml" title="TinMới24 — RSS Tin Nóng Việt Nam" href="/rss.xml" />
 
     <!-- Favicons & App Icons -->
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
@@ -21,17 +36,19 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 
-    <!-- OpenGraph Social Share Card -->
+    <!-- OpenGraph Social Share Card (Facebook, Zalo, LinkedIn, Telegram, iMessage) -->
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://tin-moi-24h.vercel.app/" />
     <meta property="og:site_name" content="TinMới24" />
     <meta property="og:locale" content="vi_VN" />
     <meta property="og:locale:alternate" content="en_US" />
-    <meta property="og:title" content="TinMới24 — Báo Tổng Hợp AI Việt Nam" />
+    <meta property="og:title" content="TinMới24 — Báo Tổng Hợp AI Việt Nam & Song Ngữ VI/EN" />
     <meta
       property="og:description"
-      content="Đọc tin nóng tổng hợp tự động từ VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, VietnamNet với bản tin 60 giây, dịch song ngữ VI/EN từng đoạn và đọc ngoại tuyến."
+      content="Đọc tin nóng thời gian thực từ VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, CafeF, VietnamNet với bản tin 60s, nghe báo siêu tốc, dịch song ngữ VI/EN và đọc ngoại tuyến."
     />
-    <meta property="og:image" content="/og-thumbnail.jpg" />
+    <meta property="og:image" content="https://tin-moi-24h.vercel.app/og-thumbnail.jpg" />
+    <meta property="og:image:secure_url" content="https://tin-moi-24h.vercel.app/og-thumbnail.jpg" />
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -39,49 +56,100 @@
 
     <!-- Twitter / X Social Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="TinMới24 — Báo Tổng Hợp AI Việt Nam" />
+    <meta name="twitter:title" content="TinMới24 — Báo Tổng Hợp AI Việt Nam & Song Ngữ VI/EN" />
     <meta
       name="twitter:description"
-      content="Cổng tin tức tự động tổng hợp từ báo chí Việt Nam với bản tin 60 giây, song ngữ VI/EN và tiện ích đời sống hằng ngày."
+      content="Cổng tin tức tổng hợp từ báo chí Việt Nam với bản tin 60s, nghe báo tức thì, dịch song ngữ VI/EN và chỉ số VN-Index, giá vàng trực tiếp."
     />
-    <meta name="twitter:image" content="/og-thumbnail.jpg" />
+    <meta name="twitter:image" content="https://tin-moi-24h.vercel.app/og-thumbnail.jpg" />
     <meta name="twitter:image:alt" content="TinMới24 — Báo Tổng Hợp AI Việt Nam" />
 
-    <!-- Schema.org Structured Data (JSON-LD) -->
+    <!-- Schema.org Rich Structured Data (JSON-LD): NewsMediaOrganization + WebSite SearchAction + WebApplication + FAQPage -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@graph": [
           {
             "@type": "NewsMediaOrganization",
+            "@id": "https://tin-moi-24h.vercel.app/#organization",
             "name": "TinMới24",
             "alternateName": "TinMoi24 Vietnam AI News",
+            "url": "https://tin-moi-24h.vercel.app/",
             "logo": {
               "@type": "ImageObject",
-              "url": "/logo-512.png",
+              "url": "https://tin-moi-24h.vercel.app/logo-512.png",
               "width": 512,
               "height": 512
             },
-            "image": "/og-thumbnail.jpg",
+            "image": "https://tin-moi-24h.vercel.app/og-thumbnail.jpg",
             "inLanguage": ["vi", "en"]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://tin-moi-24h.vercel.app/#website",
+            "url": "https://tin-moi-24h.vercel.app/",
+            "name": "TinMới24",
+            "description": "Cổng tin tức tổng hợp thời gian thực từ các tờ báo uy tín hàng đầu Việt Nam tích hợp AI tóm tắt, dịch song ngữ VI/EN và nghe báo tức thì.",
+            "publisher": { "@id": "https://tin-moi-24h.vercel.app/#organization" },
+            "inLanguage": ["vi-VN", "en-US"],
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": {
+                "@type": "EntryPoint",
+                "urlTemplate": "https://tin-moi-24h.vercel.app/?q={search_term_string}"
+              },
+              "query-input": "required name=search_term_string"
+            }
           },
           {
             "@type": "WebApplication",
             "name": "TinMới24",
+            "url": "https://tin-moi-24h.vercel.app/",
             "applicationCategory": "NewsApplication",
             "operatingSystem": "All",
-            "description": "Cổng tin tức tự động tổng hợp từ các báo lớn tại Việt Nam, phân loại & gợi ý bằng AI, hỗ trợ bản tin 60 giây, song ngữ VI/EN và đọc ngoại tuyến.",
-            "image": "/og-thumbnail.jpg",
+            "description": "Cổng tin tức tự động tổng hợp từ các báo lớn tại Việt Nam, phân loại & gợi ý bằng AI, bản tin 60 giây, nghe báo tức thì, song ngữ VI/EN và đọc ngoại tuyến.",
+            "image": "https://tin-moi-24h.vercel.app/og-thumbnail.jpg",
             "offers": {
               "@type": "Offer",
               "price": "0",
               "priceCurrency": "VND"
             }
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "TinMới24 tổng hợp tin tức từ những báo nào tại Việt Nam?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "TinMới24 cập nhật tự động theo thời gian thực từ hơn 15 tờ báo uy tín hàng đầu Việt Nam gồm VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, VietnamNet, CafeF, CafeBiz, VnEconomy, Nhịp Cầu Đầu Tư, Báo Đầu Tư và Sức Khỏe & Đời Sống."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "TinMới24 có hỗ trợ đọc báo song ngữ Việt - Anh và học từ vựng Flashcards không?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Có. Bạn có thể chuyển toàn bộ trang báo và bài viết sang bản dịch tiếng Anh chuẩn báo chí chỉ với một chạm, xem song song Việt - Anh và chạm trực tiếp vào từ tiếng Anh để tra nghĩa và lưu vào bộ Flashcards ôn tập."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Có thể nghe báo bằng giọng đọc tiếng Việt và đọc ngoại tuyến trên điện thoại không?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Có. TinMới24 hỗ trợ nghe báo tiếng Việt tức thì với tốc độ tùy chỉnh 0.9x đến 2.0x, bản tin sáng 60 giây, Podcast 2 MC và lưu bài đọc ngoại tuyến dưới dạng ứng dụng PWA."
+                }
+              }
+            ]
           }
         ]
       }
     </script>
 
+    <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
+    <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -98,7 +166,7 @@
       })();
     </script>
   </head>
-  <body class="bg-[#F9F8F6] text-stone-900 dark:bg-stone-950 dark:text-stone-100 antialiased selection:bg-red-700 selection:text-white">
+  <body class="bg-[#F8F6F2] text-[#141210] dark:bg-[#0C0B0A] dark:text-[#F4F2ED] antialiased selection:bg-[#B91C1C] selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
