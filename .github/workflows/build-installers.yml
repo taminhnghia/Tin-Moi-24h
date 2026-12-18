@@ -1,0 +1,363 @@
+name: Build Installers (Windows, macOS, Android, iOS)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'URL web TinMới24 sẽ đóng gói vào bộ cài'
+        required: false
+        default: 'https://tin-moi-24h.vercel.app'
+        type: string
+      build_windows:
+        description: 'Đóng gói Windows (.exe Setup + Portable, có icon Shortcut & Taskbar)'
+        required: false
+        default: true
+        type: boolean
+      build_macos:
+        description: 'Đóng gói macOS (.dmg + .zip cho Apple Silicon & Intel)'
+        required: false
+        default: true
+        type: boolean
+      build_android:
+        description: 'Đóng gói Android (.apk cài trực tiếp + .aab nếu có Keystore)'
+        required: false
+        default: true
+        type: boolean
+      build_ios:
+        description: 'Đóng gói iOS (.ipa kèm bộ AppIcon đầy đủ)'
+        required: false
+        default: true
+        type: boolean
+      publish_release:
+        description: 'Tự động tạo GitHub Release đính kèm toàn bộ bộ cài'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: build-installers-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  INSTALLER_APP_URL: ${{ github.event.inputs.app_url || 'https://tin-moi-24h.vercel.app' }}
+
+jobs:
+  # ============================================================================
+  # 1. WINDOWS INSTALLER (NSIS Setup + Portable with Shortcut & Taskbar Icon)
+  # ============================================================================
+  build-windows:
+    name: Windows (.exe Setup & Portable)
+    if: github.event_name == 'push' || inputs.build_windows == true
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Sync app version & URL
+        run: node scripts/sync-installer-meta.mjs
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows NSIS Installer & Portable EXE
+        working-directory: desktop
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: npx electron-builder --win --x64 --publish never
+
+      - name: Upload Windows Installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinmoi24-windows-installer
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.blockmap
+          if-no-files-found: error
+          retention-days: 30
+
+  # ============================================================================
+  # 2. macOS INSTALLER (Apple Silicon arm64 + Intel x64 DMG & ZIP with .icns)
+  # ============================================================================
+  build-macos:
+    name: macOS (.dmg & .zip)
+    if: github.event_name == 'push' || inputs.build_macos == true
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Generate native macOS .icns icon bundle (Retina 16px-1024px)
+        working-directory: desktop/resources
+        run: |
+          mkdir -p TinMoi24.iconset
+          sips -z 16 16     icon.png --out TinMoi24.iconset/icon_16x16.png
+          sips -z 32 32     icon.png --out TinMoi24.iconset/icon_16x16@2x.png
+          sips -z 32 32     icon.png --out TinMoi24.iconset/icon_32x32.png
+          sips -z 64 64     icon.png --out TinMoi24.iconset/icon_32x32@2x.png
+          sips -z 128 128   icon.png --out TinMoi24.iconset/icon_128x128.png
+          sips -z 256 256   icon.png --out TinMoi24.iconset/icon_128x128@2x.png
+          sips -z 256 256   icon.png --out TinMoi24.iconset/icon_256x256.png
+          sips -z 512 512   icon.png --out TinMoi24.iconset/icon_256x256@2x.png
+          sips -z 512 512   icon.png --out TinMoi24.iconset/icon_512x512.png
+          cp icon.png       TinMoi24.iconset/icon_512x512@2x.png
+          iconutil -c icns TinMoi24.iconset -o icon.icns
+          rm -rf TinMoi24.iconset
+          ls -lh icon.icns
+
+      - name: Sync app version & URL
+        run: node scripts/sync-installer-meta.mjs
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build macOS DMG & ZIP (Apple Silicon arm64 + Intel x64)
+        working-directory: desktop
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CSC_LINK != '' && 'true' || 'false' }}
+        run: npx electron-builder --mac --arm64 --x64 --publish never
+
+      - name: Upload macOS Installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinmoi24-macos-installer
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  # ============================================================================
+  # 3. ANDROID INSTALLER (Capacitor APK + optional signed Release APK/AAB)
+  # ============================================================================
+  build-android:
+    name: Android (.apk & .aab)
+    if: github.event_name == 'push' || inputs.build_android == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Sync app version & URL
+        id: meta
+        run: |
+          node scripts/sync-installer-meta.mjs
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install Capacitor dependencies & generate Android project + Adaptive Icons
+        working-directory: mobile
+        run: |
+          npm install --no-audit --no-fund
+          npx cap add android
+          npx capacitor-assets generate --android \
+            --iconBackgroundColor '#B91C1C' \
+            --iconBackgroundColorDark '#991B1B' \
+            --splashBackgroundColor '#F8F6F2' \
+            --splashBackgroundColorDark '#0C0B0A'
+          npx cap sync android
+
+      - name: Set Android versionName & versionCode
+        working-directory: mobile/android/app
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            let gradle = fs.readFileSync("build.gradle", "utf8");
+            const vCode = Math.max(1, Number(process.env.RUN_NUMBER) || 1);
+            const vName = process.env.APP_VERSION || "2.10.0";
+            gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${vCode}`);
+            gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "${vName}"`);
+            fs.writeFileSync("build.gradle", gradle);
+          '
+
+      - name: Build Android APK (Signed Release if Keystore secret present, otherwise installable APK)
+        working-directory: mobile/android
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          mkdir -p ../dist-android
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release.keystore
+            ./gradlew assembleRelease bundleRelease \
+              -Pandroid.injected.signing.store.file="$PWD/release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            cp app/build/outputs/apk/release/*.apk "../dist-android/TinMoi24-${APP_VERSION}-android-release.apk"
+            cp app/build/outputs/bundle/release/*.aab "../dist-android/TinMoi24-${APP_VERSION}-android-playstore.aab"
+            rm -f release.keystore
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "../dist-android/TinMoi24-${APP_VERSION}-android.apk"
+          fi
+          ls -lh ../dist-android/
+
+      - name: Upload Android APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinmoi24-android-apk
+          path: mobile/dist-android/*
+          if-no-files-found: error
+          retention-days: 30
+
+  # ============================================================================
+  # 4. iOS INSTALLER (Capacitor Xcode build -> .ipa with complete AppIcon set)
+  # ============================================================================
+  build-ios:
+    name: iOS (.ipa)
+    if: github.event_name == 'push' || inputs.build_ios == true
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Sync app version & URL
+        id: meta
+        run: |
+          node scripts/sync-installer-meta.mjs
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install Capacitor dependencies & generate iOS project + AppIcon set
+        working-directory: mobile
+        run: |
+          npm install --no-audit --no-fund
+          npx cap add ios
+          npx capacitor-assets generate --ios \
+            --iconBackgroundColor '#B91C1C' \
+            --iconBackgroundColorDark '#991B1B' \
+            --splashBackgroundColor '#F8F6F2' \
+            --splashBackgroundColorDark '#0C0B0A'
+          npx cap sync ios
+
+      - name: Build iOS Release App & Package IPA
+        working-directory: mobile/ios/App
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="$RUN_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+          mkdir -p ../../dist-ios/Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app ../../dist-ios/Payload/TinMoi24.app
+          cd ../../dist-ios
+          zip -qry "TinMoi24-${APP_VERSION}-ios-unsigned.ipa" Payload
+          rm -rf Payload
+          ls -lh .
+
+      - name: Upload iOS IPA artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinmoi24-ios-ipa
+          path: mobile/dist-ios/*.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+  # ============================================================================
+  # 5. OPTIONAL GITHUB RELEASE (Automatic on v* tags or manual checkbox)
+  # ============================================================================
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos, build-android, build-ios]
+    if: >-
+      always() &&
+      (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true) &&
+      (needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-android.result == 'success' || needs.build-ios.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all built installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: List release files
+        run: ls -lh release-artifacts/
+
+      - name: Create or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${VERSION}"
+          fi
+          printf '%s\n' \
+            "Bộ cài đặt đa nền tảng chính thức cho **TinMới24 ${TAG}**:" \
+            "" \
+            "- **Windows**: \`TinMoi24-Setup-*-win-x64.exe\` (tạo sẵn Shortcut ngoài Desktop, Start Menu & hỗ trợ ghim lên Taskbar với icon chuẩn) và bản \`Portable.exe\`." \
+            "- **macOS**: \`TinMoi24-*-mac-arm64.dmg\` (Apple Silicon M1/M2/M3/M4) & \`x64.dmg\` (Intel) kèm icon Dock Retina." \
+            "- **Android**: \`TinMoi24-*-android*.apk\` cài trực tiếp với Adaptive Icon." \
+            "- **iOS**: \`TinMoi24-*-ios-unsigned.ipa\` kèm đủ bộ AppIcon (cài qua AltStore / SideStore / Sideloadly hoặc ký lại bằng Xcode)." \
+            > release-notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-artifacts/* --clobber
+          else
+            gh release create "$TAG" release-artifacts/* --title "TinMới24 ${TAG} — Bộ cài đặt Windows, macOS, Android & iOS" --notes-file release-notes.md
+          fi

@@ -1,0 +1,108 @@
+{
+  "name": "tinmoi24-desktop",
+  "productName": "TinMới24",
+  "version": "2.10.0",
+  "description": "Ứng dụng đọc báo tổng hợp AI Việt Nam TinMới24 cho Windows & macOS",
+  "main": "main.cjs",
+  "private": true,
+  "author": "TinMới24",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --x64",
+    "dist:mac": "electron-builder --mac --arm64 --x64"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "vn.tinmoi24.app",
+    "productName": "TinMới24",
+    "copyright": "Copyright © 2026 TinMới24",
+    "directories": {
+      "buildResources": "resources",
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "offline.html",
+      "resources/**/*"
+    ],
+    "win": {
+      "icon": "resources/icon.ico",
+      "requestedExecutionLevel": "asInvoker",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "TinMới24",
+      "uninstallDisplayName": "TinMới24",
+      "installerIcon": "resources/icon.ico",
+      "uninstallerIcon": "resources/icon.ico",
+      "installerHeaderIcon": "resources/icon.ico",
+      "include": "resources/installer.nsh",
+      "artifactName": "TinMoi24-Setup-${version}-win-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "TinMoi24-Portable-${version}-win-${arch}.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.news",
+      "icon": "resources/icon.icns",
+      "darkModeSupport": true,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "TinMoi24-${version}-mac-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "TinMới24 ${version}",
+      "icon": "resources/icon.icns",
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
+  }
+}

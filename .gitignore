@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+desktop/dist/
+desktop/resources/icon.icns
+mobile/android/
+mobile/ios/
+mobile/dist-android/
+mobile/dist-ios/

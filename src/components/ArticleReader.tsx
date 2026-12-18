@@ -839,12 +839,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
   const proseSizeClass =
     fontScale === 'sm'
-      ? 'text-[15px] leading-[1.75]'
+      ? 'text-[15px] leading-[1.66]'
       : fontScale === 'lg'
-        ? 'text-[19px] leading-[1.85]'
+        ? 'text-[18.5px] leading-[1.78]'
         : fontScale === 'xl'
-          ? 'text-[21px] leading-[1.9]'
-          : 'text-[17px] leading-[1.82]';
+          ? 'text-[20px] leading-[1.82]'
+          : 'text-[16.5px] leading-[1.72]';
 
   const handleToggleSpeech = () => {
     if (!voicePlayerRef.current) {
@@ -1181,8 +1181,8 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     <article
       onTouchStart={handleTouchStartSwipe}
       onTouchEnd={handleTouchEndSwipe}
-      className={`tm24-fade-opacity min-h-screen pb-24 md:pb-16 transition-colors duration-300 ${
-        zenMode ? 'bg-[#F6F1E7] dark:bg-[#0B0A09] pt-4 sm:pt-8' : ''
+      className={`tm24-fade-opacity min-h-screen pb-20 md:pb-10 transition-colors duration-300 ${
+        zenMode ? 'bg-[#F6F1E7] dark:bg-[#0B0A09] pt-3 sm:pt-5' : ''
       }`}
     >
       {/* Subtle editorial reading depth progress bar with crisp crimson glow */}
@@ -1195,14 +1195,14 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
       {/* Floating Minimal Zen Mode Exit Bar */}
       {zenMode && (
-        <div className="fixed top-4 right-4 z-50 flex items-center gap-1.5 rounded-xl border border-stone-300/80 dark:border-stone-700/80 bg-[#F6F1E7]/95 dark:bg-[#161412]/95 px-2.5 py-1.5 shadow-lg backdrop-blur-md">
+        <div className="fixed top-3 right-3 z-50 flex items-center gap-1.5 rounded-xl border border-stone-300/80 dark:border-stone-700/80 bg-[#F6F1E7]/95 dark:bg-[#161412]/95 px-2 py-1 shadow-lg backdrop-blur-md">
           <button
             type="button"
             onClick={() => {
               const order: ('sm' | 'md' | 'lg' | 'xl')[] = ['sm', 'md', 'lg', 'xl'];
               setFontScaleDirect(order[(order.indexOf(fontScale) + 1) % order.length]);
             }}
-            className="h-8 px-2 rounded-lg text-xs font-mono font-semibold uppercase text-stone-700 dark:text-stone-200 hover:bg-stone-200/70 dark:hover:bg-stone-800 transition-colors"
+            className="h-7 px-2 rounded-lg text-xs font-mono font-semibold uppercase text-stone-700 dark:text-stone-200 hover:bg-stone-200/70 dark:hover:bg-stone-800 transition-colors"
             title={lang === 'vi' ? 'Đổi cỡ chữ' : 'Cycle font size'}
           >
             A± {fontScale}
@@ -1211,7 +1211,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           <button
             type="button"
             onClick={() => setZenMode(false)}
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] transition-colors"
+            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] transition-colors"
           >
             <X className="w-3.5 h-3.5" />
             <span>{lang === 'vi' ? 'Thoát tập trung' : 'Exit Zen'}</span>
@@ -1219,25 +1219,25 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         </div>
       )}
 
-      {/* Compact Single-Row Reader Utility Bar (hidden during Zen Mode for distraction-free reading) */}
+      {/* Compact Single-Row Reader Utility Bar aligned cleanly with editorial column */}
       {!zenMode && (
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-3 sm:pt-5 pb-3 flex items-center justify-between gap-2 border-b border-stone-200/90 dark:border-stone-800/80">
+      <div className="max-w-[720px] mx-auto px-4 sm:px-5 py-2 flex items-center justify-between gap-2 border-b border-stone-200/80 dark:border-stone-800/80">
         <button
           type="button"
           onClick={onClose}
-          className="tm24-press inline-flex items-center gap-1.5 min-h-[38px] px-2 -ml-2 rounded-lg text-xs sm:text-sm font-medium text-stone-700 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+          className="tm24-press inline-flex items-center gap-1.5 h-8 px-2 -ml-2 rounded-lg text-xs sm:text-[13px] font-medium text-stone-600 dark:text-stone-300 hover:text-stone-950 dark:hover:text-white hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-3.5 h-3.5" />
           <span className="hidden xs:inline sm:inline">{t(lang, 'back')}</span>
         </button>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {/* Joined Segmented Audio Control: Listen/Stop + Playback Speed */}
-          <div className="inline-flex items-center rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] overflow-hidden shadow-[0_1px_2px_rgba(20,18,16,0.03)]">
+          <div className="inline-flex items-center rounded-lg border border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#161412] overflow-hidden">
             <button
               type="button"
               onClick={handleToggleSpeech}
-              className={`tm24-press inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`tm24-press inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                 isSpeaking
                   ? 'bg-red-50 dark:bg-red-950/50 text-[#B91C1C] dark:text-[#F87171]'
                   : 'text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800'
@@ -1246,7 +1246,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               {voiceState === 'loading' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#B91C1C] dark:text-[#F87171]" />
               ) : voiceState === 'playing' ? (
-                <Square className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <Square className="w-3 h-3 text-[#B91C1C] dark:text-[#F87171]" />
               ) : (
                 <Volume2 className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
               )}
@@ -1277,7 +1277,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 }
                 voicePlayerRef.current?.setRate(next);
               }}
-              className={`h-9 px-2 border-l border-stone-200 dark:border-stone-800 font-mono text-[11px] font-semibold transition-colors tabular-nums ${
+              className={`h-8 px-2 border-l border-stone-200/90 dark:border-stone-800 font-mono text-[11px] font-semibold transition-colors tabular-nums ${
                 speechRate !== 1.0
                   ? 'bg-red-50/70 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
                   : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
@@ -1292,25 +1292,25 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           <button
             type="button"
             onClick={onToggleLang}
-            className="tm24-press inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
+            className="tm24-press inline-flex items-center gap-1 h-8 px-2 rounded-lg border border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#161412] text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
           >
             <Languages className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
             <span>{lang === 'vi' ? 'EN' : 'VI'}</span>
           </button>
 
-          {/* Compact Bookmark Toggle (Desktop & Tablet; Mobile also has bottom thumb bar) */}
+          {/* Compact Bookmark Toggle */}
           <button
             type="button"
             onClick={() => onToggleBookmark(enrichedArticle)}
             aria-label={isBookmarked ? t(lang, 'bookmarked') : t(lang, 'bookmark')}
             title={isBookmarked ? t(lang, 'bookmarked') : t(lang, 'bookmark')}
-            className={`hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors ${
+            className={`hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-colors ${
               isBookmarked
                 ? 'border-red-700/40 bg-red-50 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
-                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+                : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
             }`}
           >
-            {isBookmarked ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+            {isBookmarked ? <BookmarkCheck className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
           </button>
 
           {/* 1-Click Copy Clean SEO URL */}
@@ -1319,10 +1319,10 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             onClick={handleCopyLink}
             aria-label={copiedLink ? t(lang, 'copied') : lang === 'vi' ? 'Sao chép đường dẫn SEO' : 'Copy SEO Link'}
             title={copiedLink ? t(lang, 'copied') : lang === 'vi' ? 'Sao chép đường dẫn SEO chia sẻ' : 'Copy shareable SEO link'}
-            className={`hidden sm:inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+            className={`hidden sm:inline-flex items-center gap-1 h-8 px-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
               copiedLink
                 ? 'border-emerald-600/50 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+                : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
             }`}
           >
             {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
@@ -1335,26 +1335,26 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             onClick={handleShare}
             aria-label={t(lang, 'share')}
             title={t(lang, 'share')}
-            className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
           >
-            <Share2 className="w-4 h-4" />
+            <Share2 className="w-3.5 h-3.5" />
           </button>
 
-          {/* Compact Reading Tools Popover (holds Font Size, Bionic, RSVP, Quote, Compare, Flashcards, Offline) */}
+          {/* Compact Reading Tools Popover */}
           <div className="relative" ref={toolsMenuRef}>
             <button
               type="button"
               onClick={() => setShowReaderToolsMenu((v) => !v)}
               aria-expanded={showReaderToolsMenu}
-              className={`tm24-press inline-flex items-center gap-1 h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`tm24-press inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
                 showReaderToolsMenu || speedReadMode
                   ? 'border-[#B91C1C]/45 bg-red-50/80 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
-                  : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800'
+                  : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800'
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               <span>{lang === 'vi' ? 'Tiện ích' : 'Tools'}</span>
-              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showReaderToolsMenu ? 'rotate-180' : ''}`} />
+              <ChevronDown className={`w-3 h-3 transition-transform ${showReaderToolsMenu ? 'rotate-180' : ''}`} />
             </button>
 
             {showReaderToolsMenu && (
@@ -1517,17 +1517,17 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
       {/* Social Share Bar with Copyable SEO URL */}
       {!zenMode && showSharePanel && (
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-3">
-          <div className="space-y-2.5 p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-stone-500 dark:text-stone-400 mr-2">
+        <div className="max-w-[720px] mx-auto px-4 sm:px-5 pt-2">
+          <div className="space-y-2 p-2.5 rounded-xl border border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#161412]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-stone-500 dark:text-stone-400 mr-1">
                 {t(lang, 'share')}:
               </span>
               <a
                 href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
               >
                 Facebook
               </a>
@@ -1535,7 +1535,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(displayTitle)}&url=${encodeURIComponent(shareUrl)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
               >
                 X / Twitter
               </a>
@@ -1543,20 +1543,20 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
               >
                 LinkedIn
               </a>
               <button
                 type="button"
                 onClick={handleCopyLink}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-700 text-white hover:bg-red-800 transition-colors"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-[#B91C1C] text-white hover:bg-[#991B1B] transition-colors"
               >
-                {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                {copiedLink ? <Check className="w-3 h-3" /> : <Link2 className="w-3 h-3" />}
                 <span>{copiedLink ? t(lang, 'copied') : t(lang, 'copyLink')}</span>
               </button>
             </div>
-            <div className="flex items-center gap-2 rounded-lg border border-stone-200/80 dark:border-stone-800 bg-stone-50 dark:bg-stone-950 px-2.5 py-1.5">
+            <div className="flex items-center gap-2 rounded-lg border border-stone-200/80 dark:border-stone-800 bg-stone-50 dark:bg-stone-950 px-2.5 py-1">
               <span className="font-mono text-[11px] text-stone-600 dark:text-stone-400 truncate flex-1 select-all">
                 {shareUrl}
               </span>
@@ -1565,18 +1565,18 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         </div>
       )}
 
-      {/* Editorial Article Header & Body (compact vertical rhythm) */}
-      <div className={`${zenMode ? 'max-w-2xl' : 'max-w-3xl'} mx-auto px-4 sm:px-6 pt-3.5 sm:pt-5`}>
-        {/* Visible Crawlable SEO Breadcrumb Interlink Trail */}
+      {/* Editorial Article Column (Tight, Premium Broadsheet Rhythm) */}
+      <div className={`${zenMode ? 'max-w-[660px]' : 'max-w-[720px]'} mx-auto px-4 sm:px-5 pt-2.5 sm:pt-3.5`}>
+        {/* Crawlable SEO Breadcrumb Trail */}
         {!zenMode && (
           <nav
             aria-label="Breadcrumb"
-            className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400"
+            className="mb-1.5 flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400"
           >
             <a
               href="/"
               onClick={(e) => handleSeoLinkClick(e, onClose)}
-              className="hover:text-[#B91C1C] dark:hover:text-[#F87171] hover:underline transition-colors"
+              className="hover:text-[#B91C1C] dark:hover:text-[#F87171] hover:underline transition-colors shrink-0"
             >
               {lang === 'vi' ? 'Trang chủ' : 'Home'}
             </a>
@@ -1584,27 +1584,30 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             <a
               href={buildCategorySeoPath(article.category)}
               onClick={(e) => handleSeoLinkClick(e, () => onSelectCategory(article.category))}
-              className="font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline transition-colors"
+              className="font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline transition-colors shrink-0"
             >
               {categoryLabel}
             </a>
-            <span aria-hidden="true">/</span>
-            <span className="truncate max-w-[220px] sm:max-w-[380px] text-stone-600 dark:text-stone-300">
-              {displayTitle}
+            <span aria-hidden="true" className="hidden sm:inline">/</span>
+            <span className="hidden sm:inline truncate text-stone-500 dark:text-stone-400">
+              {article.sourceName}
             </span>
           </nav>
         )}
 
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
-          <a
-            href={buildCategorySeoPath(article.category)}
-            onClick={(e) => handleSeoLinkClick(e, () => onSelectCategory(article.category))}
-            className="font-semibold text-red-700 dark:text-red-400 hover:underline"
-          >
-            {categoryLabel}
-          </a>
-          <span aria-hidden="true">·</span>
-          <span className="font-medium text-stone-700 dark:text-stone-300">{article.sourceName}</span>
+        {/* Headline */}
+        <h1 className="font-serif text-[23px] sm:text-[31px] lg:text-[34px] font-semibold tracking-[-0.02em] leading-[1.16] text-stone-950 dark:text-stone-50 text-balance">
+          {renderTappableText(displayTitle, displayTitle, lang === 'en')}
+        </h1>
+
+        {/* Editorial Lead Deck (Sapo) */}
+        <p className="mt-2 text-[14.5px] sm:text-[16.5px] text-stone-600 dark:text-stone-300 leading-[1.52] font-normal">
+          {renderTappableText(displaySummary, displaySummary, lang === 'en')}
+        </p>
+
+        {/* Clean Unboxed Byline & Metadata Strip with Hairline Divider */}
+        <div className="mt-2.5 pb-2.5 border-b border-stone-200/80 dark:border-stone-800/80 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-stone-500 dark:text-stone-400">
+          <span className="font-semibold text-stone-800 dark:text-stone-200">{article.sourceName}</span>
           <span aria-hidden="true">·</span>
           <span className="tabular-nums">{formatRelativeTime(article.publishedAt, lang)}</span>
           <span aria-hidden="true">·</span>
@@ -1629,52 +1632,54 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           )}
         </div>
 
-        <h1 className="mt-2 sm:mt-3 font-serif text-[25px] sm:text-4xl lg:text-[40px] font-semibold tracking-tight leading-[1.18] text-stone-950 dark:text-stone-50">
-          {renderTappableText(displayTitle, displayTitle, lang === 'en')}
-        </h1>
-
-        <p className="mt-2.5 sm:mt-3.5 text-[15px] sm:text-lg text-stone-600 dark:text-stone-300 leading-relaxed font-normal">
-          {renderTappableText(displaySummary, displaySummary, lang === 'en')}
-        </p>
-
-        {/* AI Executive Digest Trigger & Output */}
+        {/* Sleek Single-Row AI Executive Digest Strip */}
         {!zenMode && (
-        <div className="mt-4 border border-stone-200 dark:border-stone-800 rounded-2xl bg-white dark:bg-stone-900 p-3.5 sm:p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div>
-              <h2 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
-                {t(lang, 'aiDigest')}
-              </h2>
-              <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-                {lang === 'vi'
-                  ? 'Tóm tắt 3 ý chính và dịch song ngữ Việt - Anh tức thì'
-                  : 'Instant 3-bullet executive digest and full VI/EN translation'}
+        <div className="mt-2.5 border border-stone-200/85 dark:border-stone-800/85 rounded-xl bg-white/90 dark:bg-[#161412] px-3 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex items-center gap-2">
+              <Sparkles className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171] shrink-0" />
+              <p className="text-xs text-stone-700 dark:text-stone-200 truncate">
+                <span className="font-semibold text-stone-900 dark:text-stone-50">{t(lang, 'aiDigest')}</span>
+                <span className="hidden sm:inline text-stone-500 dark:text-stone-400">
+                  {' · '}
+                  {lang === 'vi' ? '3 ý chính & dịch song ngữ VI/EN' : '3 key takeaways & VI/EN translation'}
+                </span>
               </p>
             </div>
             <button
               type="button"
               onClick={handleGenerateDigest}
               disabled={loadingDigest}
-              className="inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
             >
               {loadingDigest ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3 h-3 animate-spin" />
               ) : (
-                <Sparkles className="w-3.5 h-3.5" />
+                <Sparkles className="w-3 h-3" />
               )}
-              <span>{loadingDigest ? t(lang, 'generatingDigest') : t(lang, 'aiDigest')}</span>
+              <span>
+                {loadingDigest
+                  ? t(lang, 'generatingDigest')
+                  : digest
+                    ? lang === 'vi'
+                      ? 'Làm mới'
+                      : 'Refresh'
+                    : lang === 'vi'
+                      ? 'Tóm tắt ngay'
+                      : 'Summarize'}
+              </span>
             </button>
           </div>
 
           {digestError && (
-            <p className="mt-2.5 text-xs text-red-700 dark:text-red-400">{digestError}</p>
+            <p className="mt-1.5 text-xs text-red-700 dark:text-red-400">{digestError}</p>
           )}
 
           {digest && (
-            <ul className="mt-3 pt-3 border-t border-stone-200 dark:border-stone-800 space-y-2 text-sm text-stone-700 dark:text-stone-200 leading-relaxed">
+            <ul className="mt-2 pt-2 border-t border-stone-200/75 dark:border-stone-800/75 space-y-1.5 text-[13.5px] text-stone-700 dark:text-stone-200 leading-snug">
               {(lang === 'en' ? digest.bulletsEn : digest.bulletsVi).map((point, idx) => (
-                <li key={idx} className="flex items-start gap-2.5">
-                  <span className="font-mono text-xs text-red-700 dark:text-red-400 mt-0.5 shrink-0 tabular-nums">
+                <li key={idx} className="flex items-start gap-2">
+                  <span className="font-mono text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] mt-0.5 shrink-0 tabular-nums">
                     0{idx + 1}.
                   </span>
                   <span>{point}</span>
@@ -1686,11 +1691,11 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         )}
 
         {/* Cover Photography with Priority LCP Loading & Interactive Multi-Photo Gallery Lightbox */}
-        <figure className="mt-5">
+        <figure className="mt-3">
           <button
             type="button"
             onClick={() => setLightboxIndex(0)}
-            className="group relative block aspect-[16/9] w-full overflow-hidden rounded-2xl bg-stone-200/80 dark:bg-stone-800/80 ring-1 ring-inset ring-black/5 dark:ring-white/10 text-left cursor-zoom-in"
+            className="group relative block aspect-[16/9] max-h-[400px] w-full overflow-hidden rounded-xl bg-stone-200/80 dark:bg-stone-800/80 ring-1 ring-inset ring-black/5 dark:ring-white/10 text-left cursor-zoom-in"
             title={lang === 'vi' ? 'Nhấn để mở bộ sưu tập ảnh' : 'Click to open photo gallery'}
           >
             <EditorialImage
@@ -1701,20 +1706,20 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               preferProxy
               className="w-full h-full object-cover tm24-img-zoom"
             />
-            <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-stone-950/70 text-white text-[11px] font-medium opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm">
-              <Maximize2 className="w-3.5 h-3.5" />
+            <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-stone-950/70 text-white text-[11px] font-medium opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm">
+              <Maximize2 className="w-3 h-3" />
               {galleryPhotos.length > 1 && <span className="font-mono tabular-nums">1/{galleryPhotos.length}</span>}
             </span>
           </button>
-          <figcaption className="mt-1.5 text-xs text-stone-500 dark:text-stone-400 italic">
+          <figcaption className="mt-1 text-[11.5px] text-stone-500 dark:text-stone-400 italic">
             {lang === 'vi' ? `Ảnh minh họa · Nguồn: ${article.sourceName}` : `Editorial visual · Source: ${article.sourceName}`}
           </figcaption>
         </figure>
 
         {/* Full-article extraction / full VI->EN translation progress indicator */}
         {(loadingFullArticle || (lang === 'en' && loadingFullEn)) && (
-          <div className="mt-6 flex items-center gap-2.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-4 py-3 text-xs text-stone-600 dark:text-stone-300">
-            <Loader2 className="w-4 h-4 animate-spin text-red-700 dark:text-red-400 shrink-0" />
+          <div className="mt-3 flex items-center gap-2 rounded-xl border border-stone-200/85 dark:border-stone-800 bg-white dark:bg-[#161412] px-3 py-2 text-xs text-stone-600 dark:text-stone-300">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#B91C1C] dark:text-[#F87171] shrink-0" />
             <span>
               {loadingFullArticle
                 ? lang === 'vi'
@@ -1726,7 +1731,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         )}
 
         {lang === 'en' && enTranslateError && (
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-600/30 bg-red-50 dark:bg-red-950/30 px-4 py-3 text-xs text-red-800 dark:text-red-300">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-600/30 bg-red-50 dark:bg-red-950/30 px-3 py-2 text-xs text-red-800 dark:text-red-300">
             <span>{enTranslateError}</span>
             <button
               type="button"
@@ -1739,7 +1744,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         )}
 
         {lang === 'en' && fullEn && !loadingFullEn && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-3.5 py-2 text-xs text-stone-600 dark:text-stone-300">
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200/85 dark:border-stone-800 bg-white dark:bg-[#161412] px-3 py-1.5 text-xs text-stone-600 dark:text-stone-300">
             <div className="flex items-center gap-2 flex-wrap">
               <span>
                 EN Edition ({paragraphs.length} paras · {article.sourceName})
@@ -1749,7 +1754,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 type="button"
                 onClick={() => setVocabMode((v) => !v)}
                 className={`font-semibold transition-colors ${
-                  vocabMode ? 'text-red-700 dark:text-red-400 underline' : 'text-stone-500'
+                  vocabMode ? 'text-[#B91C1C] dark:text-[#F87171] underline' : 'text-stone-500'
                 }`}
               >
                 {vocabMode ? '✓ Chạm từ để học & lưu Flashcard' : 'Bật chạm từ học EN'}
@@ -1758,15 +1763,15 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             <button
               type="button"
               onClick={() => setShowParallelVi((v) => !v)}
-              className="font-medium text-red-700 dark:text-red-400 hover:underline whitespace-nowrap"
+              className="font-medium text-[#B91C1C] dark:text-[#F87171] hover:underline whitespace-nowrap"
             >
               {showParallelVi ? 'Hide VI original' : 'Show VI/EN parallel'}
             </button>
           </div>
         )}
 
-        {/* Main Editorial Prose with Bionic Speed-Reading, Saved Quote Highlights & Contextual SEO Interlinks */}
-        <div className={`mt-4 space-y-4 ${proseSizeClass} text-stone-800 dark:text-stone-200 max-w-prose`}>
+        {/* Main Editorial Prose — full column width (680px), zero dead gaps between paragraphs */}
+        <div className={`mt-3.5 space-y-3 ${proseSizeClass} text-stone-800 dark:text-stone-200`}>
           {paragraphs.map((para, idx) => {
             const isQuoteSaved = savedQuoteSet.has(makeQuoteFingerprint(article.id, para));
             return (
@@ -1774,33 +1779,33 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               <div
                 className={`group/para relative rounded-xl transition-colors ${
                   isQuoteSaved
-                    ? 'bg-amber-50/80 dark:bg-amber-950/25 px-3.5 py-2.5 -mx-3.5 ring-1 ring-amber-400/35'
+                    ? 'bg-amber-50/80 dark:bg-amber-950/25 px-3 py-2 -mx-3 ring-1 ring-amber-400/35'
                     : ''
-                } ${lang === 'en' && showParallelVi ? 'space-y-1.5 pb-2.5 border-b border-stone-200/70 dark:border-stone-800/70' : ''}`}
+                } ${lang === 'en' && showParallelVi ? 'space-y-1 pb-2 border-b border-stone-200/70 dark:border-stone-800/70' : ''}`}
               >
                 <p
                   className={
                     idx === 0 && !speedReadMode
-                      ? 'first-letter:font-serif first-letter:text-[3rem] first-letter:font-semibold first-letter:float-left first-letter:mr-2.5 first-letter:mt-1 first-letter:leading-[0.86] first-letter:text-[#B91C1C] dark:first-letter:text-[#F87171]'
+                      ? 'first-letter:font-serif first-letter:text-[2.7rem] first-letter:font-semibold first-letter:float-left first-letter:mr-2 first-letter:mt-0.5 first-letter:leading-[0.84] first-letter:text-[#B91C1C] dark:first-letter:text-[#F87171]'
                       : ''
                   }
                 >
                   {renderTappableText(para, para, lang === 'en', true)}
                 </p>
                 {lang === 'en' && showParallelVi && viParagraphs[idx] && (
-                  <p className="text-sm leading-relaxed text-stone-500 dark:text-stone-400 italic">
+                  <p className="text-[13.5px] leading-relaxed text-stone-500 dark:text-stone-400 italic">
                     {viParagraphs[idx]}
                   </p>
                 )}
 
-                {/* Subtle Paragraph Highlight & Quote Card Actions */}
+                {/* Zero-footprint Paragraph Highlight & Quote Card Actions (only occupies space when hovered/focused/saved) */}
                 {para.length >= 45 && (
                   <div
-                    className={`mt-1.5 flex items-center gap-3 text-[11px] transition-opacity ${
+                    className={`${
                       isQuoteSaved
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover/para:opacity-100 focus-within:opacity-100'
-                    }`}
+                        ? 'mt-1 flex'
+                        : 'hidden group-hover/para:flex focus-within:flex mt-1'
+                    } items-center gap-3 text-[11px]`}
                   >
                     <button
                       type="button"
@@ -1837,7 +1842,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 )}
               </div>
 
-              {/* Deduplicated Original In-Article Photos Extracted From Source Newspaper (max 4 inline + 1 cover <= 5 total, zero duplicates) */}
+              {/* Deduplicated Original In-Article Photos Extracted From Source Newspaper */}
               {(imagesByParagraph.get(idx) || []).map((photo, pIdx) => {
                 const isExternal = /^https?:\/\//i.test(photo.url);
                 const resolvedPhotoUrl =
@@ -1845,11 +1850,11 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                     ? `/api/news/image-proxy?url=${encodeURIComponent(photo.url)}`
                     : photo.url;
                 return (
-                  <figure key={`${photo.url}-${pIdx}`} className="my-5">
+                  <figure key={`${photo.url}-${pIdx}`} className="my-3.5">
                     <button
                       type="button"
                       onClick={() => setLightboxIndex(photo.galleryIdx)}
-                      className="group relative block w-full overflow-hidden rounded-2xl bg-stone-200/70 dark:bg-stone-800/70 ring-1 ring-inset ring-black/5 dark:ring-white/10 text-left cursor-zoom-in"
+                      className="group relative block w-full overflow-hidden rounded-xl bg-stone-200/70 dark:bg-stone-800/70 ring-1 ring-inset ring-black/5 dark:ring-white/10 text-left cursor-zoom-in"
                       title={lang === 'vi' ? 'Nhấn để mở bộ sưu tập ảnh' : 'Click to open gallery'}
                     >
                       <img
@@ -1871,16 +1876,16 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                             }));
                           }
                         }}
-                        className="w-full max-h-[460px] object-cover tm24-img-zoom"
+                        className="w-full max-h-[420px] object-cover tm24-img-zoom"
                       />
-                      <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-stone-950/70 text-white text-[11px] font-medium opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm">
-                        <Maximize2 className="w-3.5 h-3.5" />
+                      <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-stone-950/70 text-white text-[11px] font-medium opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm">
+                        <Maximize2 className="w-3 h-3" />
                         <span className="font-mono tabular-nums">
                           {photo.galleryIdx + 1}/{galleryPhotos.length}
                         </span>
                       </span>
                     </button>
-                    <figcaption className="mt-1.5 text-xs text-stone-500 dark:text-stone-400 italic leading-snug">
+                    <figcaption className="mt-1 text-[11.5px] text-stone-500 dark:text-stone-400 italic leading-snug">
                       {photo.caption ||
                         (lang === 'vi'
                           ? `Ảnh từ bài viết gốc · ${article.sourceName}`
@@ -1895,19 +1900,19 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   config={adSenseConfig}
                   placement="inArticle"
                   lang={lang}
-                  className="my-4"
+                  className="my-3"
                 />
               )}
 
-              {/* Contextual In-Article SEO Interlink Callout #1 (crawlable <a> + 0ms prefetch on hover) */}
+              {/* Contextual In-Article SEO Interlink Callout #1 */}
               {!zenMode &&
                 inArticleInterlinks.length > 0 &&
                 idx === Math.min(3, Math.max(0, paragraphs.length - 2)) && (
-                  <aside className="my-5 rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412] px-4 py-3.5">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#B91C1C] dark:text-[#F87171]">
+                  <aside className="my-3.5 rounded-xl border border-stone-200/85 dark:border-stone-800/80 bg-white dark:bg-[#161412] px-3.5 py-2.5">
+                    <p className="text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171]">
                       {lang === 'vi' ? 'Tin liên quan nên đọc' : 'Related Stories · Read Next'}
                     </p>
-                    <ul className="mt-2 space-y-2">
+                    <ul className="mt-1.5 space-y-1.5">
                       {inArticleInterlinks.map((rel) => (
                         <li key={rel.id}>
                           <a
@@ -1915,9 +1920,9 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                             onMouseEnter={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
                             onTouchStart={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
                             onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(rel))}
-                            className="group flex items-start gap-2 text-left text-[15px] font-medium leading-snug text-stone-900 dark:text-stone-100 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
+                            className="group flex items-start gap-2 text-left text-[14px] font-medium leading-snug text-stone-900 dark:text-stone-100 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
                           >
-                            <ArrowRight className="w-4 h-4 mt-0.5 shrink-0 text-[#B91C1C] dark:text-[#F87171] group-hover:translate-x-0.5 transition-transform" />
+                            <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#B91C1C] dark:text-[#F87171] group-hover:translate-x-0.5 transition-transform" />
                             <span>{lang === 'en' ? rel.titleEn || rel.titleVi : rel.titleVi}</span>
                           </a>
                         </li>
@@ -1931,9 +1936,9 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 deeperInArticleInterlinks.length > 0 &&
                 paragraphs.length >= 8 &&
                 idx === 6 && (
-                  <aside className="my-5 rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-[#FAF8F4] dark:bg-[#161412] px-4 py-3.5">
+                  <aside className="my-3.5 rounded-xl border border-stone-200/85 dark:border-stone-800/80 bg-[#FAF8F4] dark:bg-[#161412] px-3.5 py-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300">
+                      <p className="text-[11px] font-semibold text-stone-600 dark:text-stone-300">
                         {lang === 'vi' ? `Đọc tiếp dòng sự kiện ${categoryLabel}` : `Continue in ${categoryLabel}`}
                       </p>
                       <a
@@ -1944,16 +1949,16 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                         {lang === 'vi' ? 'Xem tất cả →' : 'View section →'}
                       </a>
                     </div>
-                    <ul className="mt-2 space-y-2">
+                    <ul className="mt-1.5 space-y-1.5">
                       {deeperInArticleInterlinks.map((rel) => (
                         <li key={rel.id}>
                           <a
                             href={buildArticleSeoPath(rel)}
                             onMouseEnter={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
                             onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(rel))}
-                            className="group flex items-start gap-2 text-left text-[14px] font-medium leading-snug text-stone-800 dark:text-stone-200 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
+                            className="group flex items-start gap-2 text-left text-[13.5px] font-medium leading-snug text-stone-800 dark:text-stone-200 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
                           >
-                            <ArrowRight className="w-3.5 h-3.5 mt-1 shrink-0 text-stone-400 group-hover:text-[#B91C1C] transition-colors" />
+                            <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0 text-stone-400 group-hover:text-[#B91C1C] transition-colors" />
                             <span>{lang === 'en' ? rel.titleEn || rel.titleVi : rel.titleVi}</span>
                           </a>
                         </li>
@@ -1966,23 +1971,23 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           })}
         </div>
 
-        {/* Previous / Next Article Editorial Switcher (crawlable SEO <a> + Touch Swipe & Keyboard ← / →) */}
+        {/* Previous / Next Article Editorial Switcher */}
         {!zenMode && (prevArticle || nextArticle) && (
           <nav
             aria-label={lang === 'vi' ? 'Chuyển bài viết' : 'Article navigation'}
-            className="mt-8 pt-5 border-t border-stone-200/90 dark:border-stone-800/80 grid grid-cols-1 sm:grid-cols-2 gap-3"
+            className="mt-5 pt-3.5 border-t border-stone-200/80 dark:border-stone-800/80 grid grid-cols-1 sm:grid-cols-2 gap-2.5"
           >
             {prevArticle ? (
               <a
                 href={buildArticleSeoPath(prevArticle)}
                 onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(prevArticle))}
-                className="tm24-card-hover group flex flex-col items-start text-left p-3.5 rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412]"
+                className="tm24-card-hover group flex flex-col items-start text-left px-3 py-2.5 rounded-xl border border-stone-200/85 dark:border-stone-800/80 bg-white dark:bg-[#161412]"
               >
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                  <ArrowLeft className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
-                  {lang === 'vi' ? 'Bài trước (vuốt phải)' : 'Previous (swipe right)'}
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                  <ArrowLeft className="w-3 h-3 text-[#B91C1C] dark:text-[#F87171]" />
+                  {lang === 'vi' ? 'Bài trước' : 'Previous'}
                 </span>
-                <span className="mt-1 font-serif text-sm font-semibold text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2 transition-colors">
+                <span className="mt-0.5 font-serif text-[13.5px] font-semibold leading-snug text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2 transition-colors">
                   {lang === 'en' ? prevArticle.titleEn || prevArticle.titleVi : prevArticle.titleVi}
                 </span>
               </a>
@@ -1994,13 +1999,13 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               <a
                 href={buildArticleSeoPath(nextArticle)}
                 onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(nextArticle))}
-                className="tm24-card-hover group flex flex-col items-end text-right p-3.5 rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412]"
+                className="tm24-card-hover group flex flex-col items-end text-right px-3 py-2.5 rounded-xl border border-stone-200/85 dark:border-stone-800/80 bg-white dark:bg-[#161412]"
               >
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                  {lang === 'vi' ? 'Bài kế tiếp (vuốt trái)' : 'Next (swipe left)'}
-                  <ArrowRight className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                  {lang === 'vi' ? 'Bài kế tiếp' : 'Next'}
+                  <ArrowRight className="w-3 h-3 text-[#B91C1C] dark:text-[#F87171]" />
                 </span>
-                <span className="mt-1 font-serif text-sm font-semibold text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2 transition-colors">
+                <span className="mt-0.5 font-serif text-[13.5px] font-semibold leading-snug text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2 transition-colors">
                   {lang === 'en' ? nextArticle.titleEn || nextArticle.titleVi : nextArticle.titleVi}
                 </span>
               </a>
@@ -2013,12 +2018,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
         {/* Quick Reader Reactions + Clickable Topic Interlinks */}
         {!zenMode && (
-        <div className="mt-10 pt-6 border-t border-stone-200 dark:border-stone-800 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="mt-5 pt-4 border-t border-stone-200/80 dark:border-stone-800/80 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-stone-600 dark:text-stone-300">
-              {lang === 'vi' ? 'Cảm nhận của bạn về bài viết:' : 'How did you find this story?'}
+              {lang === 'vi' ? 'Cảm nhận của bạn:' : 'Your reaction:'}
             </span>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   { id: 'useful', icon: ThumbsUp, labelVi: 'Hữu ích', labelEn: 'Useful' },
@@ -2033,13 +2038,13 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => handleReaction(item.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
                       active
-                        ? 'border-red-700 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
-                        : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                        ? 'border-[#B91C1C] bg-red-50 dark:bg-red-950/40 text-[#B91C1C] dark:text-red-300'
+                        : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
+                    <Icon className="w-3 h-3" />
                     <span>{lang === 'vi' ? item.labelVi : item.labelEn}</span>
                   </button>
                 );
@@ -2047,25 +2052,25 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
               <span className="font-medium text-stone-700 dark:text-stone-300">
                 {lang === 'vi' ? 'Chủ đề:' : 'Topics:'}
               </span>
               <a
                 href={buildCategorySeoPath(article.category)}
                 onClick={(e) => handleSeoLinkClick(e, () => onSelectCategory(article.category))}
-                className="font-semibold text-red-700 dark:text-red-400 hover:underline"
+                className="font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline"
               >
                 {categoryLabel}
               </a>
               {article.tags.map((tag) => (
                 <React.Fragment key={tag}>
-                  <span aria-hidden="true">/</span>
+                  <span aria-hidden="true">·</span>
                   <button
                     type="button"
                     onClick={() => onSearchTag(tag)}
-                    className="hover:text-red-700 dark:hover:text-red-400 hover:underline"
+                    className="hover:text-[#B91C1C] dark:hover:text-[#F87171] hover:underline"
                   >
                     #{tag}
                   </button>
@@ -2078,47 +2083,42 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 href={article.sourceUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 dark:text-red-400 hover:underline whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline whitespace-nowrap"
               >
                 <span>{t(lang, 'readOriginal')}</span>
-                <ExternalLink className="w-3.5 h-3.5" />
+                <ExternalLink className="w-3 h-3" />
               </a>
             )}
           </div>
         </div>
         )}
 
-        {/* SAME-CATEGORY RELATED STORIES (Crawlable SEO <a> Interlinks) */}
+        {/* SAME-CATEGORY RELATED STORIES (Compact Editorial Grid) */}
         {!zenMode && (sameCategoryRelated.length > 0 || crossCategoryRelated.length > 0) && (
-          <section className="mt-12 pt-8 border-t border-stone-200 dark:border-stone-800 space-y-6">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
-                  {categoryLabel}
-                </p>
-                <h2 className="font-serif text-2xl font-semibold text-stone-950 dark:text-stone-50 mt-0.5">
-                  {lang === 'vi' ? `Tin liên quan cùng chuyên mục ${categoryLabel}` : `More in ${categoryLabel}`}
-                </h2>
-              </div>
+          <section className="mt-6 pt-5 border-t border-stone-200/80 dark:border-stone-800/80 space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-serif text-lg sm:text-xl font-semibold text-stone-950 dark:text-stone-50">
+                {lang === 'vi' ? `Tin cùng chuyên mục ${categoryLabel}` : `More in ${categoryLabel}`}
+              </h2>
               <a
                 href={buildCategorySeoPath(article.category)}
                 onClick={(e) => handleSeoLinkClick(e, () => onSelectCategory(article.category))}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 dark:text-red-400 hover:underline"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline"
               >
-                <span>{lang === 'vi' ? 'Xem toàn bộ chuyên mục' : 'View all in section'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Xem toàn bộ' : 'View all'}</span>
+                <ArrowRight className="w-3 h-3" />
               </a>
             </div>
 
             {sameCategoryRelated.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {sameCategoryRelated.map((rel) => (
                   <a
                     key={rel.id}
                     href={buildArticleSeoPath(rel)}
                     onMouseEnter={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
                     onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(rel))}
-                    className="group flex flex-col text-left rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden hover:border-red-700/40 transition-colors"
+                    className="group flex flex-col text-left rounded-xl border border-stone-200/85 dark:border-stone-800 bg-white dark:bg-[#161412] overflow-hidden hover:border-[#B91C1C]/40 transition-colors"
                   >
                     <div className="aspect-[16/9] w-full overflow-hidden bg-stone-200 dark:bg-stone-800">
                       <EditorialImage
@@ -2128,17 +2128,17 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                         className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                       />
                     </div>
-                    <div className="p-4 flex-1 flex flex-col justify-between">
+                    <div className="p-3 flex-1 flex flex-col justify-between">
                       <div>
                         <div className="flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
                           <span className="font-medium text-stone-700 dark:text-stone-300">{rel.sourceName}</span>
                           <span>·</span>
                           <span className="tabular-nums">{formatRelativeTime(rel.publishedAt, lang)}</span>
                         </div>
-                        <h3 className="mt-1.5 font-serif text-base font-semibold leading-snug text-stone-950 dark:text-stone-50 group-hover:text-red-700 dark:group-hover:text-red-400 line-clamp-2 transition-colors">
+                        <h3 className="mt-1 font-serif text-[14.5px] font-semibold leading-snug text-stone-950 dark:text-stone-50 group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2 transition-colors">
                           {lang === 'en' ? rel.titleEn || rel.titleVi : rel.titleVi}
                         </h3>
-                        <p className="mt-1.5 text-xs text-stone-600 dark:text-stone-400 line-clamp-2 leading-relaxed">
+                        <p className="mt-1 text-xs text-stone-600 dark:text-stone-400 line-clamp-2 leading-snug">
                           {lang === 'en' ? rel.summaryEn || rel.summaryVi : rel.summaryVi}
                         </p>
                       </div>
@@ -2149,29 +2149,29 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             )}
 
             {crossCategoryRelated.length > 0 && (
-              <div className="pt-4 border-t border-stone-200/70 dark:border-stone-800/70">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-3">
+              <div className="pt-3 border-t border-stone-200/70 dark:border-stone-800/70">
+                <h3 className="text-xs font-semibold text-stone-600 dark:text-stone-400 mb-2">
                   {lang === 'vi' ? 'Đáng chú ý từ chuyên mục khác' : 'Trending Across Other Sections'}
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {crossCategoryRelated.map((rel) => (
                     <a
                       key={rel.id}
                       href={buildArticleSeoPath(rel)}
                       onMouseEnter={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
                       onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(rel))}
-                      className="group flex items-start gap-3 p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-left hover:border-stone-400 dark:hover:border-stone-600 transition-colors"
+                      className="group flex items-start gap-2.5 p-2.5 rounded-xl border border-stone-200/85 dark:border-stone-800 bg-white dark:bg-[#161412] text-left hover:border-stone-400 dark:hover:border-stone-600 transition-colors"
                     >
-                      <div className="w-20 h-16 rounded-lg overflow-hidden bg-stone-200 dark:bg-stone-800 shrink-0">
+                      <div className="w-16 h-12 rounded-lg overflow-hidden bg-stone-200 dark:bg-stone-800 shrink-0">
                         <EditorialImage src={rel.imageUrl} alt={rel.titleVi} category={rel.category} />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-[11px] text-red-700 dark:text-red-400 font-medium">
+                        <p className="text-[11px] text-[#B91C1C] dark:text-[#F87171] font-medium truncate">
                           {CATEGORIES.find((c) => c.id === rel.category)?.[lang === 'vi' ? 'labelVi' : 'labelEn'] ||
                             rel.category}{' '}
                           · {rel.sourceName}
                         </p>
-                        <p className="mt-0.5 text-xs font-semibold text-stone-900 dark:text-stone-100 group-hover:text-red-700 dark:group-hover:text-red-400 line-clamp-2">
+                        <p className="mt-0.5 text-xs font-semibold leading-snug text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2">
                           {lang === 'en' ? rel.titleEn || rel.titleVi : rel.titleVi}
                         </p>
                       </div>
@@ -2185,20 +2185,20 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
         {/* Real-Time Discussion Section */}
         {!zenMode && (
-        <section className="mt-12 pt-8 border-t border-stone-200 dark:border-stone-800">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2.5">
-              <MessageSquare className="w-5 h-5 text-red-700 dark:text-red-400" />
+        <section className="mt-6 pt-5 border-t border-stone-200/80 dark:border-stone-800/80">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-serif text-lg sm:text-xl font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-[#B91C1C] dark:text-[#F87171]" />
               <span>{t(lang, 'commentsTitle')}</span>
-              <span className="text-sm font-sans font-normal text-stone-500 dark:text-stone-400 tabular-nums">
+              <span className="text-xs font-sans font-normal text-stone-500 dark:text-stone-400 tabular-nums">
                 ({comments.length})
               </span>
             </h2>
           </div>
 
           {activeOrigin !== 'cms' ? (
-            <div className="mt-5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <p className="text-sm text-stone-600 dark:text-stone-300">
+            <div className="mt-3 rounded-xl border border-stone-200/85 dark:border-stone-800 bg-white dark:bg-[#161412] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs sm:text-[13px] text-stone-600 dark:text-stone-300 leading-relaxed">
                 {lang === 'vi'
                   ? 'Đây là bản tin RSS trực tiếp từ báo ngoài. Lưu bài viết này vào Tòa soạn TinMới24 để kích hoạt phòng bình luận thời gian thực.'
                   : 'This is a live syndicated RSS dispatch. Publish it to the TinMới24 newsroom database to open real-time reader comments.'}
@@ -2208,7 +2208,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   type="button"
                   onClick={handlePromoteAndEnableComments}
                   disabled={promotingToCms}
-                  className="px-4 py-2.5 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   {promotingToCms
                     ? lang === 'vi'
@@ -2222,7 +2222,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 <button
                   type="button"
                   onClick={onSignIn}
-                  className="px-4 py-2.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold whitespace-nowrap shrink-0"
                 >
                   {t(lang, 'signIn')}
                 </button>
@@ -2231,14 +2231,14 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           ) : (
             <>
               {user ? (
-                <form onSubmit={handlePostComment} className="mt-5 space-y-3">
+                <form onSubmit={handlePostComment} className="mt-3 space-y-2">
                   <textarea
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
                     placeholder={t(lang, 'commentPlaceholder')}
                     maxLength={1000}
-                    rows={3}
-                    className="w-full rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 px-4 py-3 text-sm text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-red-700/40"
+                    rows={2}
+                    className="w-full rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161412] px-3.5 py-2.5 text-sm text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-red-700/40"
                   />
                   {commentError && (
                     <p className="text-xs text-red-700 dark:text-red-400">{commentError}</p>
@@ -2250,7 +2250,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                     <button
                       type="submit"
                       disabled={submittingComment || !commentText.trim()}
-                      className="inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50 transition-colors"
+                      className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] disabled:opacity-50 transition-colors"
                     >
                       {submittingComment ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2262,12 +2262,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   </div>
                 </form>
               ) : (
-                <div className="mt-5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5 flex flex-wrap items-center justify-between gap-4">
-                  <p className="text-sm text-stone-600 dark:text-stone-300">{t(lang, 'signInToComment')}</p>
+                <div className="mt-3 rounded-xl border border-stone-200/85 dark:border-stone-800 bg-white dark:bg-[#161412] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs sm:text-[13px] text-stone-600 dark:text-stone-300">{t(lang, 'signInToComment')}</p>
                   <button
                     type="button"
                     onClick={onSignIn}
-                    className="px-4 py-2 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold hover:opacity-90"
+                    className="px-3.5 py-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold hover:opacity-90"
                   >
                     {t(lang, 'signIn')}
                   </button>
@@ -2275,17 +2275,17 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               )}
 
               {/* Live Comments List */}
-              <div className="mt-6 divide-y divide-stone-200 dark:divide-stone-800">
+              <div className="mt-3 divide-y divide-stone-200/80 dark:divide-stone-800/80">
                 {comments.length === 0 ? (
-                  <p className="py-8 text-sm text-stone-500 dark:text-stone-400 text-center">
+                  <p className="py-5 text-xs sm:text-sm text-stone-500 dark:text-stone-400 text-center">
                     {t(lang, 'noComments')}
                   </p>
                 ) : (
                   comments.map((cmt) => {
                     const isMine = user?.uid === cmt.authorId;
                     return (
-                      <div key={cmt.id} className="py-4 flex items-start gap-3">
-                        <div className="w-9 h-9 rounded-full bg-stone-200 dark:bg-stone-800 flex items-center justify-center text-xs font-semibold text-stone-700 dark:text-stone-200 overflow-hidden shrink-0">
+                      <div key={cmt.id} className="py-3 flex items-start gap-2.5">
+                        <div className="w-8 h-8 rounded-full bg-stone-200 dark:bg-stone-800 flex items-center justify-center text-xs font-semibold text-stone-700 dark:text-stone-200 overflow-hidden shrink-0">
                           {cmt.authorPhoto ? (
                             <img
                               src={cmt.authorPhoto}
@@ -2299,7 +2299,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 text-xs">
+                            <div className="flex items-center gap-1.5 text-xs">
                               <span className="font-semibold text-stone-900 dark:text-stone-100">
                                 {cmt.authorName}
                               </span>
@@ -2344,7 +2344,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                               )}
                             </div>
                           </div>
-                          <p className="mt-1.5 text-sm text-stone-700 dark:text-stone-300 leading-relaxed whitespace-pre-wrap break-words">
+                          <p className="mt-1 text-[13.5px] text-stone-700 dark:text-stone-300 leading-relaxed whitespace-pre-wrap break-words">
                             {cmt.content}
                           </p>
                         </div>

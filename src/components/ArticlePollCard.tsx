@@ -227,9 +227,9 @@ export const ArticlePollCard: React.FC<ArticlePollCardProps> = ({ article, lang 
   const options = lang === 'en' ? poll.optionsEn : poll.optionsVi;
 
   return (
-    <section className="mt-7 rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-4 sm:p-5 space-y-3.5">
+    <section className="mt-4 rounded-xl border border-stone-200/85 dark:border-stone-800 bg-white dark:bg-[#161412] p-3.5 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171]">
           <BarChart3 className="w-3.5 h-3.5" />
           <span>{lang === 'vi' ? 'Bình chọn nhanh độc giả' : 'Live Reader Poll'}</span>
         </div>
@@ -238,11 +238,11 @@ export const ArticlePollCard: React.FC<ArticlePollCardProps> = ({ article, lang 
         </span>
       </div>
 
-      <h3 className="font-serif text-base sm:text-lg font-semibold text-stone-950 dark:text-stone-50 leading-snug">
+      <h3 className="font-serif text-[15px] sm:text-base font-semibold text-stone-950 dark:text-stone-50 leading-snug">
         {lang === 'en' ? poll.questionEn : poll.questionVi}
       </h3>
 
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         {options.map((opt, idx) => {
           const pct = totalVotes > 0 ? Math.round((counts[idx] / totalVotes) * 100) : 0;
           const isSelected = votedIndex === idx;
@@ -254,10 +254,10 @@ export const ArticlePollCard: React.FC<ArticlePollCardProps> = ({ article, lang 
               type="button"
               disabled={showResults || submitting}
               onClick={() => void handleVote(idx)}
-              className={`relative w-full text-left overflow-hidden rounded-xl border px-3.5 py-2.5 transition-colors ${
+              className={`relative w-full text-left overflow-hidden rounded-lg border px-3 py-2 transition-colors ${
                 isSelected
-                  ? 'border-red-700 dark:border-red-500 bg-red-50/40 dark:bg-red-950/20'
-                  : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 hover:border-red-700/50'
+                  ? 'border-[#B91C1C] dark:border-red-500 bg-red-50/40 dark:bg-red-950/20'
+                  : 'border-stone-200/90 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 hover:border-[#B91C1C]/50'
               }`}
             >
               {showResults && (
@@ -270,9 +270,9 @@ export const ArticlePollCard: React.FC<ArticlePollCardProps> = ({ article, lang 
                   style={{ width: `${pct}%` }}
                 />
               )}
-              <div className="relative flex items-center justify-between gap-3 text-xs sm:text-sm">
+              <div className="relative flex items-center justify-between gap-2.5 text-xs sm:text-[13px]">
                 <span className="font-medium text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
-                  {isSelected && <Check className="w-3.5 h-3.5 text-red-700 dark:text-red-400 shrink-0" />}
+                  {isSelected && <Check className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171] shrink-0" />}
                   <span>{opt}</span>
                 </span>
                 {showResults && (
@@ -287,22 +287,22 @@ export const ArticlePollCard: React.FC<ArticlePollCardProps> = ({ article, lang 
       </div>
 
       {votedIndex !== null && (
-        <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+        <div className="pt-0.5 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-stone-500 dark:text-stone-400">
             {shareNote ||
               (lang === 'vi'
-                ? 'Cảm ơn bạn đã bình chọn! Chia sẻ kết quả để rủ bạn bè tranh luận.'
+                ? 'Cảm ơn bạn đã bình chọn! Chia sẻ kết quả cùng bạn bè.'
                 : 'Thanks for voting! Share the poll chart to spark debate.')}
           </span>
           <button
             type="button"
             onClick={() => void handleExportPollCard()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 transition-opacity"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-[11px] font-semibold hover:opacity-90 transition-opacity"
           >
             {typeof navigator !== 'undefined' && 'share' in navigator ? (
-              <Share2 className="w-3.5 h-3.5" />
+              <Share2 className="w-3 h-3" />
             ) : (
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3 h-3" />
             )}
             <span>{lang === 'vi' ? 'Chia sẻ ảnh kết quả' : 'Share Poll Card'}</span>
           </button>
