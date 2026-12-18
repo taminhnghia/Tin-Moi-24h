@@ -8,7 +8,16 @@ import {
   signOut,
   type UserCredential,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  type Firestore,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const REDIRECT_PENDING_KEY = 'tm24_auth_redirect_pending';
@@ -32,7 +41,39 @@ const resolvedFirebaseConfig = {
 };
 
 const app = initializeApp(resolvedFirebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createResilientFirestore(): Firestore {
+  const dbId = firebaseConfig.firestoreDatabaseId;
+  // Force HTTP long-polling so proxies, firewalls, and preview iframes never stall
+  // Firestore WebChannel streams into a 10s "client is offline" timeout.
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      dbId
+    );
+  } catch {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true,
+          localCache: memoryLocalCache(),
+        },
+        dbId
+      );
+    } catch {
+      return getFirestore(app, dbId);
+    }
+  }
+}
+
+export const db = createResilientFirestore();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

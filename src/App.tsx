@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   Bell,
@@ -10,6 +10,7 @@ import {
   CloudDownload,
   CloudOff,
   Flame,
+  GitCommitHorizontal,
   Headphones,
   Home,
   Languages,
@@ -25,6 +26,7 @@ import {
   Shield,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Sun,
   User as UserIcon,
   X,
@@ -90,9 +92,18 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { BrandLogo } from './components/BrandLogo';
 import { DailyUtilitiesBar } from './components/DailyUtilitiesBar';
 import { VocabFlashcardsModal } from './components/VocabFlashcardsModal';
+import { KeywordWatchlistBar } from './components/KeywordWatchlistBar';
+import { EventTimelineModal } from './components/EventTimelineModal';
+import { buildEventClusters } from './lib/eventClustering';
+import {
+  articleMatchesKeyword,
+  loadWatchlistKeywords,
+  saveWatchlistKeywords,
+} from './lib/keywordWatchlist';
 import { loadVocabFlashcards, VocabFlashcard } from './lib/vocabFlashcards';
 import { prefetchArticleContent } from './lib/articlePrefetch';
-import { applyDynamicSeo } from './lib/seo';
+import { applyDynamicSeo, buildArticleSeoPath, buildCategorySeoPath, parseSeoLocation } from './lib/seo';
+import { loadSavedQuotes, removeSavedQuote, SavedQuoteItem } from './lib/savedQuotes';
 import {
   loadMyFeedPreferences,
   loadReadingStreak,
@@ -157,6 +168,50 @@ function saveCachedEnHeadlines(map: Record<string, { titleEn: string; summaryEn:
   }
 }
 
+const FAV_SOURCES_KEY = 'tm24_fav_sources_v1';
+function loadFavoriteSources(): string[] {
+  try {
+    const raw = localStorage.getItem(FAV_SOURCES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function buildInstantLocalSummaryBullets(article: NewsArticle, lang: Lang): string[] {
+  const title = (lang === 'en' ? article.titleEn || article.titleVi : article.titleVi).trim();
+  const summary = (lang === 'en' ? article.summaryEn || article.summaryVi : article.summaryVi).trim();
+  const body = (lang === 'en' ? article.contentEn || article.contentVi : article.contentVi).trim();
+  const rawPool = `${summary}. ${body}`
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 28 && s.toLowerCase() !== title.toLowerCase());
+
+  const bullets: string[] = [];
+  const seen = new Set<string>();
+  for (const s of rawPool) {
+    const key = s.slice(0, 40).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    bullets.push(s.length > 175 ? `${s.slice(0, 172)}…` : s);
+    if (bullets.length >= 3) break;
+  }
+  if (bullets.length === 0 && summary) {
+    bullets.push(summary);
+  }
+  if (bullets.length < 2) {
+    bullets.push(
+      lang === 'vi'
+        ? `Nguồn đưa tin: ${article.sourceName} · Chuyên mục ${CATEGORIES.find((c) => c.id === article.category)?.labelVi || article.category}.`
+        : `Reported by ${article.sourceName} · ${CATEGORIES.find((c) => c.id === article.category)?.labelEn || article.category}.`
+    );
+  }
+  return bullets.slice(0, 3);
+}
+
 type AppView = 'home' | 'foryou' | 'library' | 'cms';
 
 export default function App() {
@@ -172,22 +227,38 @@ export default function App() {
   const [activeView, setActiveView] = useState<AppView>('home');
   const [selectedCategory, setSelectedCategory] = useState<CategoryId | 'all'>(() => {
     try {
-      const qCat = new URLSearchParams(window.location.search).get('category');
-      if (qCat && CATEGORIES.some((c) => c.id === qCat)) return qCat as CategoryId;
+      const parsed = parseSeoLocation(window.location.pathname, window.location.search);
+      if (parsed.category) return parsed.category;
     } catch {
       // ignore
     }
     return 'all';
   });
   const [selectedSource, setSelectedSource] = useState<string>('all');
+  const [favoriteSources, setFavoriteSources] = useState<string[]>(() => loadFavoriteSources());
   const [searchQuery, setSearchQuery] = useState(() => {
     try {
-      return new URLSearchParams(window.location.search).get('q') || '';
+      return parseSeoLocation(window.location.pathname, window.location.search).searchQuery || '';
     } catch {
       return '';
     }
   });
   const [selectedArticle, setSelectedArticle] = useState<NewsArticle | null>(null);
+  const [readerZenMode, setReaderZenMode] = useState(false);
+  const [savedQuotes, setSavedQuotes] = useState<SavedQuoteItem[]>(() => loadSavedQuotes());
+  const [expandedQuickSummaries, setExpandedQuickSummaries] = useState<Record<string, boolean>>({});
+  const [quickSummaryCache, setQuickSummaryCache] = useState<
+    Record<string, { bulletsVi: string[]; bulletsEn: string[]; loading?: boolean; ai?: boolean }>
+  >({});
+
+  // Sliding crimson indicator refs for the sticky Main Category Menu
+  const categoryStripRef = useRef<HTMLDivElement | null>(null);
+  const categoryTabRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const [menuIndicator, setMenuIndicator] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 0,
+    width: 0,
+    ready: false,
+  });
 
   // Auth & User Profile
   const [authReady, setAuthReady] = useState(false);
@@ -214,10 +285,14 @@ export default function App() {
   const [history, setHistory] = useState<ReadingHistoryRecord[]>(() => loadLocalHistory());
   const [offlineVault, setOfflineVault] = useState<Record<string, NewsArticle>>(() => loadOfflineVault());
 
-  // Reader Engagement Utilities: 60s Briefing, News Reels, 2-Host Podcast, Compare, Flashcards
+  // Reader Engagement Utilities: 60s Briefing, News Reels, 2-Host Background Podcast, Event Timeline, Keyword Watchlist, Compare, Flashcards
   const [showBriefingModal, setShowBriefingModal] = useState(false);
   const [showReelsModal, setShowReelsModal] = useState(false);
-  const [showPodcastModal, setShowPodcastModal] = useState(false);
+  const [podcastMode, setPodcastMode] = useState<'closed' | 'expanded' | 'minimized'>('closed');
+  const [showTimelineModal, setShowTimelineModal] = useState(false);
+  const [selectedTimelineId, setSelectedTimelineId] = useState<string | null>(null);
+  const [watchlistKeywords, setWatchlistKeywords] = useState<string[]>(() => loadWatchlistKeywords());
+  const [activeWatchKeyword, setActiveWatchKeyword] = useState<string | null>(null);
   const [showCompareModal, setShowCompareModal] = useState(false);
   const [showFlashcardsModal, setShowFlashcardsModal] = useState(false);
   const [showMobileAccountSheet, setShowMobileAccountSheet] = useState(false);
@@ -370,12 +445,13 @@ export default function App() {
       }
 
       const userRef = doc(db, 'users', fbUser.uid);
+      const profileCacheKey = `tm24_user_profile_${fbUser.uid}`;
+      const isBootstrappedSuperAdmin =
+        Boolean(fbUser.emailVerified && fbUser.email) &&
+        SUPER_ADMIN_EMAILS.some((e) => e.toLowerCase() === fbUser.email!.toLowerCase());
       let resolvedProfile: UserProfile | null = null;
       try {
         const existingSnap = await getDoc(userRef);
-        const isBootstrappedSuperAdmin =
-          Boolean(fbUser.emailVerified && fbUser.email) &&
-          SUPER_ADMIN_EMAILS.some((e) => e.toLowerCase() === fbUser.email!.toLowerCase());
 
         if (existingSnap.exists()) {
           const data = existingSnap.data();
@@ -428,8 +504,44 @@ export default function App() {
             pushEnabled: newDoc.pushEnabled,
           };
         }
+
+        if (resolvedProfile) {
+          try {
+            localStorage.setItem(profileCacheKey, JSON.stringify(resolvedProfile));
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
       } catch (err) {
-        console.error('User profile sync error:', err);
+        const msg = err instanceof Error ? err.message : String(err);
+        const isOfflineErr =
+          msg.includes('client is offline') ||
+          msg.includes('unavailable') ||
+          msg.includes('network');
+        if (isOfflineErr) {
+          try {
+            const cachedRaw = localStorage.getItem(profileCacheKey);
+            if (cachedRaw) {
+              resolvedProfile = JSON.parse(cachedRaw) as UserProfile;
+            }
+          } catch {
+            // Ignore cache parse issues
+          }
+          if (!resolvedProfile) {
+            resolvedProfile = {
+              uid: fbUser.uid,
+              email: fbUser.email || '',
+              displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Độc giả',
+              photoURL: fbUser.photoURL || '',
+              role: isBootstrappedSuperAdmin ? 'super_admin' : 'subscriber',
+              preferredLang: lang,
+              pushEnabled: false,
+            };
+          }
+          console.warn('Firestore temporarily offline; using local authenticated profile.');
+        } else {
+          console.warn('User profile sync note:', msg);
+        }
       }
 
       setUserProfile(resolvedProfile);
@@ -602,16 +714,80 @@ export default function App() {
     );
   }, [cmsArticles, liveRssArticles]);
 
-  // Deep link support (?article=<id>)
-  useEffect(() => {
-    if (mergedArticles.length === 0) return;
-    const params = new URLSearchParams(window.location.search);
-    const artId = params.get('article');
-    if (artId && !selectedArticle) {
-      const target = mergedArticles.find((a) => a.id === artId) || offlineVault[artId];
-      if (target) setSelectedArticle(target);
+  const pushSeoPath = useCallback((nextPath: string, replace = false) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const current = `${window.location.pathname}${window.location.search}`;
+      if (current === nextPath) return;
+      if (replace) {
+        window.history.replaceState({}, '', nextPath);
+      } else {
+        window.history.pushState({}, '', nextPath);
+      }
+    } catch {
+      // Ignore History API restrictions in sandboxed environments
     }
-  }, [mergedArticles, offlineVault, selectedArticle]);
+  }, []);
+
+  // Deep link support for clean SEO paths (/tin/<slug>--<id>) and legacy (?article=<id>)
+  const initialDeepLinkResolvedRef = useRef(false);
+  useEffect(() => {
+    if (mergedArticles.length === 0 || initialDeepLinkResolvedRef.current) return;
+    const parsed = parseSeoLocation(window.location.pathname, window.location.search);
+    if (parsed.articleId) {
+      const target = mergedArticles.find((a) => a.id === parsed.articleId) || offlineVault[parsed.articleId];
+      if (target) {
+        initialDeepLinkResolvedRef.current = true;
+        setSelectedArticle(target);
+        // Normalize legacy ?article= URL into clean shareable /tin/<slug>--<id>
+        pushSeoPath(buildArticleSeoPath(target), true);
+      }
+    } else {
+      initialDeepLinkResolvedRef.current = true;
+    }
+  }, [mergedArticles, offlineVault, pushSeoPath]);
+
+  // Native Browser Back / Forward navigation sync for clean SEO URLs
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseSeoLocation(window.location.pathname, window.location.search);
+      if (parsed.articleId) {
+        const target = mergedArticles.find((a) => a.id === parsed.articleId) || offlineVault[parsed.articleId] || null;
+        setSelectedArticle(target);
+      } else {
+        setSelectedArticle(null);
+        setReaderZenMode(false);
+        setActiveView('home');
+        setFeedMode('all');
+        setSelectedCategory(parsed.category || 'all');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [mergedArticles, offlineVault]);
+
+  // Smooth sliding crimson indicator tracking active tab in the sticky Main Category Menu
+  const activeMenuTabKey =
+    activeView !== 'home' ? '' : feedMode === 'myfeed' ? 'myfeed' : selectedCategory;
+
+  const updateCategoryIndicator = useCallback(() => {
+    const strip = categoryStripRef.current;
+    const activeEl = activeMenuTabKey ? categoryTabRefs.current.get(activeMenuTabKey) : undefined;
+    if (!strip || !activeEl) {
+      setMenuIndicator((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      return;
+    }
+    const left = activeEl.offsetLeft;
+    const width = activeEl.offsetWidth;
+    setMenuIndicator({ left, width, ready: width > 0 });
+  }, [activeMenuTabKey]);
+
+  useLayoutEffect(() => {
+    updateCategoryIndicator();
+    const onResize = () => updateCategoryIndicator();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [updateCategoryIndicator, lang, selectedArticle, activeView]);
 
   // Close Desktop Tools popover on outside click
   useEffect(() => {
@@ -640,7 +816,24 @@ export default function App() {
     });
   }, [selectedArticle, selectedCategory, lang, searchQuery, mergedArticles]);
 
-  // Available newspaper sources for filtering
+  // Available newspaper sources with counts (starred favorite sources sorted first)
+  const sourceStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    const pool =
+      feedMode === 'all' && selectedCategory !== 'all'
+        ? mergedArticles.filter((a) => a.category === selectedCategory)
+        : mergedArticles;
+    for (const a of pool) {
+      if (a.sourceName) {
+        counts.set(a.sourceName, (counts.get(a.sourceName) || 0) + 1);
+      }
+    }
+    const favSet = new Set(favoriteSources);
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count, isFav: favSet.has(name) }))
+      .sort((a, b) => Number(b.isFav) - Number(a.isFav) || b.count - a.count || a.name.localeCompare(b.name));
+  }, [mergedArticles, feedMode, selectedCategory, favoriteSources]);
+
   const availableSources = useMemo(() => {
     const set = new Set<string>();
     mergedArticles.forEach((a) => {
@@ -648,6 +841,107 @@ export default function App() {
     });
     return Array.from(set).sort();
   }, [mergedArticles]);
+
+  const handleToggleFavoriteSource = useCallback((sourceName: string) => {
+    setFavoriteSources((prev) => {
+      const exists = prev.includes(sourceName);
+      const next = exists ? prev.filter((s) => s !== sourceName) : [sourceName, ...prev];
+      try {
+        localStorage.setItem(FAV_SOURCES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleQuickSummary = useCallback(
+    (article: NewsArticle) => {
+      const nextOpen = !expandedQuickSummaries[article.id];
+      setExpandedQuickSummaries((prev) => ({ ...prev, [article.id]: nextOpen }));
+      if (!nextOpen) return;
+
+      // 1. Instant 0ms local 3-bullet summary (or cached digest from localStorage)
+      const existing = quickSummaryCache[article.id];
+      if (existing && (existing.ai || existing.loading)) return;
+
+      try {
+        const cachedDigestRaw = localStorage.getItem(`tm24_digest_${article.id}`);
+        if (cachedDigestRaw) {
+          const parsed = JSON.parse(cachedDigestRaw) as { bulletsVi?: string[]; bulletsEn?: string[] };
+          if (Array.isArray(parsed.bulletsVi) && parsed.bulletsVi.length > 0) {
+            setQuickSummaryCache((prev) => ({
+              ...prev,
+              [article.id]: {
+                bulletsVi: parsed.bulletsVi!,
+                bulletsEn: parsed.bulletsEn?.length ? parsed.bulletsEn : parsed.bulletsVi!,
+                ai: true,
+                loading: false,
+              },
+            }));
+            return;
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      const instantVi = buildInstantLocalSummaryBullets(article, 'vi');
+      const instantEn = buildInstantLocalSummaryBullets(article, 'en');
+      setQuickSummaryCache((prev) => ({
+        ...prev,
+        [article.id]: { bulletsVi: instantVi, bulletsEn: instantEn, loading: true, ai: false },
+      }));
+
+      // 2. Non-blocking upgrade via /api/ai/summarize
+      void (async () => {
+        try {
+          const res = await fetch('/api/ai/summarize', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              titleVi: article.titleVi,
+              summaryVi: article.summaryVi,
+              contentVi: article.contentVi,
+            }),
+          });
+          if (!res.ok) throw new Error('summary unavailable');
+          const data = (await res.json()) as { bulletsVi?: string[]; bulletsEn?: string[] };
+          if (Array.isArray(data.bulletsVi) && data.bulletsVi.length > 0) {
+            try {
+              localStorage.setItem(`tm24_digest_${article.id}`, JSON.stringify(data));
+            } catch {
+              // ignore
+            }
+            setQuickSummaryCache((prev) => ({
+              ...prev,
+              [article.id]: {
+                bulletsVi: data.bulletsVi!,
+                bulletsEn: data.bulletsEn?.length ? data.bulletsEn : instantEn,
+                loading: false,
+                ai: true,
+              },
+            }));
+            return;
+          }
+        } catch {
+          // Keep clean instant local summary
+        }
+        setQuickSummaryCache((prev) => ({
+          ...prev,
+          [article.id]: { ...(prev[article.id] || { bulletsVi: instantVi, bulletsEn: instantEn }), loading: false },
+        }));
+      })();
+    },
+    [expandedQuickSummaries, quickSummaryCache]
+  );
+
+  // Helper for crawlable SEO <a> links that preserve Cmd/Ctrl+click & right-click copy URL
+  const handleSeoHrefClick = useCallback((e: React.MouseEvent<HTMLAnchorElement>, action: () => void) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    action();
+  }, []);
 
   // Articles matching My Feed (Followed Categories / Sources / Keywords)
   const myFeedArticles = useMemo(() => {
@@ -665,6 +959,30 @@ export default function App() {
     });
   }, [mergedArticles, myFeedPrefs]);
 
+  // Auto-clustered Hot Unfolding Event Timelines across multiple Vietnamese newspapers
+  const eventClusters = useMemo(() => buildEventClusters(mergedArticles, 7), [mergedArticles]);
+
+  const handleAddWatchKeyword = useCallback(
+    (kw: string) => {
+      const updated = saveWatchlistKeywords([kw, ...watchlistKeywords]);
+      setWatchlistKeywords(updated);
+      showToast(
+        lang === 'vi'
+          ? `Đã thêm từ khóa theo dõi "#${kw.trim()}".`
+          : `Now tracking keyword "#${kw.trim()}".`
+      );
+    },
+    [watchlistKeywords, lang, showToast]
+  );
+
+  const handleRemoveWatchKeyword = useCallback(
+    (kw: string) => {
+      const updated = saveWatchlistKeywords(watchlistKeywords.filter((item) => item !== kw));
+      setWatchlistKeywords(updated);
+    },
+    [watchlistKeywords]
+  );
+
   // Filtered articles for main feed
   const filteredArticles = useMemo(() => {
     const base = feedMode === 'myfeed' ? myFeedArticles : mergedArticles;
@@ -672,13 +990,18 @@ export default function App() {
     return base.filter((art) => {
       if (feedMode === 'all' && selectedCategory !== 'all' && art.category !== selectedCategory) return false;
       if (selectedSource !== 'all' && art.sourceName !== selectedSource) return false;
+      if (activeWatchKeyword === '__ALL_WATCHLIST__') {
+        if (!watchlistKeywords.some((kw) => articleMatchesKeyword(art, kw))) return false;
+      } else if (activeWatchKeyword) {
+        if (!articleMatchesKeyword(art, activeWatchKeyword)) return false;
+      }
       if (q) {
         const hay = `${art.titleVi} ${art.titleEn} ${art.summaryVi} ${art.sourceName} ${art.tags.join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [feedMode, mergedArticles, myFeedArticles, selectedCategory, selectedSource, searchQuery]);
+  }, [feedMode, mergedArticles, myFeedArticles, selectedCategory, selectedSource, activeWatchKeyword, watchlistKeywords, searchQuery]);
 
   // Automatic Turbo VI -> EN headline translation whenever user switches to EN mode (0ms cache + ~350ms server batch)
   const enTranslatingIdsRef = useRef<Set<string>>(new Set());
@@ -908,6 +1231,7 @@ export default function App() {
   const handleOpenArticle = useCallback(
     (article: NewsArticle) => {
       setSelectedArticle(article);
+      pushSeoPath(buildArticleSeoPath(article));
       void recordHistory(article);
       setReadingStreak(recordArticleReadForStreak(article.id));
 
@@ -922,7 +1246,22 @@ export default function App() {
         });
       }
     },
-    [recordHistory, userProfile]
+    [pushSeoPath, recordHistory, userProfile]
+  );
+
+  const handleSelectCategoryNav = useCallback(
+    (cat: CategoryId | 'all') => {
+      setSelectedArticle(null);
+      setReaderZenMode(false);
+      setActiveView('home');
+      setFeedMode('all');
+      setSelectedCategory(cat);
+      pushSeoPath(buildCategorySeoPath(cat));
+      if (typeof window !== 'undefined' && window.scrollY > 120) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [pushSeoPath]
   );
 
   const handleUpdateMyFeed = useCallback((next: MyFeedPreferences) => {
@@ -1139,21 +1478,17 @@ export default function App() {
           TOP BAR CONTRACT: Strict 1-row, 3-zone header
           [Wordmark] — [4 single-line nav links] — [1 primary action]
       ========================================================= */}
+      {!(selectedArticle && readerZenMode) && (
       <header className="relative z-40 bg-[#F8F6F2]/95 dark:bg-[#0C0B0A]/95 backdrop-blur-md border-b border-stone-200/90 dark:border-stone-800/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-12 md:h-16 flex items-center justify-between gap-4 md:gap-8">
           {/* Zone 1: Single-line brand mark & wordmark */}
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedArticle(null);
-              setActiveView('home');
-              setFeedMode('all');
-              setSelectedCategory('all');
-            }}
+          <a
+            href="/"
+            onClick={(e) => handleSeoHrefClick(e, () => handleSelectCategoryNav('all'))}
             className="whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700/40 rounded-lg"
           >
             <BrandLogo />
-          </button>
+          </a>
 
           {/* Zone 2: 4 clean single-line text navigation links */}
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-stone-600 dark:text-stone-300">
@@ -1353,6 +1688,7 @@ export default function App() {
           </div>
         </div>
       </header>
+      )}
 
       {/* Operational Daily Utilities Strip (Solar/Lunar, Live Weather, FX, 60s Briefing) */}
       {!selectedArticle && activeView !== 'cms' && (
@@ -1363,35 +1699,53 @@ export default function App() {
         />
       )}
 
-      {/* Curated Vietnamese Press Main Category Menu — Sticky at top-0 on both Mobile & Desktop with mini logo icon */}
+      {/* Curated Vietnamese Press Main Category Menu — Sticky at top-0 with Smooth Sliding Crimson Indicator */}
       {!selectedArticle && activeView !== 'cms' && (
         <nav
           aria-label={lang === 'vi' ? 'Chuyên mục tin tức' : 'News categories'}
-          className="sticky top-0 z-30 border-b border-stone-200/90 dark:border-stone-800/80 bg-white/95 dark:bg-[#141210]/95 backdrop-blur-md shadow-[0_2px_10px_-6px_rgba(20,18,16,0.14)]"
+          className="sticky top-0 z-30 border-b border-stone-200/90 dark:border-stone-800/80 bg-[#FDFCFA]/95 dark:bg-[#141210]/95 backdrop-blur-md shadow-[0_2px_10px_-6px_rgba(20,18,16,0.14)]"
         >
           <div className="max-w-7xl mx-auto px-3 sm:px-6 flex items-center gap-2.5 md:gap-4">
             {/* Compact brand icon pinned at the start of the sticky menu row (Mobile & Desktop) */}
-            <button
-              type="button"
+            <a
+              href="/"
               aria-label="TinMới24"
               title="TinMới24"
-              onClick={() => {
-                setSelectedArticle(null);
-                setActiveView('home');
-                setFeedMode('all');
-                setSelectedCategory('all');
-                if (typeof window !== 'undefined') {
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }
-              }}
+              onClick={(e) =>
+                handleSeoHrefClick(e, () => {
+                  handleSelectCategoryNav('all');
+                  if (typeof window !== 'undefined') {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                })
+              }
               className="shrink-0 pr-2.5 mr-0.5 border-r border-stone-200 dark:border-stone-800 py-1.5 flex items-center hover:opacity-85 transition-opacity"
             >
               <BrandLogo size="xs" showWordmark={false} showVersion={false} />
-            </button>
+            </a>
 
-            <div className="flex-1 min-w-0 flex items-center gap-4 overflow-x-auto no-scrollbar">
+            <div
+              ref={categoryStripRef}
+              className="relative flex-1 min-w-0 flex items-center gap-4 overflow-x-auto no-scrollbar"
+            >
+              {/* Smooth Compositor-Only Sliding Crimson Active Indicator */}
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute bottom-0 left-0 h-[2.5px] rounded-full bg-[#B91C1C] dark:bg-[#F87171] transition-[transform,width,opacity] duration-250 ease-out ${
+                  menuIndicator.ready ? 'opacity-100' : 'opacity-0'
+                }`}
+                style={{
+                  transform: `translateX(${menuIndicator.left}px)`,
+                  width: `${menuIndicator.width}px`,
+                }}
+              />
+
               <button
                 type="button"
+                ref={(el) => {
+                  if (el) categoryTabRefs.current.set('myfeed', el);
+                  else categoryTabRefs.current.delete('myfeed');
+                }}
                 onClick={() => {
                   setActiveView('home');
                   setFeedMode('myfeed');
@@ -1399,10 +1753,10 @@ export default function App() {
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }
                 }}
-                className={`py-2.5 md:py-2 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                className={`py-2.5 md:py-2 text-xs sm:text-[13px] whitespace-nowrap shrink-0 transition-colors ${
                   feedMode === 'myfeed' && activeView === 'home'
-                    ? 'border-red-700 dark:border-red-500 text-red-700 dark:text-red-400 font-semibold'
-                    : 'border-transparent text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
+                    ? 'text-[#B91C1C] dark:text-[#F87171] font-semibold'
+                    : 'font-medium text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
                 }`}
               >
                 {lang === 'vi' ? 'Theo dõi' : 'My Feed'}
@@ -1410,25 +1764,22 @@ export default function App() {
               {CATEGORIES.map((cat) => {
                 const active = feedMode === 'all' && selectedCategory === cat.id && activeView === 'home';
                 return (
-                  <button
+                  <a
                     key={cat.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveView('home');
-                      setFeedMode('all');
-                      setSelectedCategory(cat.id);
-                      if (typeof window !== 'undefined' && window.scrollY > 120) {
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }
+                    href={buildCategorySeoPath(cat.id)}
+                    ref={(el) => {
+                      if (el) categoryTabRefs.current.set(cat.id, el);
+                      else categoryTabRefs.current.delete(cat.id);
                     }}
-                    className={`py-2.5 md:py-2 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                    onClick={(e) => handleSeoHrefClick(e, () => handleSelectCategoryNav(cat.id))}
+                    className={`py-2.5 md:py-2 text-xs sm:text-[13px] whitespace-nowrap shrink-0 transition-colors ${
                       active
-                        ? 'border-red-700 dark:border-red-500 text-red-700 dark:text-red-400 font-semibold'
-                        : 'border-transparent text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
+                        ? 'text-[#B91C1C] dark:text-[#F87171] font-semibold'
+                        : 'font-medium text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
                     }`}
                   >
                     {lang === 'vi' ? cat.labelVi : cat.labelEn}
-                  </button>
+                  </a>
                 );
               })}
             </div>
@@ -1481,7 +1832,7 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setShowPodcastModal(true)}
+                onClick={() => setPodcastMode('expanded')}
                 className="tm24-press inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border border-red-700/30 bg-red-50/75 dark:bg-red-950/35 text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] whitespace-nowrap"
               >
                 <Mic className="w-3.5 h-3.5 shrink-0" />
@@ -1490,11 +1841,14 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setShowCompareModal(true)}
+                onClick={() => {
+                  setSelectedTimelineId(eventClusters[0]?.id || null);
+                  setShowTimelineModal(true);
+                }}
                 className="tm24-press inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-[#161412] text-[11px] font-medium text-stone-800 dark:text-stone-200 whitespace-nowrap"
               >
-                <Scale className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171] shrink-0" />
-                <span>{lang === 'vi' ? 'Góc nhìn' : 'Compare'}</span>
+                <GitCommitHorizontal className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171] shrink-0" />
+                <span>{lang === 'vi' ? 'Sự kiện' : 'Events'}</span>
               </button>
 
               <button
@@ -1524,11 +1878,23 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setShowPodcastModal(true)}
+                onClick={() => setPodcastMode('expanded')}
                 className="tm24-press inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-red-700/30 bg-red-50/70 dark:bg-red-950/30 text-xs font-semibold text-[#B91C1C] dark:text-[#F87171] hover:bg-red-100/80 dark:hover:bg-red-950/60 transition-colors whitespace-nowrap"
               >
                 <Mic className="w-3.5 h-3.5" />
                 <span>Podcast</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedTimelineId(eventClusters[0]?.id || null);
+                  setShowTimelineModal(true);
+                }}
+                className="tm24-press inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-[#161412] text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
+              >
+                <GitCommitHorizontal className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>{lang === 'vi' ? 'Dòng sự kiện' : 'Timelines'}</span>
               </button>
 
               <button
@@ -1681,6 +2047,88 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          {/* Interactive Newspaper Source Quick-Filter Strip (Click to filter · Star to pin favorite press) */}
+          {activeView === 'home' && sourceStats.length > 1 && (
+            <div className="border-t border-stone-100 dark:border-stone-800/70 bg-[#FAF8F4] dark:bg-[#11100E]">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 dark:text-stone-500 shrink-0 mr-1">
+                  {lang === 'vi' ? 'Nguồn báo:' : 'Press:'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSource('all')}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    selectedSource === 'all'
+                      ? 'bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] font-semibold'
+                      : 'text-stone-600 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  {t(lang, 'allSources')}
+                </button>
+                {sourceStats.map(({ name, count, isFav }) => {
+                  const active = selectedSource === name;
+                  return (
+                    <div
+                      key={name}
+                      className={`inline-flex items-center rounded-lg border shrink-0 transition-colors ${
+                        active
+                          ? 'border-[#B91C1C] bg-red-50 dark:bg-red-950/45 text-[#B91C1C] dark:text-[#F87171]'
+                          : 'border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-300 hover:border-stone-300 dark:hover:border-stone-700'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSource(active ? 'all' : name)}
+                        className="h-7 pl-2.5 pr-1.5 text-[11px] font-medium whitespace-nowrap inline-flex items-center gap-1"
+                      >
+                        <span>{name}</span>
+                        <span className="font-mono text-[10px] opacity-60 tabular-nums">{count}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFavoriteSource(name)}
+                        aria-label={isFav ? `Unpin ${name}` : `Pin ${name}`}
+                        title={
+                          lang === 'vi'
+                            ? isFav
+                              ? `Bỏ ghim ${name}`
+                              : `Ghim báo yêu thích ${name}`
+                            : isFav
+                              ? `Unpin ${name}`
+                              : `Pin favorite ${name}`
+                        }
+                        className="h-7 px-1.5 text-stone-400 hover:text-amber-500 transition-colors"
+                      >
+                        <Star
+                          className={`w-3 h-3 ${isFav ? 'fill-amber-500 text-amber-500' : ''}`}
+                        />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Keyword Watchlist & Breaking Alerts Strip */}
+          {activeView === 'home' && mergedArticles.length > 0 && (
+            <KeywordWatchlistBar
+              lang={lang}
+              articles={mergedArticles}
+              keywords={watchlistKeywords}
+              activeKeyword={activeWatchKeyword}
+              onSelectKeyword={(kw) => {
+                setActiveWatchKeyword(kw);
+                if (kw) {
+                  setSelectedCategory('all');
+                  setFeedMode('all');
+                }
+              }}
+              onAddKeyword={handleAddWatchKeyword}
+              onRemoveKeyword={handleRemoveWatchKeyword}
+            />
+          )}
         </div>
       )}
 
@@ -1733,27 +2181,20 @@ export default function App() {
             onSignIn={handleSignIn}
             onClose={() => {
               setSelectedArticle(null);
-              const url = new URL(window.location.href);
-              url.searchParams.delete('article');
-              window.history.replaceState({}, '', url.toString());
+              setReaderZenMode(false);
+              pushSeoPath(buildCategorySeoPath(selectedCategory));
             }}
             onSelectArticle={handleOpenArticle}
             onSelectCategory={(cat) => {
-              setSelectedArticle(null);
-              setActiveView('home');
-              setSelectedCategory(cat);
-              const url = new URL(window.location.href);
-              url.searchParams.delete('article');
-              window.history.replaceState({}, '', url.toString());
+              handleSelectCategoryNav(cat);
             }}
             onSearchTag={(tag) => {
               setSelectedArticle(null);
+              setReaderZenMode(false);
               setActiveView('home');
               setSelectedCategory('all');
               setSearchQuery(tag);
-              const url = new URL(window.location.href);
-              url.searchParams.delete('article');
-              window.history.replaceState({}, '', url.toString());
+              pushSeoPath(`/?q=${encodeURIComponent(tag)}`);
             }}
             isBookmarked={Boolean(history.find((h) => h.articleId === selectedArticle.id)?.isBookmarked)}
             isSavedOffline={Boolean(offlineVault[selectedArticle.id])}
@@ -1764,6 +2205,9 @@ export default function App() {
             vocabCount={vocabCards.length}
             onVocabCardsUpdated={setVocabCards}
             onOpenFlashcards={() => setShowFlashcardsModal(true)}
+            savedQuotes={savedQuotes}
+            onSavedQuotesUpdated={setSavedQuotes}
+            onZenModeChange={setReaderZenMode}
             onArticleEnriched={(enriched) => {
               setSelectedArticle((cur) => (cur && cur.id === enriched.id ? enriched : cur));
               setLiveRssArticles((prev) => {
@@ -1798,6 +2242,11 @@ export default function App() {
             collections={savedCollections}
             vocabCount={vocabCards.length}
             onOpenFlashcards={() => setShowFlashcardsModal(true)}
+            savedQuotes={savedQuotes}
+            onRemoveSavedQuote={(id) => {
+              setSavedQuotes(removeSavedQuote(id));
+              showToast(lang === 'vi' ? 'Đã xóa trích dẫn.' : 'Removed saved quote.');
+            }}
             onAssignFolder={handleAssignFolder}
             onCreateFolder={handleCreateFolder}
             onOpenArticle={handleOpenArticle}
@@ -1929,6 +2378,7 @@ export default function App() {
                   onClick={() => {
                     setSelectedCategory('all');
                     setSelectedSource('all');
+                    setActiveWatchKeyword(null);
                     setSearchQuery('');
                   }}
                   className="tm24-press px-4 py-2 rounded-lg bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] text-xs font-semibold"
@@ -1938,7 +2388,63 @@ export default function App() {
               </div>
             ) : (
               <>
-                {/* TIER 1: DOMINANT LEAD STORY (tight broadsheet split, above-the-fold) */}
+                {/* Hot Unfolding Event Timelines Strip (Front Page Top) */}
+                {selectedCategory === 'all' &&
+                  selectedSource === 'all' &&
+                  !activeWatchKeyword &&
+                  !searchQuery &&
+                  eventClusters.length > 0 && (
+                    <section
+                      aria-label={lang === 'vi' ? 'Dòng sự kiện đang diễn biến' : 'Active Event Timelines'}
+                      className="rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412] px-3.5 py-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#B91C1C] dark:text-[#F87171]">
+                          <GitCommitHorizontal className="w-3.5 h-3.5" />
+                          <span>
+                            {lang === 'vi' ? 'Dòng sự kiện nóng đa nguồn' : 'Unfolding Multi-Source Events'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedTimelineId(eventClusters[0]?.id || null);
+                            setShowTimelineModal(true);
+                          }}
+                          className="text-[11px] font-semibold text-stone-600 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171]"
+                        >
+                          {lang === 'vi' ? `Xem bản đồ (${eventClusters.length})` : `Open map (${eventClusters.length})`} →
+                        </button>
+                      </div>
+                      <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-0.5">
+                        {eventClusters.slice(0, 5).map((cl) => (
+                          <button
+                            key={cl.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedTimelineId(cl.id);
+                              setShowTimelineModal(true);
+                            }}
+                            className="w-[240px] sm:w-[270px] shrink-0 text-left rounded-lg border border-stone-200/80 dark:border-stone-800 bg-[#FAF8F4] dark:bg-stone-950/70 hover:border-[#B91C1C]/45 px-3 py-2 transition-colors"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[10px] text-stone-500 dark:text-stone-400">
+                              <span className="font-semibold text-[#B91C1C] dark:text-[#F87171] truncate">
+                                {cl.sources.slice(0, 2).join(' · ')}
+                              </span>
+                              <span className="font-mono shrink-0 tabular-nums">
+                                {cl.articles.length} {lang === 'vi' ? 'diễn biến' : 'updates'}
+                              </span>
+                            </div>
+                            <p className="mt-1 font-serif text-xs font-semibold text-stone-900 dark:text-stone-100 line-clamp-2 leading-snug">
+                              {lang === 'en' ? cl.titleEn : cl.titleVi}
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                {/* TIER 1: DOMINANT LEAD STORY (crawlable SEO <a> + Instant 3-Bullet Quick Summary) */}
                 {leadStory && (
                   <section
                     onMouseEnter={() => {
@@ -1951,10 +2457,10 @@ export default function App() {
                     }}
                     className="tm24-fade-in grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch pb-5 border-b border-stone-200/90 dark:border-stone-800/80"
                   >
-                    <button
-                      type="button"
-                      onClick={() => handleOpenArticle(leadStory)}
-                      className="lg:col-span-7 aspect-[16/9] lg:aspect-auto lg:min-h-[308px] overflow-hidden rounded-xl bg-stone-200/80 dark:bg-stone-800/80 ring-1 ring-inset ring-black/5 dark:ring-white/10 group text-left"
+                    <a
+                      href={buildArticleSeoPath(leadStory)}
+                      onClick={(e) => handleSeoHrefClick(e, () => handleOpenArticle(leadStory))}
+                      className="lg:col-span-7 aspect-[16/9] lg:aspect-auto lg:min-h-[308px] overflow-hidden rounded-xl bg-stone-200/80 dark:bg-stone-800/80 ring-1 ring-inset ring-black/5 dark:ring-white/10 group text-left block"
                     >
                       <EditorialImage
                         src={leadStory.imageUrl}
@@ -1963,7 +2469,7 @@ export default function App() {
                         priority
                         className="w-full h-full object-cover tm24-img-zoom"
                       />
-                    </button>
+                    </a>
 
                     <div className="lg:col-span-5 flex flex-col justify-between py-0.5">
                       <div>
@@ -1976,46 +2482,90 @@ export default function App() {
                               <span aria-hidden="true">·</span>
                             </>
                           )}
-                          <span className="font-semibold text-stone-800 dark:text-stone-200">
+                          <a
+                            href={buildCategorySeoPath(leadStory.category)}
+                            onClick={(e) => handleSeoHrefClick(e, () => handleSelectCategoryNav(leadStory.category))}
+                            className="font-semibold text-stone-800 dark:text-stone-200 hover:text-[#B91C1C] dark:hover:text-[#F87171]"
+                          >
                             {getCategoryLabel(leadStory.category)}
-                          </span>
+                          </a>
                           <span aria-hidden="true">·</span>
                           <span>{leadStory.sourceName}</span>
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">{formatRelativeTime(leadStory.publishedAt, lang)}</span>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleOpenArticle(leadStory)}
-                          className="mt-2 text-left group"
+                        <a
+                          href={buildArticleSeoPath(leadStory)}
+                          onClick={(e) => handleSeoHrefClick(e, () => handleOpenArticle(leadStory))}
+                          className="mt-2 text-left group block"
                         >
                           <h1 className="font-serif text-xl sm:text-2xl lg:text-[31px] font-semibold tracking-[-0.015em] leading-[1.18] text-[#141210] dark:text-[#F6F4EF] group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] transition-colors">
                             {lang === 'en' ? leadStory.titleEn || leadStory.titleVi : leadStory.titleVi}
                           </h1>
-                        </button>
+                        </a>
 
                         <p className="mt-2.5 text-sm text-stone-600 dark:text-stone-300 leading-relaxed line-clamp-3">
                           {lang === 'en' ? leadStory.summaryEn || leadStory.summaryVi : leadStory.summaryVi}
                         </p>
+
+                        {/* Instant 3-Bullet Quick Summary Panel on Lead Story */}
+                        {expandedQuickSummaries[leadStory.id] && quickSummaryCache[leadStory.id] && (
+                          <div className="mt-3 rounded-xl border border-stone-200/90 dark:border-stone-800 bg-[#FAF8F4] dark:bg-[#161412] p-3 space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171]">
+                              <span className="inline-flex items-center gap-1">
+                                <Sparkles className="w-3 h-3" />
+                                {lang === 'vi' ? '3 ý chính tóm tắt nhanh' : '3-Point Quick Summary'}
+                              </span>
+                              {quickSummaryCache[leadStory.id].loading && (
+                                <Loader2 className="w-3 h-3 animate-spin text-stone-400" />
+                              )}
+                            </div>
+                            <ul className="space-y-1 text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
+                              {(lang === 'en'
+                                ? quickSummaryCache[leadStory.id].bulletsEn
+                                : quickSummaryCache[leadStory.id].bulletsVi
+                              ).map((pt, i) => (
+                                <li key={i} className="flex items-start gap-2">
+                                  <span className="font-mono text-[10px] font-semibold text-[#B91C1C] dark:text-[#F87171] mt-0.5 shrink-0">
+                                    0{i + 1}
+                                  </span>
+                                  <span>{pt}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                       </div>
 
-                      <div className="mt-3.5 pt-3 border-t border-stone-200/90 dark:border-stone-800/80 flex items-center justify-between gap-2.5">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenArticle(leadStory)}
+                      <div className="mt-3.5 pt-3 border-t border-stone-200/90 dark:border-stone-800/80 flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <a
+                            href={buildArticleSeoPath(leadStory)}
+                            onClick={(e) => handleSeoHrefClick(e, () => handleOpenArticle(leadStory))}
                             className="tm24-press px-3.5 py-2 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] shadow-[0_1px_3px_rgba(185,28,28,0.28)] transition-colors whitespace-nowrap"
                           >
                             {lang === 'vi' ? 'Đọc chi tiết' : 'Read Story'}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleQuickSummary(leadStory)}
+                            className={`tm24-press inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors ${
+                              expandedQuickSummaries[leadStory.id]
+                                ? 'border-[#B91C1C]/45 bg-red-50/75 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
+                                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+                            }`}
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                            <span>{lang === 'vi' ? 'Tóm tắt nhanh' : 'Quick Brief'}</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => setShowCompareModal(true)}
-                            className="tm24-press inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 whitespace-nowrap"
+                            className="tm24-press hidden sm:inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 whitespace-nowrap"
                           >
                             <Scale className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
-                            <span>{lang === 'vi' ? 'So sánh báo' : 'Compare'}</span>
+                            <span>{lang === 'vi' ? 'So sánh' : 'Compare'}</span>
                           </button>
                         </div>
 
@@ -2059,7 +2609,7 @@ export default function App() {
                   </section>
                 )}
 
-                {/* TIER 2: SECONDARY FEATURED TRIO (tighter editorial cards) */}
+                {/* TIER 2: SECONDARY FEATURED TRIO (crawlable SEO <a> + Quick Summary) */}
                 {secondaryStories.length > 0 && (
                   <section className="grid grid-cols-1 md:grid-cols-3 gap-4 pb-5 border-b border-stone-200/90 dark:border-stone-800/80">
                     {secondaryStories.map((art, sIdx) => (
@@ -2075,10 +2625,10 @@ export default function App() {
                         }}
                         className={`tm24-card tm24-stagger-${Math.min(3, sIdx + 1)} group flex flex-col rounded-xl bg-white dark:bg-[#161412] border border-stone-200/80 dark:border-stone-800/80 p-2.5`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => handleOpenArticle(art)}
-                          className="aspect-[16/9] w-full overflow-hidden rounded-lg bg-stone-200/80 dark:bg-stone-800/80 ring-1 ring-inset ring-black/5 dark:ring-white/10"
+                        <a
+                          href={buildArticleSeoPath(art)}
+                          onClick={(e) => handleSeoHrefClick(e, () => handleOpenArticle(art))}
+                          className="aspect-[16/9] w-full overflow-hidden rounded-lg bg-stone-200/80 dark:bg-stone-800/80 ring-1 ring-inset ring-black/5 dark:ring-white/10 block"
                         >
                           <EditorialImage
                             src={art.imageUrl}
@@ -2086,28 +2636,71 @@ export default function App() {
                             category={art.category}
                             className="w-full h-full object-cover tm24-img-zoom"
                           />
-                        </button>
+                        </a>
                         <div className="mt-2.5 px-0.5 flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
-                          <span className="font-semibold text-[#B91C1C] dark:text-[#F87171]">
+                          <a
+                            href={buildCategorySeoPath(art.category)}
+                            onClick={(e) => handleSeoHrefClick(e, () => handleSelectCategoryNav(art.category))}
+                            className="font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline"
+                          >
                             {getCategoryLabel(art.category)}
-                          </span>
+                          </a>
                           <span aria-hidden="true">·</span>
                           <span>{art.sourceName}</span>
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">{formatRelativeTime(art.publishedAt, lang)}</span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenArticle(art)}
-                          className="mt-1 px-0.5 text-left"
+                        <a
+                          href={buildArticleSeoPath(art)}
+                          onClick={(e) => handleSeoHrefClick(e, () => handleOpenArticle(art))}
+                          className="mt-1 px-0.5 text-left block"
                         >
                           <h2 className="font-serif text-base sm:text-lg font-semibold leading-snug text-[#141210] dark:text-[#F6F4EF] group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] transition-colors line-clamp-2">
                             {lang === 'en' ? art.titleEn || art.titleVi : art.titleVi}
                           </h2>
-                        </button>
-                        <p className="mt-1 px-0.5 pb-1 text-xs text-stone-600 dark:text-stone-400 leading-relaxed line-clamp-2">
+                        </a>
+                        <p className="mt-1 px-0.5 text-xs text-stone-600 dark:text-stone-400 leading-relaxed line-clamp-2">
                           {lang === 'en' ? art.summaryEn || art.summaryVi : art.summaryVi}
                         </p>
+
+                        <div className="mt-2 pt-1.5 px-0.5 flex items-center justify-between">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleQuickSummary(art)}
+                            className={`inline-flex items-center gap-1 text-[11px] font-medium transition-colors ${
+                              expandedQuickSummaries[art.id]
+                                ? 'text-[#B91C1C] dark:text-[#F87171]'
+                                : 'text-stone-500 hover:text-[#B91C1C] dark:hover:text-[#F87171]'
+                            }`}
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>
+                              {expandedQuickSummaries[art.id]
+                                ? lang === 'vi'
+                                  ? 'Ẩn tóm tắt'
+                                  : 'Hide brief'
+                                : lang === 'vi'
+                                  ? 'Tóm tắt nhanh'
+                                  : 'Quick brief'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {expandedQuickSummaries[art.id] && quickSummaryCache[art.id] && (
+                          <ul className="mt-2 rounded-lg border border-stone-200/80 dark:border-stone-800 bg-[#FAF8F4] dark:bg-stone-950 p-2.5 space-y-1 text-[11px] text-stone-700 dark:text-stone-300 leading-relaxed">
+                            {(lang === 'en'
+                              ? quickSummaryCache[art.id].bulletsEn
+                              : quickSummaryCache[art.id].bulletsVi
+                            ).map((pt, i) => (
+                              <li key={i} className="flex items-start gap-1.5">
+                                <span className="font-mono text-[10px] font-semibold text-[#B91C1C] dark:text-[#F87171] mt-0.5 shrink-0">
+                                  0{i + 1}
+                                </span>
+                                <span>{pt}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </article>
                     ))}
                   </section>
@@ -2143,10 +2736,10 @@ export default function App() {
                             }}
                             className="py-3.5 first:pt-0 group flex gap-3 sm:gap-4 items-start transition-colors"
                           >
-                            <button
-                              type="button"
-                              onClick={() => handleOpenArticle(art)}
-                              className="w-24 h-18 sm:w-40 sm:h-24 rounded-lg overflow-hidden bg-stone-200/80 dark:bg-stone-800/80 ring-1 ring-inset ring-black/5 dark:ring-white/10 shrink-0"
+                            <a
+                              href={buildArticleSeoPath(art)}
+                              onClick={(e) => handleSeoHrefClick(e, () => handleOpenArticle(art))}
+                              className="w-24 h-18 sm:w-40 sm:h-24 rounded-lg overflow-hidden bg-stone-200/80 dark:bg-stone-800/80 ring-1 ring-inset ring-black/5 dark:ring-white/10 shrink-0 block"
                             >
                               <EditorialImage
                                 src={art.imageUrl}
@@ -2154,13 +2747,17 @@ export default function App() {
                                 category={art.category}
                                 className="w-full h-full object-cover tm24-img-zoom"
                               />
-                            </button>
+                            </a>
 
                             <div className="flex-1 min-w-0">
                               <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
-                                <span className="font-semibold text-red-700 dark:text-red-400">
+                                <a
+                                  href={buildCategorySeoPath(art.category)}
+                                  onClick={(e) => handleSeoHrefClick(e, () => handleSelectCategoryNav(art.category))}
+                                  className="font-semibold text-red-700 dark:text-red-400 hover:underline"
+                                >
                                   {getCategoryLabel(art.category)}
-                                </span>
+                                </a>
                                 <span aria-hidden="true">·</span>
                                 <span className="font-medium text-stone-700 dark:text-stone-300">
                                   {art.sourceName}
@@ -2177,21 +2774,41 @@ export default function App() {
                                 )}
                               </div>
 
-                              <button
-                                type="button"
-                                onClick={() => handleOpenArticle(art)}
+                              <a
+                                href={buildArticleSeoPath(art)}
+                                onClick={(e) => handleSeoHrefClick(e, () => handleOpenArticle(art))}
                                 className="mt-1.5 text-left block"
                               >
                                 <h3 className="font-serif text-base sm:text-xl font-semibold text-stone-950 dark:text-stone-50 leading-snug group-hover:text-red-700 dark:group-hover:text-red-400 transition-colors line-clamp-2">
                                   {lang === 'en' ? art.titleEn || art.titleVi : art.titleVi}
                                 </h3>
-                              </button>
+                              </a>
 
                               <p className="hidden sm:block mt-1.5 text-sm text-stone-600 dark:text-stone-400 line-clamp-2 leading-relaxed">
                                 {lang === 'en' ? art.summaryEn || art.summaryVi : art.summaryVi}
                               </p>
 
-                              <div className="mt-2.5 flex items-center gap-4 text-xs text-stone-500 dark:text-stone-400">
+                              <div className="mt-2.5 flex flex-wrap items-center gap-3.5 text-xs text-stone-500 dark:text-stone-400">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleQuickSummary(art)}
+                                  className={`inline-flex items-center gap-1 transition-colors ${
+                                    expandedQuickSummaries[art.id]
+                                      ? 'text-[#B91C1C] dark:text-[#F87171] font-semibold'
+                                      : 'hover:text-[#B91C1C] dark:hover:text-[#F87171]'
+                                  }`}
+                                >
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  <span>
+                                    {expandedQuickSummaries[art.id]
+                                      ? lang === 'vi'
+                                        ? 'Ẩn tóm tắt'
+                                        : 'Hide brief'
+                                      : lang === 'vi'
+                                        ? 'Tóm tắt nhanh'
+                                        : 'Quick brief'}
+                                  </span>
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => handleToggleOffline(art)}
@@ -2211,6 +2828,22 @@ export default function App() {
                                   <span>{t(lang, 'bookmark')}</span>
                                 </button>
                               </div>
+
+                              {expandedQuickSummaries[art.id] && quickSummaryCache[art.id] && (
+                                <ul className="mt-2.5 rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161412] p-3 space-y-1.5 text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
+                                  {(lang === 'en'
+                                    ? quickSummaryCache[art.id].bulletsEn
+                                    : quickSummaryCache[art.id].bulletsVi
+                                  ).map((pt, i) => (
+                                    <li key={i} className="flex items-start gap-2">
+                                      <span className="font-mono text-[10px] font-semibold text-[#B91C1C] dark:text-[#F87171] mt-0.5 shrink-0">
+                                        0{i + 1}
+                                      </span>
+                                      <span>{pt}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
                             </div>
                           </article>
                         </React.Fragment>
@@ -2332,7 +2965,7 @@ export default function App() {
                       <div className="grid grid-cols-2 gap-2 pt-0.5">
                         <button
                           type="button"
-                          onClick={() => setShowPodcastModal(true)}
+                          onClick={() => setPodcastMode('expanded')}
                           className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition-colors"
                         >
                           <Mic className="w-3.5 h-3.5" />
@@ -2393,7 +3026,8 @@ export default function App() {
         </Suspense>
       </main>
 
-      {/* Quiet Editorial Footer (Desktop — compact padding) */}
+      {/* Quiet Editorial Footer (Desktop — hidden during Zen Focus Reading Mode) */}
+      {!(selectedArticle && readerZenMode) && (
       <footer className="hidden md:block border-t border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#11100E] py-5">
         <div className="max-w-7xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-stone-500 dark:text-stone-400">
           <div className="flex items-center gap-3">
@@ -2413,7 +3047,7 @@ export default function App() {
             <button type="button" onClick={() => setShowReelsModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
               Tin Reels 60s
             </button>
-            <button type="button" onClick={() => setShowPodcastModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
+            <button type="button" onClick={() => setPodcastMode('expanded')} className="hover:text-stone-900 dark:hover:text-stone-100">
               Podcast 2 MC
             </button>
             <button type="button" onClick={() => setShowCompareModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
@@ -2428,6 +3062,7 @@ export default function App() {
           </div>
         </div>
       </footer>
+      )}
 
       {/* Compact Editorial Footer (Mobile — sits cleanly above bottom nav) */}
       {!selectedArticle && (
@@ -2473,11 +3108,24 @@ export default function App() {
           />
         )}
 
-        {showPodcastModal && (
+        {podcastMode !== 'closed' && (
           <PodcastShowModal
             articles={mergedArticles}
             lang={lang}
-            onClose={() => setShowPodcastModal(false)}
+            minimized={podcastMode === 'minimized'}
+            onMinimize={() => setPodcastMode('minimized')}
+            onExpand={() => setPodcastMode('expanded')}
+            onClose={() => setPodcastMode('closed')}
+            onOpenArticle={handleOpenArticle}
+          />
+        )}
+
+        {showTimelineModal && (
+          <EventTimelineModal
+            clusters={eventClusters}
+            initialClusterId={selectedTimelineId}
+            lang={lang}
+            onClose={() => setShowTimelineModal(false)}
             onOpenArticle={handleOpenArticle}
           />
         )}
@@ -2592,6 +3240,18 @@ export default function App() {
               >
                 <BookOpen className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
                 <span>Flashcards ({vocabCards.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  setShowCompareModal(true);
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100"
+              >
+                <Scale className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>{lang === 'vi' ? 'Đa góc nhìn' : 'Compare'}</span>
               </button>
 
               <button

@@ -11,8 +11,8 @@ export interface PrefetchedArticlePayload {
   savedAt: number;
 }
 
-// Bumped to v3 so previously cached articles immediately re-fetch with balanced multi-photo extraction
-const STORAGE_KEY = 'tm24_full_vi_cache_v3';
+// Bumped to v5 so cached articles immediately refresh with fuzzy-deduplicated <=4 inline photos
+const STORAGE_KEY = 'tm24_full_vi_cache_v5';
 const MAX_CACHED_ARTICLES = 35;
 
 const memoryCache = new Map<string, PrefetchedArticlePayload>();
@@ -70,7 +70,7 @@ export function saveCachedFullArticle(
   memoryCache.set(articleId, {
     contentVi: payload.contentVi,
     imageUrl: payload.imageUrl,
-    images: Array.isArray(payload.images) ? payload.images.slice(0, 8) : [],
+    images: Array.isArray(payload.images) ? payload.images.slice(0, 4) : [],
     savedAt: Date.now(),
   });
   persistCache();
@@ -104,7 +104,7 @@ export async function prefetchArticleContent(
         const entry: PrefetchedArticlePayload = {
           contentVi: data.contentVi,
           imageUrl: data.imageUrl,
-          images: Array.isArray(data.images) ? data.images.slice(0, 8) : [],
+          images: Array.isArray(data.images) ? data.images.slice(0, 4) : [],
           savedAt: Date.now(),
         };
         saveCachedFullArticle(articleId, entry);

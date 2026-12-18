@@ -9,9 +9,12 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CloudDownload,
   CloudOff,
   ExternalLink,
+  Eye,
   Flame,
   Gauge,
   Image as ImageIcon,
@@ -21,6 +24,7 @@ import {
   Loader2,
   Maximize2,
   MessageSquare,
+  Quote,
   Scale,
   Send,
   Share2,
@@ -74,6 +78,13 @@ import {
   prefetchArticleContent,
   saveCachedFullArticle,
 } from '../lib/articlePrefetch';
+import {
+  areDuplicateEditorialImages,
+  buildArticleSeoPath,
+  buildArticleSeoUrl,
+  buildCategorySeoPath,
+} from '../lib/seo';
+import { makeQuoteFingerprint, SavedQuoteItem, toggleSavedQuote } from '../lib/savedQuotes';
 
 import { RsvpSpeedReaderModal } from './RsvpSpeedReaderModal';
 
@@ -99,6 +110,9 @@ interface ArticleReaderProps {
   vocabCount?: number;
   onVocabCardsUpdated?: (next: VocabFlashcard[]) => void;
   onOpenFlashcards?: () => void;
+  savedQuotes?: SavedQuoteItem[];
+  onSavedQuotesUpdated?: (next: SavedQuoteItem[]) => void;
+  onZenModeChange?: (active: boolean) => void;
 }
 
 function sanitizeId(raw: string): string {
@@ -127,6 +141,9 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   vocabCount = 0,
   onVocabCardsUpdated,
   onOpenFlashcards,
+  savedQuotes = [],
+  onSavedQuotesUpdated,
+  onZenModeChange,
 }) => {
   const [digest, setDigest] = useState<AIDigest | null>(null);
   const [loadingDigest, setLoadingDigest] = useState(false);
@@ -134,7 +151,9 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [showSharePanel, setShowSharePanel] = useState(false);
   const [showQuoteModal, setShowQuoteModal] = useState(false);
+  const [quoteModalInitialText, setQuoteModalInitialText] = useState<string | undefined>(undefined);
   const [showCompareModal, setShowCompareModal] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
   const [vocabMode, setVocabMode] = useState(true);
   const [selectedVocab, setSelectedVocab] = useState<{
     word: string;
@@ -175,13 +194,18 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
       return false;
     }
   });
-  const [zoomedPhoto, setZoomedPhoto] = useState<{ url: string; caption?: string } | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [showRsvpModal, setShowRsvpModal] = useState(false);
   const [showReaderToolsMenu, setShowReaderToolsMenu] = useState(false);
   const [failedInlineUrls, setFailedInlineUrls] = useState<Record<string, boolean>>({});
-  const [proxiedInlineUrls, setProxiedInlineUrls] = useState<Record<string, boolean>>({});
+  const [directFallbackInlineUrls, setDirectFallbackInlineUrls] = useState<Record<string, boolean>>({});
+  const onArticleEnrichedRef = useRef(onArticleEnriched);
+  onArticleEnrichedRef.current = onArticleEnriched;
+  const articleSnapshotRef = useRef(article);
+  articleSnapshotRef.current = article;
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; ignore: boolean } | null>(null);
+  const lightboxTouchStartXRef = useRef<number | null>(null);
   const voicePlayerRef = useRef<GoogleNewsVoicePlayer | null>(null);
   const isSpeaking = voiceState === 'playing' || voiceState === 'loading';
   const [selectedReaction, setSelectedReaction] = useState<'useful' | 'insightful' | 'hot' | null>(() => {
@@ -249,13 +273,14 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     const resolvedVi = prefetched?.contentVi || article.contentVi;
     setFullContentVi(resolvedVi);
     setFullImageUrl(prefetched?.imageUrl || article.imageUrl);
-    setInlineImages(prefetched?.images || []);
+    setInlineImages((prefetched?.images || []).slice(0, 4));
     setFailedInlineUrls({});
-    setProxiedInlineUrls({});
+    setDirectFallbackInlineUrls({});
     setEnTranslateError(null);
-    setZoomedPhoto(null);
+    setLightboxIndex(null);
     setShowRsvpModal(false);
     setShowReaderToolsMenu(false);
+    setQuoteModalInitialText(undefined);
 
     // Restore cached AI digest immediately if available
     try {
@@ -312,37 +337,53 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [article.id]);
 
-  // Stop audio TTS cleanly on unmount or language switch
+  // Stop audio TTS & reset Zen mode cleanly on unmount
   useEffect(() => {
     return () => {
       voicePlayerRef.current?.stop();
     };
   }, [lang]);
 
-  // 1. Automatically fetch full multi-paragraph Vietnamese article + original photos (0ms if prefetched/cached!)
+  useEffect(() => {
+    onZenModeChange?.(zenMode);
+  }, [zenMode, onZenModeChange]);
+
+  useEffect(() => {
+    return () => {
+      onZenModeChange?.(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 1. Automatically fetch full multi-paragraph Vietnamese article + original photos (stable deps so parent re-renders NEVER cancel!)
   useEffect(() => {
     const cachedHit = getCachedFullArticle(article.id);
     if (cachedHit && cachedHit.contentVi.length > 180) {
       setFullContentVi(cachedHit.contentVi);
       if (cachedHit.imageUrl) setFullImageUrl(cachedHit.imageUrl);
-      setInlineImages(cachedHit.images || []);
+      setInlineImages((cachedHit.images || []).slice(0, 4));
       setFullExtracted(true);
       setLoadingFullArticle(false);
       return;
     }
-    if (fullExtracted || !article.sourceUrl) return;
+    if (!article.sourceUrl) {
+      setFullExtracted(true);
+      return;
+    }
     let cancelled = false;
     const loadFull = async () => {
       setLoadingFullArticle(true);
       try {
         const data = await prefetchArticleContent(article.id, article.sourceUrl);
         if (cancelled) return;
+        const currentArt = articleSnapshotRef.current;
         if (data?.contentVi && data.contentVi.length > 180) {
-          saveCachedFullArticle(article.id, data);
+          const cappedImgs = (data.images || []).slice(0, 4);
+          saveCachedFullArticle(article.id, { ...data, images: cappedImgs });
           setFullContentVi(data.contentVi);
-          setInlineImages(data.images || []);
+          setInlineImages(cappedImgs);
           setEnTranslateError(null);
-          const nextImage = data.imageUrl || article.imageUrl;
+          const nextImage = data.imageUrl || currentArt.imageUrl;
           if (data.imageUrl) setFullImageUrl(data.imageUrl);
           // Clear stale short EN translation so EN translates the newly fetched full Vietnamese article
           const nextViCount = data.contentVi.split(/\n+/).filter((p) => p.trim()).length;
@@ -353,8 +394,8 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               ? prev
               : null
           );
-          onArticleEnriched?.({
-            ...article,
+          onArticleEnrichedRef.current?.({
+            ...currentArt,
             contentVi: data.contentVi,
             imageUrl: nextImage,
           });
@@ -372,7 +413,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [article, fullExtracted, onArticleEnriched]);
+  }, [article.id, article.sourceUrl]);
 
   // 2. Automatically translate ENTIRE Vietnamese article paragraph-by-paragraph into English whenever lang === 'en'
   const translateFullToEnglish = async (sourceViContent: string) => {
@@ -549,7 +590,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const readMinutes = Math.max(2, Math.ceil(rawBody.split(/\s+/).length / 190));
 
   // Same-category related articles & in-article contextual interlinks
-  const { sameCategoryRelated, inArticleInterlinks, crossCategoryRelated } = useMemo(() => {
+  const { sameCategoryRelated, inArticleInterlinks, deeperInArticleInterlinks, crossCategoryRelated } = useMemo(() => {
     const others = allArticles.filter((a) => a.id !== article.id);
     const currentTags = new Set(article.tags.map((tag) => tag.toLowerCase()));
 
@@ -570,12 +611,14 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
       .sort((a, b) => scoreArticle(b) - scoreArticle(a) || b.viewsCount - a.viewsCount);
 
     const interlinks = (sameCat.length >= 2 ? sameCat : [...sameCat, ...crossCat]).slice(0, 3);
+    const deeperInterlinks = [...sameCat.slice(3, 5), ...crossCat.slice(0, 2)].slice(0, 2);
     const relatedGrid = sameCat.slice(0, 6);
     const discoverMore = crossCat.slice(0, 4);
 
     return {
       sameCategoryRelated: relatedGrid,
       inArticleInterlinks: interlinks,
+      deeperInArticleInterlinks: deeperInterlinks,
       crossCategoryRelated: discoverMore,
     };
   }, [allArticles, article.id, article.category, article.tags]);
@@ -622,12 +665,81 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [showReaderToolsMenu]);
 
-  // Desktop keyboard navigation: ArrowLeft (Prev article) / ArrowRight (Next article)
+  // Strictly deduplicate inline photos against cover AND against each other (zero duplicate photos!)
+  const uniqueInlineImages = useMemo(() => {
+    const result: ArticleInlineImage[] = [];
+    const seenUrls: string[] = [];
+    if (fullImageUrl) seenUrls.push(fullImageUrl);
+    if (article.imageUrl && !seenUrls.includes(article.imageUrl)) seenUrls.push(article.imageUrl);
+
+    for (const img of inlineImages) {
+      if (!img?.url || failedInlineUrls[img.url]) continue;
+      if (seenUrls.some((existing) => areDuplicateEditorialImages(existing, img.url))) continue;
+      seenUrls.push(img.url);
+      result.push(img);
+      if (result.length >= 4) break;
+    }
+    return result;
+  }, [inlineImages, fullImageUrl, article.imageUrl, failedInlineUrls]);
+
+  // Unified ordered gallery list: [Cover Photo, ...Deduplicated Inline Photos]
+  const galleryPhotos = useMemo(() => {
+    const items: { rawUrl: string; displayUrl: string; caption: string }[] = [];
+    if (fullImageUrl) {
+      const isExt = /^https?:\/\//i.test(fullImageUrl);
+      items.push({
+        rawUrl: fullImageUrl,
+        displayUrl: isExt ? `/api/news/image-proxy?url=${encodeURIComponent(fullImageUrl)}` : fullImageUrl,
+        caption: `${displayTitle} · ${article.sourceName}`,
+      });
+    }
+    for (const photo of uniqueInlineImages) {
+      const isExt = /^https?:\/\//i.test(photo.url);
+      const displayUrl =
+        isExt && !directFallbackInlineUrls[photo.url]
+          ? `/api/news/image-proxy?url=${encodeURIComponent(photo.url)}`
+          : photo.url;
+      items.push({
+        rawUrl: photo.url,
+        displayUrl,
+        caption:
+          photo.caption ||
+          (lang === 'vi'
+            ? `Ảnh từ bài viết gốc · ${article.sourceName}`
+            : `Original article photo · ${article.sourceName}`),
+      });
+    }
+    return items;
+  }, [fullImageUrl, uniqueInlineImages, directFallbackInlineUrls, displayTitle, article.sourceName, lang]);
+
+  // Desktop keyboard navigation: Lightbox gallery (← / → / Esc) OR Article Prev/Next
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (showQuoteModal || showCompareModal || zoomedPhoto || showRsvpModal) return;
+      if (lightboxIndex !== null) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setLightboxIndex(null);
+        } else if (e.key === 'ArrowRight' && galleryPhotos.length > 1) {
+          e.preventDefault();
+          setLightboxIndex((prev) => (prev === null ? null : (prev + 1) % galleryPhotos.length));
+        } else if (e.key === 'ArrowLeft' && galleryPhotos.length > 1) {
+          e.preventDefault();
+          setLightboxIndex((prev) =>
+            prev === null ? null : (prev - 1 + galleryPhotos.length) % galleryPhotos.length
+          );
+        }
+        return;
+      }
+      if (e.key === 'Escape' && zenMode) {
+        setZenMode(false);
+        return;
+      }
+      if (showQuoteModal || showCompareModal || showRsvpModal) return;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      ) {
         return;
       }
       if (e.key === 'ArrowRight' && nextArticle) {
@@ -640,21 +752,53 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [nextArticle, prevArticle, onSelectArticle, showQuoteModal, showCompareModal, zoomedPhoto, showRsvpModal]);
+  }, [
+    lightboxIndex,
+    galleryPhotos.length,
+    zenMode,
+    nextArticle,
+    prevArticle,
+    onSelectArticle,
+    showQuoteModal,
+    showCompareModal,
+    showRsvpModal,
+  ]);
 
-  // Group extracted original inline photos by their target paragraph index
+  // Group deduplicated original inline photos by their target paragraph index
   const imagesByParagraph = useMemo(() => {
-    const map = new Map<number, ArticleInlineImage[]>();
-    if (!inlineImages.length || paragraphs.length === 0) return map;
-    for (const img of inlineImages) {
-      if (!img.url || failedInlineUrls[img.url]) continue;
+    const map = new Map<number, (ArticleInlineImage & { galleryIdx: number })[]>();
+    if (!uniqueInlineImages.length || paragraphs.length === 0) return map;
+    const baseOffset = fullImageUrl ? 1 : 0;
+    uniqueInlineImages.forEach((img, idx) => {
       const clampedIdx = Math.min(Math.max(0, img.afterParagraph), paragraphs.length - 1);
       const list = map.get(clampedIdx) || [];
-      list.push(img);
+      list.push({ ...img, galleryIdx: baseOffset + idx });
       map.set(clampedIdx, list);
-    }
+    });
     return map;
-  }, [inlineImages, paragraphs.length, failedInlineUrls]);
+  }, [uniqueInlineImages, paragraphs.length, fullImageUrl]);
+
+  const savedQuoteSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const q of savedQuotes) {
+      if (q.articleId === article.id) {
+        set.add(makeQuoteFingerprint(q.articleId, q.text));
+      }
+    }
+    return set;
+  }, [savedQuotes, article.id]);
+
+  const handleToggleSaveParagraphQuote = (paraText: string) => {
+    const result = toggleSavedQuote({
+      articleId: article.id,
+      articleTitle: displayTitle,
+      articleCategory: article.category,
+      sourceName: article.sourceName,
+      articlePath: buildArticleSeoPath(article),
+      text: paraText,
+    });
+    onSavedQuotesUpdated?.(result.quotes);
+  };
 
   const setFontScaleDirect = (next: 'sm' | 'md' | 'lg' | 'xl') => {
     setFontScale(next);
@@ -666,7 +810,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   };
 
   const handleTouchStartSwipe = (e: React.TouchEvent<HTMLElement>) => {
-    if (showQuoteModal || showCompareModal || zoomedPhoto || showRsvpModal || selectedVocab) return;
+    if (showQuoteModal || showCompareModal || lightboxIndex !== null || showRsvpModal || selectedVocab) return;
     const touch = e.touches[0];
     if (!touch) return;
     const el = e.target as HTMLElement | null;
@@ -919,11 +1063,15 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   };
 
   const shareUrl = useMemo(() => {
-    if (typeof window === 'undefined') return article.sourceUrl;
-    const url = new URL(window.location.href);
-    url.searchParams.set('article', article.id);
-    return url.toString();
-  }, [article.id, article.sourceUrl]);
+    return buildArticleSeoUrl(article);
+  }, [article]);
+
+  // Helper for crawlable SEO <a> links that open SPA views on normal left-click (while preserving Cmd/Ctrl+click & right-click copy URL!)
+  const handleSeoLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, action: () => void) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    action();
+  };
 
   const handleShare = async () => {
     if (typeof navigator !== 'undefined' && navigator.share) {
@@ -1033,7 +1181,9 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     <article
       onTouchStart={handleTouchStartSwipe}
       onTouchEnd={handleTouchEndSwipe}
-      className="tm24-fade-opacity min-h-screen pb-24 md:pb-16"
+      className={`tm24-fade-opacity min-h-screen pb-24 md:pb-16 transition-colors duration-300 ${
+        zenMode ? 'bg-[#F6F1E7] dark:bg-[#0B0A09] pt-4 sm:pt-8' : ''
+      }`}
     >
       {/* Subtle editorial reading depth progress bar with crisp crimson glow */}
       <div className="fixed top-0 left-0 right-0 h-[3px] z-50 bg-transparent pointer-events-none">
@@ -1043,7 +1193,34 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         />
       </div>
 
-      {/* Compact Single-Row Reader Utility Bar (zero 2-row clutter on Mobile & Desktop) */}
+      {/* Floating Minimal Zen Mode Exit Bar */}
+      {zenMode && (
+        <div className="fixed top-4 right-4 z-50 flex items-center gap-1.5 rounded-xl border border-stone-300/80 dark:border-stone-700/80 bg-[#F6F1E7]/95 dark:bg-[#161412]/95 px-2.5 py-1.5 shadow-lg backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => {
+              const order: ('sm' | 'md' | 'lg' | 'xl')[] = ['sm', 'md', 'lg', 'xl'];
+              setFontScaleDirect(order[(order.indexOf(fontScale) + 1) % order.length]);
+            }}
+            className="h-8 px-2 rounded-lg text-xs font-mono font-semibold uppercase text-stone-700 dark:text-stone-200 hover:bg-stone-200/70 dark:hover:bg-stone-800 transition-colors"
+            title={lang === 'vi' ? 'Đổi cỡ chữ' : 'Cycle font size'}
+          >
+            A± {fontScale}
+          </button>
+          <span className="h-4 w-px bg-stone-300 dark:bg-stone-700" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => setZenMode(false)}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>{lang === 'vi' ? 'Thoát tập trung' : 'Exit Zen'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Compact Single-Row Reader Utility Bar (hidden during Zen Mode for distraction-free reading) */}
+      {!zenMode && (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-3 sm:pt-5 pb-3 flex items-center justify-between gap-2 border-b border-stone-200/90 dark:border-stone-800/80">
         <button
           type="button"
@@ -1134,6 +1311,22 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             }`}
           >
             {isBookmarked ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+          </button>
+
+          {/* 1-Click Copy Clean SEO URL */}
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            aria-label={copiedLink ? t(lang, 'copied') : lang === 'vi' ? 'Sao chép đường dẫn SEO' : 'Copy SEO Link'}
+            title={copiedLink ? t(lang, 'copied') : lang === 'vi' ? 'Sao chép đường dẫn SEO chia sẻ' : 'Copy shareable SEO link'}
+            className={`hidden sm:inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+              copiedLink
+                ? 'border-emerald-600/50 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+            }`}
+          >
+            {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+            <span>{copiedLink ? (lang === 'vi' ? 'Đã copy' : 'Copied') : 'Link'}</span>
           </button>
 
           {/* Compact Share Trigger */}
@@ -1237,6 +1430,25 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                     type="button"
                     onClick={() => {
                       setShowReaderToolsMenu(false);
+                      setZenMode((prev) => !prev);
+                    }}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium transition-colors ${
+                      zenMode
+                        ? 'bg-red-50 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
+                        : 'text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Eye className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                      {lang === 'vi' ? 'Chế độ Đọc tập trung (Zen)' : 'Zen Focus Reading Mode'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReaderToolsMenu(false);
+                      setQuoteModalInitialText(undefined);
                       setShowQuoteModal(true);
                     }}
                     className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
@@ -1301,54 +1513,96 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           </div>
         </div>
       </div>
+      )}
 
-      {/* Social Share Bar */}
-      {showSharePanel && (
+      {/* Social Share Bar with Copyable SEO URL */}
+      {!zenMode && showSharePanel && (
         <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-3">
-          <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900">
-            <span className="text-xs font-medium text-stone-500 dark:text-stone-400 mr-2">
-              {t(lang, 'share')}:
-            </span>
-            <a
-              href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
-            >
-              Facebook
-            </a>
-            <a
-              href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(displayTitle)}&url=${encodeURIComponent(shareUrl)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
-            >
-              X / Twitter
-            </a>
-            <a
-              href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
-            >
-              LinkedIn
-            </a>
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-700 text-white hover:bg-red-800 transition-colors"
-            >
-              {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
-              <span>{copiedLink ? t(lang, 'copied') : t(lang, 'copyLink')}</span>
-            </button>
+          <div className="space-y-2.5 p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-stone-500 dark:text-stone-400 mr-2">
+                {t(lang, 'share')}:
+              </span>
+              <a
+                href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+              >
+                Facebook
+              </a>
+              <a
+                href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(displayTitle)}&url=${encodeURIComponent(shareUrl)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+              >
+                X / Twitter
+              </a>
+              <a
+                href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+              >
+                LinkedIn
+              </a>
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-700 text-white hover:bg-red-800 transition-colors"
+              >
+                {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                <span>{copiedLink ? t(lang, 'copied') : t(lang, 'copyLink')}</span>
+              </button>
+            </div>
+            <div className="flex items-center gap-2 rounded-lg border border-stone-200/80 dark:border-stone-800 bg-stone-50 dark:bg-stone-950 px-2.5 py-1.5">
+              <span className="font-mono text-[11px] text-stone-600 dark:text-stone-400 truncate flex-1 select-all">
+                {shareUrl}
+              </span>
+            </div>
           </div>
         </div>
       )}
 
       {/* Editorial Article Header & Body (compact vertical rhythm) */}
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-3.5 sm:pt-5">
+      <div className={`${zenMode ? 'max-w-2xl' : 'max-w-3xl'} mx-auto px-4 sm:px-6 pt-3.5 sm:pt-5`}>
+        {/* Visible Crawlable SEO Breadcrumb Interlink Trail */}
+        {!zenMode && (
+          <nav
+            aria-label="Breadcrumb"
+            className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400"
+          >
+            <a
+              href="/"
+              onClick={(e) => handleSeoLinkClick(e, onClose)}
+              className="hover:text-[#B91C1C] dark:hover:text-[#F87171] hover:underline transition-colors"
+            >
+              {lang === 'vi' ? 'Trang chủ' : 'Home'}
+            </a>
+            <span aria-hidden="true">/</span>
+            <a
+              href={buildCategorySeoPath(article.category)}
+              onClick={(e) => handleSeoLinkClick(e, () => onSelectCategory(article.category))}
+              className="font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline transition-colors"
+            >
+              {categoryLabel}
+            </a>
+            <span aria-hidden="true">/</span>
+            <span className="truncate max-w-[220px] sm:max-w-[380px] text-stone-600 dark:text-stone-300">
+              {displayTitle}
+            </span>
+          </nav>
+        )}
+
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
-          <span className="font-semibold text-red-700 dark:text-red-400">{categoryLabel}</span>
+          <a
+            href={buildCategorySeoPath(article.category)}
+            onClick={(e) => handleSeoLinkClick(e, () => onSelectCategory(article.category))}
+            className="font-semibold text-red-700 dark:text-red-400 hover:underline"
+          >
+            {categoryLabel}
+          </a>
           <span aria-hidden="true">·</span>
           <span className="font-medium text-stone-700 dark:text-stone-300">{article.sourceName}</span>
           <span aria-hidden="true">·</span>
@@ -1361,6 +1615,18 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           <span className="tabular-nums">
             {article.viewsCount.toLocaleString()} {t(lang, 'views')}
           </span>
+          {galleryPhotos.length > 1 && (
+            <>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setLightboxIndex(0)}
+                className="font-medium text-stone-700 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors tabular-nums"
+              >
+                {galleryPhotos.length} {lang === 'vi' ? 'ảnh' : 'photos'}
+              </button>
+            </>
+          )}
         </div>
 
         <h1 className="mt-2 sm:mt-3 font-serif text-[25px] sm:text-4xl lg:text-[40px] font-semibold tracking-tight leading-[1.18] text-stone-950 dark:text-stone-50">
@@ -1372,6 +1638,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         </p>
 
         {/* AI Executive Digest Trigger & Output */}
+        {!zenMode && (
         <div className="mt-4 border border-stone-200 dark:border-stone-800 rounded-2xl bg-white dark:bg-stone-900 p-3.5 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div>
@@ -1416,29 +1683,27 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             </ul>
           )}
         </div>
+        )}
 
-        {/* Cover Photography with Priority LCP Loading & Click-to-Zoom Lightbox */}
+        {/* Cover Photography with Priority LCP Loading & Interactive Multi-Photo Gallery Lightbox */}
         <figure className="mt-5">
           <button
             type="button"
-            onClick={() =>
-              setZoomedPhoto({
-                url: fullImageUrl,
-                caption: `${displayTitle} · ${article.sourceName}`,
-              })
-            }
+            onClick={() => setLightboxIndex(0)}
             className="group relative block aspect-[16/9] w-full overflow-hidden rounded-2xl bg-stone-200/80 dark:bg-stone-800/80 ring-1 ring-inset ring-black/5 dark:ring-white/10 text-left cursor-zoom-in"
-            title={lang === 'vi' ? 'Nhấn để phóng to ảnh' : 'Click to enlarge image'}
+            title={lang === 'vi' ? 'Nhấn để mở bộ sưu tập ảnh' : 'Click to open photo gallery'}
           >
             <EditorialImage
               src={fullImageUrl}
               alt={displayTitle}
               category={article.category}
               priority
+              preferProxy
               className="w-full h-full object-cover tm24-img-zoom"
             />
-            <span className="absolute bottom-3 right-3 inline-flex items-center justify-center w-8 h-8 rounded-lg bg-stone-950/65 text-white opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm">
+            <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-stone-950/70 text-white text-[11px] font-medium opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm">
               <Maximize2 className="w-3.5 h-3.5" />
+              {galleryPhotos.length > 1 && <span className="font-mono tabular-nums">1/{galleryPhotos.length}</span>}
             </span>
           </button>
           <figcaption className="mt-1.5 text-xs text-stone-500 dark:text-stone-400 italic">
@@ -1500,11 +1765,19 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           </div>
         )}
 
-        {/* Main Editorial Prose with Bionic Speed-Reading & Contextual Interlinks */}
+        {/* Main Editorial Prose with Bionic Speed-Reading, Saved Quote Highlights & Contextual SEO Interlinks */}
         <div className={`mt-4 space-y-4 ${proseSizeClass} text-stone-800 dark:text-stone-200 max-w-prose`}>
-          {paragraphs.map((para, idx) => (
+          {paragraphs.map((para, idx) => {
+            const isQuoteSaved = savedQuoteSet.has(makeQuoteFingerprint(article.id, para));
+            return (
             <React.Fragment key={idx}>
-              <div className={lang === 'en' && showParallelVi ? 'space-y-1.5 pb-2.5 border-b border-stone-200/70 dark:border-stone-800/70' : ''}>
+              <div
+                className={`group/para relative rounded-xl transition-colors ${
+                  isQuoteSaved
+                    ? 'bg-amber-50/80 dark:bg-amber-950/25 px-3.5 py-2.5 -mx-3.5 ring-1 ring-amber-400/35'
+                    : ''
+                } ${lang === 'en' && showParallelVi ? 'space-y-1.5 pb-2.5 border-b border-stone-200/70 dark:border-stone-800/70' : ''}`}
+              >
                 <p
                   className={
                     idx === 0 && !speedReadMode
@@ -1519,25 +1792,65 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                     {viParagraphs[idx]}
                   </p>
                 )}
+
+                {/* Subtle Paragraph Highlight & Quote Card Actions */}
+                {para.length >= 45 && (
+                  <div
+                    className={`mt-1.5 flex items-center gap-3 text-[11px] transition-opacity ${
+                      isQuoteSaved
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover/para:opacity-100 focus-within:opacity-100'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSaveParagraphQuote(para)}
+                      className={`inline-flex items-center gap-1 font-medium transition-colors ${
+                        isQuoteSaved
+                          ? 'text-[#B91C1C] dark:text-[#F87171]'
+                          : 'text-stone-400 hover:text-[#B91C1C] dark:hover:text-[#F87171]'
+                      }`}
+                    >
+                      <Quote className="w-3 h-3" />
+                      <span>
+                        {isQuoteSaved
+                          ? lang === 'vi'
+                            ? 'Đã lưu trích dẫn'
+                            : 'Quote saved'
+                          : lang === 'vi'
+                            ? 'Lưu trích dẫn'
+                            : 'Save highlight'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuoteModalInitialText(para.slice(0, 220));
+                        setShowQuoteModal(true);
+                      }}
+                      className="inline-flex items-center gap-1 font-medium text-stone-400 hover:text-stone-800 dark:hover:text-stone-100 transition-colors"
+                    >
+                      <ImageIcon className="w-3 h-3" />
+                      <span>{lang === 'vi' ? 'Tạo ảnh Quote' : 'Quote card'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {/* Original In-Article Illustration Photos Extracted From Source Newspaper */}
+              {/* Deduplicated Original In-Article Photos Extracted From Source Newspaper (max 4 inline + 1 cover <= 5 total, zero duplicates) */}
               {(imagesByParagraph.get(idx) || []).map((photo, pIdx) => {
-                const resolvedPhotoUrl = proxiedInlineUrls[photo.url]
-                  ? `/api/news/image-proxy?url=${encodeURIComponent(photo.url)}`
-                  : photo.url;
+                const isExternal = /^https?:\/\//i.test(photo.url);
+                const resolvedPhotoUrl =
+                  isExternal && !directFallbackInlineUrls[photo.url]
+                    ? `/api/news/image-proxy?url=${encodeURIComponent(photo.url)}`
+                    : photo.url;
                 return (
                   <figure key={`${photo.url}-${pIdx}`} className="my-5">
                     <button
                       type="button"
-                      onClick={() =>
-                        setZoomedPhoto({
-                          url: resolvedPhotoUrl,
-                          caption: photo.caption || `${displayTitle} · ${article.sourceName}`,
-                        })
-                      }
+                      onClick={() => setLightboxIndex(photo.galleryIdx)}
                       className="group relative block w-full overflow-hidden rounded-2xl bg-stone-200/70 dark:bg-stone-800/70 ring-1 ring-inset ring-black/5 dark:ring-white/10 text-left cursor-zoom-in"
-                      title={lang === 'vi' ? 'Nhấn để phóng to ảnh gốc' : 'Click to enlarge original photo'}
+                      title={lang === 'vi' ? 'Nhấn để mở bộ sưu tập ảnh' : 'Click to open gallery'}
                     >
                       <img
                         src={resolvedPhotoUrl}
@@ -1546,8 +1859,8 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                         decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() => {
-                          if (!proxiedInlineUrls[photo.url] && /^https?:\/\//i.test(photo.url)) {
-                            setProxiedInlineUrls((prev) => ({
+                          if (isExternal && !directFallbackInlineUrls[photo.url]) {
+                            setDirectFallbackInlineUrls((prev) => ({
                               ...prev,
                               [photo.url]: true,
                             }));
@@ -1560,8 +1873,11 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                         }}
                         className="w-full max-h-[460px] object-cover tm24-img-zoom"
                       />
-                      <span className="absolute bottom-3 right-3 inline-flex items-center justify-center w-8 h-8 rounded-lg bg-stone-950/65 text-white opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm">
+                      <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-stone-950/70 text-white text-[11px] font-medium opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm">
                         <Maximize2 className="w-3.5 h-3.5" />
+                        <span className="font-mono tabular-nums">
+                          {photo.galleryIdx + 1}/{galleryPhotos.length}
+                        </span>
                       </span>
                     </button>
                     <figcaption className="mt-1.5 text-xs text-stone-500 dark:text-stone-400 italic leading-snug">
@@ -1574,7 +1890,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 );
               })}
 
-              {idx === 1 && (
+              {!zenMode && idx === 1 && (
                 <AdSenseSlot
                   config={adSenseConfig}
                   placement="inArticle"
@@ -1583,8 +1899,9 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 />
               )}
 
-              {/* Contextual In-Article Interlink Callout (prefetches on hover for 0ms open) */}
-              {inArticleInterlinks.length > 0 &&
+              {/* Contextual In-Article SEO Interlink Callout #1 (crawlable <a> + 0ms prefetch on hover) */}
+              {!zenMode &&
+                inArticleInterlinks.length > 0 &&
                 idx === Math.min(3, Math.max(0, paragraphs.length - 2)) && (
                   <aside className="my-5 rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412] px-4 py-3.5">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-[#B91C1C] dark:text-[#F87171]">
@@ -1593,35 +1910,72 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                     <ul className="mt-2 space-y-2">
                       {inArticleInterlinks.map((rel) => (
                         <li key={rel.id}>
-                          <button
-                            type="button"
+                          <a
+                            href={buildArticleSeoPath(rel)}
                             onMouseEnter={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
                             onTouchStart={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
-                            onClick={() => onSelectArticle(rel)}
+                            onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(rel))}
                             className="group flex items-start gap-2 text-left text-[15px] font-medium leading-snug text-stone-900 dark:text-stone-100 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
                           >
                             <ArrowRight className="w-4 h-4 mt-0.5 shrink-0 text-[#B91C1C] dark:text-[#F87171] group-hover:translate-x-0.5 transition-transform" />
                             <span>{lang === 'en' ? rel.titleEn || rel.titleVi : rel.titleVi}</span>
-                          </button>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </aside>
+                )}
+
+              {/* Contextual In-Article SEO Interlink Callout #2 for longer articles */}
+              {!zenMode &&
+                deeperInArticleInterlinks.length > 0 &&
+                paragraphs.length >= 8 &&
+                idx === 6 && (
+                  <aside className="my-5 rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-[#FAF8F4] dark:bg-[#161412] px-4 py-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300">
+                        {lang === 'vi' ? `Đọc tiếp dòng sự kiện ${categoryLabel}` : `Continue in ${categoryLabel}`}
+                      </p>
+                      <a
+                        href={buildCategorySeoPath(article.category)}
+                        onClick={(e) => handleSeoLinkClick(e, () => onSelectCategory(article.category))}
+                        className="text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline"
+                      >
+                        {lang === 'vi' ? 'Xem tất cả →' : 'View section →'}
+                      </a>
+                    </div>
+                    <ul className="mt-2 space-y-2">
+                      {deeperInArticleInterlinks.map((rel) => (
+                        <li key={rel.id}>
+                          <a
+                            href={buildArticleSeoPath(rel)}
+                            onMouseEnter={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
+                            onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(rel))}
+                            className="group flex items-start gap-2 text-left text-[14px] font-medium leading-snug text-stone-800 dark:text-stone-200 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
+                          >
+                            <ArrowRight className="w-3.5 h-3.5 mt-1 shrink-0 text-stone-400 group-hover:text-[#B91C1C] transition-colors" />
+                            <span>{lang === 'en' ? rel.titleEn || rel.titleVi : rel.titleVi}</span>
+                          </a>
                         </li>
                       ))}
                     </ul>
                   </aside>
                 )}
             </React.Fragment>
-          ))}
+            );
+          })}
         </div>
 
-        {/* Previous / Next Article Editorial Switcher (supports Touch Swipe & Keyboard ← / →) */}
-        {(prevArticle || nextArticle) && (
+        {/* Previous / Next Article Editorial Switcher (crawlable SEO <a> + Touch Swipe & Keyboard ← / →) */}
+        {!zenMode && (prevArticle || nextArticle) && (
           <nav
             aria-label={lang === 'vi' ? 'Chuyển bài viết' : 'Article navigation'}
             className="mt-8 pt-5 border-t border-stone-200/90 dark:border-stone-800/80 grid grid-cols-1 sm:grid-cols-2 gap-3"
           >
             {prevArticle ? (
-              <button
-                type="button"
-                onClick={() => onSelectArticle(prevArticle)}
+              <a
+                href={buildArticleSeoPath(prevArticle)}
+                onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(prevArticle))}
                 className="tm24-card-hover group flex flex-col items-start text-left p-3.5 rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412]"
               >
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
@@ -1631,15 +1985,15 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 <span className="mt-1 font-serif text-sm font-semibold text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2 transition-colors">
                   {lang === 'en' ? prevArticle.titleEn || prevArticle.titleVi : prevArticle.titleVi}
                 </span>
-              </button>
+              </a>
             ) : (
               <div className="hidden sm:block" />
             )}
 
             {nextArticle && (
-              <button
-                type="button"
-                onClick={() => onSelectArticle(nextArticle)}
+              <a
+                href={buildArticleSeoPath(nextArticle)}
+                onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(nextArticle))}
                 className="tm24-card-hover group flex flex-col items-end text-right p-3.5 rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412]"
               >
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
@@ -1649,15 +2003,16 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 <span className="mt-1 font-serif text-sm font-semibold text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2 transition-colors">
                   {lang === 'en' ? nextArticle.titleEn || nextArticle.titleVi : nextArticle.titleVi}
                 </span>
-              </button>
+              </a>
             )}
           </nav>
         )}
 
         {/* Live Reader Poll & Shareable Poll Results Card */}
-        <ArticlePollCard article={enrichedArticle} lang={lang} />
+        {!zenMode && <ArticlePollCard article={enrichedArticle} lang={lang} />}
 
         {/* Quick Reader Reactions + Clickable Topic Interlinks */}
+        {!zenMode && (
         <div className="mt-10 pt-6 border-t border-stone-200 dark:border-stone-800 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-medium text-stone-600 dark:text-stone-300">
@@ -1697,13 +2052,13 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               <span className="font-medium text-stone-700 dark:text-stone-300">
                 {lang === 'vi' ? 'Chủ đề:' : 'Topics:'}
               </span>
-              <button
-                type="button"
-                onClick={() => onSelectCategory(article.category)}
+              <a
+                href={buildCategorySeoPath(article.category)}
+                onClick={(e) => handleSeoLinkClick(e, () => onSelectCategory(article.category))}
                 className="font-semibold text-red-700 dark:text-red-400 hover:underline"
               >
                 {categoryLabel}
-              </button>
+              </a>
               {article.tags.map((tag) => (
                 <React.Fragment key={tag}>
                   <span aria-hidden="true">/</span>
@@ -1731,9 +2086,10 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             )}
           </div>
         </div>
+        )}
 
-        {/* SAME-CATEGORY RELATED STORIES (Read continuously without clicking Back!) */}
-        {(sameCategoryRelated.length > 0 || crossCategoryRelated.length > 0) && (
+        {/* SAME-CATEGORY RELATED STORIES (Crawlable SEO <a> Interlinks) */}
+        {!zenMode && (sameCategoryRelated.length > 0 || crossCategoryRelated.length > 0) && (
           <section className="mt-12 pt-8 border-t border-stone-200 dark:border-stone-800 space-y-6">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
@@ -1744,23 +2100,24 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   {lang === 'vi' ? `Tin liên quan cùng chuyên mục ${categoryLabel}` : `More in ${categoryLabel}`}
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => onSelectCategory(article.category)}
+              <a
+                href={buildCategorySeoPath(article.category)}
+                onClick={(e) => handleSeoLinkClick(e, () => onSelectCategory(article.category))}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 dark:text-red-400 hover:underline"
               >
                 <span>{lang === 'vi' ? 'Xem toàn bộ chuyên mục' : 'View all in section'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              </a>
             </div>
 
             {sameCategoryRelated.length > 0 && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 {sameCategoryRelated.map((rel) => (
-                  <button
+                  <a
                     key={rel.id}
-                    type="button"
-                    onClick={() => onSelectArticle(rel)}
+                    href={buildArticleSeoPath(rel)}
+                    onMouseEnter={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
+                    onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(rel))}
                     className="group flex flex-col text-left rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden hover:border-red-700/40 transition-colors"
                   >
                     <div className="aspect-[16/9] w-full overflow-hidden bg-stone-200 dark:bg-stone-800">
@@ -1786,7 +2143,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                         </p>
                       </div>
                     </div>
-                  </button>
+                  </a>
                 ))}
               </div>
             )}
@@ -1798,10 +2155,11 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {crossCategoryRelated.map((rel) => (
-                    <button
+                    <a
                       key={rel.id}
-                      type="button"
-                      onClick={() => onSelectArticle(rel)}
+                      href={buildArticleSeoPath(rel)}
+                      onMouseEnter={() => void prefetchArticleContent(rel.id, rel.sourceUrl)}
+                      onClick={(e) => handleSeoLinkClick(e, () => onSelectArticle(rel))}
                       className="group flex items-start gap-3 p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-left hover:border-stone-400 dark:hover:border-stone-600 transition-colors"
                     >
                       <div className="w-20 h-16 rounded-lg overflow-hidden bg-stone-200 dark:bg-stone-800 shrink-0">
@@ -1817,7 +2175,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                           {lang === 'en' ? rel.titleEn || rel.titleVi : rel.titleVi}
                         </p>
                       </div>
-                    </button>
+                    </a>
                   ))}
                 </div>
               </div>
@@ -1826,6 +2184,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         )}
 
         {/* Real-Time Discussion Section */}
+        {!zenMode && (
         <section className="mt-12 pt-8 border-t border-stone-200 dark:border-stone-800">
           <div className="flex items-center justify-between gap-4">
             <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2.5">
@@ -1997,9 +2356,11 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             </>
           )}
         </section>
+        )}
       </div>
 
       {/* Mobile Thumb-Zone Floating Reader Bar (replaces global nav cleanly inside article view) */}
+      {!zenMode && (
       <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-stone-950/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 pb-safe">
         <div className="h-[58px] grid grid-cols-4 items-center px-1">
           <button
@@ -2019,7 +2380,10 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
           <button
             type="button"
-            onClick={() => setShowQuoteModal(true)}
+            onClick={() => {
+              setQuoteModalInitialText(undefined);
+              setShowQuoteModal(true);
+            }}
             className="flex flex-col items-center justify-center min-h-[44px] text-red-700 dark:text-red-400 font-semibold"
           >
             <ImageIcon className="w-5 h-5" />
@@ -2053,11 +2417,15 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* Viral 4:5 Editorial Quote Share Card Generator Modal */}
       <QuoteShareModal
         open={showQuoteModal}
-        onClose={() => setShowQuoteModal(false)}
+        onClose={() => {
+          setShowQuoteModal(false);
+          setQuoteModalInitialText(undefined);
+        }}
         article={enrichedArticle}
         displayTitle={displayTitle}
         displaySummary={displaySummary}
@@ -2065,6 +2433,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         imageUrl={fullImageUrl}
         shareUrl={shareUrl}
         lang={lang}
+        initialQuote={quoteModalInitialText}
       />
 
       {/* Floating Tap-to-Save English Vocabulary Lookup Popup (Portaled to document.body so it ALWAYS appears in viewport!) */}
@@ -2165,35 +2534,129 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         />
       )}
 
-      {/* Clean Editorial Photo Lightbox Zoom (Portaled to document.body) */}
-      {zoomedPhoto &&
+      {/* Interactive Multi-Photo Gallery Lightbox (Portaled to document.body · Prev/Next + Swipe + Thumbnails) */}
+      {lightboxIndex !== null &&
+        galleryPhotos[lightboxIndex] &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
             role="dialog"
             aria-modal="true"
-            onClick={() => setZoomedPhoto(null)}
-            className="tm24-fade-opacity fixed inset-0 z-[90] bg-stone-950/88 backdrop-blur-sm flex items-center justify-center p-4 cursor-zoom-out"
+            aria-label={lang === 'vi' ? 'Bộ sưu tập ảnh bài báo' : 'Article photo gallery'}
+            onClick={() => setLightboxIndex(null)}
+            onTouchStart={(e) => {
+              lightboxTouchStartXRef.current = e.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(e) => {
+              const startX = lightboxTouchStartXRef.current;
+              lightboxTouchStartXRef.current = null;
+              if (startX === null || galleryPhotos.length <= 1) return;
+              const endX = e.changedTouches[0]?.clientX;
+              if (typeof endX !== 'number') return;
+              const dx = endX - startX;
+              if (Math.abs(dx) >= 48) {
+                if (dx < 0) {
+                  setLightboxIndex((prev) => (prev === null ? null : (prev + 1) % galleryPhotos.length));
+                } else {
+                  setLightboxIndex((prev) =>
+                    prev === null ? null : (prev - 1 + galleryPhotos.length) % galleryPhotos.length
+                  );
+                }
+              }
+            }}
+            className="tm24-fade-opacity fixed inset-0 z-[90] bg-stone-950/92 backdrop-blur-md flex flex-col items-center justify-between p-4 sm:p-6"
           >
-            <button
-              type="button"
-              onClick={() => setZoomedPhoto(null)}
-              aria-label={t(lang, 'close')}
-              className="absolute top-4 right-4 w-10 h-10 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+            {/* Lightbox Top Bar */}
+            <div
+              className="w-full max-w-5xl flex items-center justify-between text-xs text-stone-300"
+              onClick={(e) => e.stopPropagation()}
             >
-              <X className="w-5 h-5" />
-            </button>
-            <div className="max-w-5xl w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+              <span className="font-mono font-semibold tabular-nums text-white">
+                {lightboxIndex + 1} / {galleryPhotos.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLightboxIndex(null)}
+                aria-label={t(lang, 'close')}
+                className="w-10 h-10 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Center Photo + Prev/Next Controls */}
+            <div
+              className="relative w-full max-w-5xl flex-1 flex items-center justify-center my-3 min-h-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {galleryPhotos.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxIndex((prev) =>
+                      prev === null ? null : (prev - 1 + galleryPhotos.length) % galleryPhotos.length
+                    )
+                  }
+                  aria-label={lang === 'vi' ? 'Ảnh trước' : 'Previous photo'}
+                  className="absolute left-0 sm:left-2 z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-stone-900/75 hover:bg-stone-800 border border-white/15 text-white flex items-center justify-center transition-colors"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+              )}
+
               <img
-                src={zoomedPhoto.url}
-                alt={zoomedPhoto.caption || displayTitle}
+                src={galleryPhotos[lightboxIndex].displayUrl}
+                alt={galleryPhotos[lightboxIndex].caption || displayTitle}
                 referrerPolicy="no-referrer"
-                className="w-full max-h-[82vh] object-contain rounded-xl shadow-2xl"
+                className="max-w-full max-h-[70vh] object-contain rounded-xl shadow-2xl select-none"
               />
-              {zoomedPhoto.caption && (
-                <p className="text-center text-xs text-stone-300 font-serif">
-                  {zoomedPhoto.caption}
+
+              {galleryPhotos.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxIndex((prev) => (prev === null ? null : (prev + 1) % galleryPhotos.length))
+                  }
+                  aria-label={lang === 'vi' ? 'Ảnh kế tiếp' : 'Next photo'}
+                  className="absolute right-0 sm:right-2 z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-stone-900/75 hover:bg-stone-800 border border-white/15 text-white flex items-center justify-center transition-colors"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              )}
+            </div>
+
+            {/* Caption + Thumbnail Jump Strip */}
+            <div
+              className="w-full max-w-4xl space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {galleryPhotos[lightboxIndex].caption && (
+                <p className="text-center text-xs sm:text-sm text-stone-200 font-serif leading-relaxed line-clamp-2">
+                  {galleryPhotos[lightboxIndex].caption}
                 </p>
+              )}
+              {galleryPhotos.length > 1 && (
+                <div className="flex items-center justify-center gap-2 overflow-x-auto pb-1">
+                  {galleryPhotos.map((item, idx) => (
+                    <button
+                      key={item.rawUrl}
+                      type="button"
+                      onClick={() => setLightboxIndex(idx)}
+                      className={`relative w-14 h-10 sm:w-16 sm:h-11 rounded-lg overflow-hidden border-2 shrink-0 transition-all ${
+                        idx === lightboxIndex
+                          ? 'border-[#DC2626] opacity-100 scale-105'
+                          : 'border-transparent opacity-55 hover:opacity-85'
+                      }`}
+                    >
+                      <img
+                        src={item.displayUrl}
+                        alt={`${idx + 1}`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           </div>,

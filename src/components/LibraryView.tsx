@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Bookmark, BookOpen, Clock, CloudOff, Flame, FolderPlus, Trash2 } from 'lucide-react';
-import { CATEGORIES, Lang, NewsArticle, ReadingHistoryRecord } from '../types';
+import { Bookmark, BookOpen, Check, Clock, CloudOff, Copy, Flame, FolderPlus, Quote, Trash2 } from 'lucide-react';
+import { CATEGORIES, CategoryId, Lang, NewsArticle, ReadingHistoryRecord } from '../types';
 import { formatRelativeTime, t } from '../lib/i18n';
 import { ReadingStreakState, SavedCollectionsState } from '../lib/readerPreferences';
+import { SavedQuoteItem } from '../lib/savedQuotes';
 import { EditorialImage } from './EditorialImage';
 
 interface LibraryViewProps {
@@ -14,6 +15,8 @@ interface LibraryViewProps {
   collections: SavedCollectionsState;
   vocabCount?: number;
   onOpenFlashcards?: () => void;
+  savedQuotes?: SavedQuoteItem[];
+  onRemoveSavedQuote?: (id: string) => void;
   onAssignFolder: (articleId: string, folderId: string) => void;
   onCreateFolder: (name: string) => void;
   onOpenArticle: (article: NewsArticle) => void;
@@ -30,13 +33,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   collections,
   vocabCount = 0,
   onOpenFlashcards,
+  savedQuotes = [],
+  onRemoveSavedQuote,
   onAssignFolder,
   onCreateFolder,
   onOpenArticle,
   onRemoveOffline,
   onClearLocalHistory,
 }) => {
-  const [activeTab, setActiveTab] = useState<'history' | 'bookmarks' | 'offline'>('history');
+  const [activeTab, setActiveTab] = useState<'history' | 'bookmarks' | 'offline' | 'quotes'>('history');
+  const [copiedQuoteId, setCopiedQuoteId] = useState<string | null>(null);
   const [selectedFolderId, setSelectedFolderId] = useState<string>('all');
   const [newFolderName, setNewFolderName] = useState('');
   const [showNewFolderForm, setShowNewFolderForm] = useState(false);
@@ -182,11 +188,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       </div>
 
       {/* Segmented filter control */}
-      <div className="mt-4 inline-flex items-center gap-1 p-1 rounded-xl bg-stone-200/70 dark:bg-stone-900 border border-stone-200 dark:border-stone-800">
+      <div className="mt-4 inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-stone-200/70 dark:bg-stone-900 border border-stone-200 dark:border-stone-800">
         <button
           type="button"
           onClick={() => setActiveTab('history')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
             activeTab === 'history'
               ? 'bg-white dark:bg-stone-800 text-stone-950 dark:text-stone-50 shadow-sm'
               : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
@@ -200,7 +206,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <button
           type="button"
           onClick={() => setActiveTab('bookmarks')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
             activeTab === 'bookmarks'
               ? 'bg-white dark:bg-stone-800 text-stone-950 dark:text-stone-50 shadow-sm'
               : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
@@ -213,8 +219,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
         <button
           type="button"
+          onClick={() => setActiveTab('quotes')}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+            activeTab === 'quotes'
+              ? 'bg-white dark:bg-stone-800 text-stone-950 dark:text-stone-50 shadow-sm'
+              : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+          }`}
+        >
+          <Quote className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+          <span>{lang === 'vi' ? 'Trích dẫn' : 'Quotes'}</span>
+          <span className="font-mono tabular-nums opacity-70">{savedQuotes.length}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('offline')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
             activeTab === 'offline'
               ? 'bg-white dark:bg-stone-800 text-stone-950 dark:text-stone-50 shadow-sm'
               : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
@@ -311,7 +331,105 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
       {/* Tab Content */}
       <div className="mt-6">
-        {activeTab === 'offline' ? (
+        {activeTab === 'quotes' ? (
+          savedQuotes.length === 0 ? (
+            <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-10 text-center space-y-2">
+              <Quote className="w-6 h-6 mx-auto text-stone-400" />
+              <p className="text-sm text-stone-600 dark:text-stone-300 font-medium">
+                {lang === 'vi' ? 'Chưa có câu trích dẫn nào được lưu.' : 'No saved quotes yet.'}
+              </p>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                {lang === 'vi'
+                  ? 'Khi đọc bài viết, rê chuột hoặc chạm vào đoạn hay và bấm "Lưu trích dẫn" để cất vào sổ tay.'
+                  : 'While reading any article, click "Save highlight" under a paragraph to keep it here.'}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {savedQuotes.map((q) => {
+                const matchedArticle =
+                  offlineArticles[q.articleId] || allArticles.find((a) => a.id === q.articleId);
+                return (
+                  <div
+                    key={q.id}
+                    className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400">
+                        <span className="font-semibold text-[#B91C1C] dark:text-[#F87171]">
+                          {getCatName(q.articleCategory)} · {q.sourceName}
+                        </span>
+                        <span className="tabular-nums">{formatRelativeTime(q.savedAt, lang)}</span>
+                      </div>
+                      <blockquote className="mt-2.5 font-serif text-base leading-relaxed text-stone-900 dark:text-stone-100">
+                        “{q.text}”
+                      </blockquote>
+                    </div>
+                    <div className="pt-3 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (matchedArticle) {
+                            onOpenArticle(matchedArticle);
+                          } else {
+                            openFromRecord({
+                              articleId: q.articleId,
+                              titleVi: q.articleTitle,
+                              titleEn: q.articleTitle,
+                              category: (CATEGORIES.some((c) => c.id === q.articleCategory)
+                                ? q.articleCategory
+                                : 'thoi-su') as CategoryId,
+                              sourceName: q.sourceName,
+                              imageUrl: '',
+                              readAt: q.savedAt,
+                              isBookmarked: false,
+                              savedOffline: false,
+                            });
+                          }
+                        }}
+                        className="text-xs font-medium text-stone-600 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171] truncate text-left"
+                      >
+                        — {q.articleTitle}
+                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(`"${q.text}" — ${q.articleTitle} (${q.sourceName})`);
+                              setCopiedQuoteId(q.id);
+                              window.setTimeout(() => setCopiedQuoteId(null), 1800);
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-800 text-[11px] font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
+                        >
+                          {copiedQuoteId === q.id ? (
+                            <Check className="w-3 h-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedQuoteId === q.id ? (lang === 'vi' ? 'Đã copy' : 'Copied') : 'Copy'}</span>
+                        </button>
+                        {onRemoveSavedQuote && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveSavedQuote(q.id)}
+                            aria-label="Remove quote"
+                            className="p-1.5 rounded-lg text-stone-400 hover:text-red-700 dark:hover:text-red-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : activeTab === 'offline' ? (
           offlineList.length === 0 ? (
             <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-10 text-center">
               <p className="text-sm text-stone-500 dark:text-stone-400">{t(lang, 'emptyLibrary')}</p>

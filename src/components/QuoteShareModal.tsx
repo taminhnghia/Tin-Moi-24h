@@ -13,6 +13,7 @@ interface QuoteShareModalProps {
   imageUrl: string;
   shareUrl: string;
   lang: Lang;
+  initialQuote?: string;
 }
 
 type CardTheme = 'paper' | 'crimson' | 'photo';
@@ -95,10 +96,11 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
   imageUrl,
   shareUrl,
   lang,
+  initialQuote,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [theme, setTheme] = useState<CardTheme>('crimson');
-  const [customQuote, setCustomQuote] = useState<string>(displayTitle);
+  const [customQuote, setCustomQuote] = useState<string>(initialQuote?.trim() || displayTitle);
   const [rendering, setRendering] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [photoBlockedCors, setPhotoBlockedCors] = useState(false);
@@ -127,8 +129,10 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
   }, [displaySummary, displayTitle, lang, paragraphs]);
 
   useEffect(() => {
-    setCustomQuote(displayTitle);
-  }, [displayTitle, article.id]);
+    if (open) {
+      setCustomQuote((initialQuote && initialQuote.trim().slice(0, 220)) || displayTitle);
+    }
+  }, [open, initialQuote, displayTitle, article.id]);
 
   useEffect(() => {
     if (!open) return;

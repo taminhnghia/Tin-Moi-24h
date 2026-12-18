@@ -1,21 +1,68 @@
 import React, { useEffect, useState } from 'react';
 import { Newspaper } from 'lucide-react';
 import { CategoryId } from '../types';
+import heroHcmcSkyline from '../assets/images/hero_hcmc_skyline_1797437850604.jpg';
+import newsCultureHanoi from '../assets/images/news_culture_hanoi_1797437852541.jpg';
+import newsEconomyPort from '../assets/images/news_economy_port_1797437850638.jpg';
+import newsSportsStadium from '../assets/images/news_sports_stadium_1797437854547.jpg';
+import newsTechSemiconductor from '../assets/images/news_tech_semiconductor_1797437853606.jpg';
 
 const CATEGORY_FALLBACKS: Record<CategoryId, string> = {
-  'thoi-su': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
-  'the-gioi': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
-  'kinh-doanh': '/src/assets/images/news_economy_port_1797437850638.jpg',
-  'bat-dong-san': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
-  'cong-nghe': '/src/assets/images/news_tech_semiconductor_1797437853606.jpg',
-  'xe': '/src/assets/images/news_economy_port_1797437850638.jpg',
-  'the-thao': '/src/assets/images/news_sports_stadium_1797437854547.jpg',
-  'giai-tri': '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
-  'phap-luat': '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
-  'giao-duc': '/src/assets/images/news_tech_semiconductor_1797437853606.jpg',
-  'suc-khoe': '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
-  'du-lich': '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
+  'thoi-su': heroHcmcSkyline,
+  'the-gioi': heroHcmcSkyline,
+  'kinh-doanh': newsEconomyPort,
+  'bat-dong-san': heroHcmcSkyline,
+  'cong-nghe': newsTechSemiconductor,
+  'xe': newsEconomyPort,
+  'the-thao': newsSportsStadium,
+  'giai-tri': newsCultureHanoi,
+  'phap-luat': heroHcmcSkyline,
+  'giao-duc': newsTechSemiconductor,
+  'suc-khoe': newsCultureHanoi,
+  'du-lich': newsCultureHanoi,
 };
+
+const PRESS_CDN_PROXY_SUFFIXES = [
+  'vnecdn.net',
+  'vnexpress.net',
+  'tuoitre.vn',
+  'tuoitrecdn.com',
+  'thanhnien.vn',
+  'thanhnien.com.vn',
+  'dantri.com.vn',
+  'vietnamnet.vn',
+  'vnncdn.net',
+  'mediacdn.vn',
+  'cafefcdn.com',
+  'cafefcdn.vn',
+  'cafebizcdn.com',
+  'cafebizcdn.vn',
+  'vneconomy.vn',
+  'vietstock.vn',
+  'kenh14cdn.com',
+  'genkcdn.vn',
+  'sohacdn.com',
+  'afamilycdn.com',
+  'vtcnews.vn',
+  'vtv.vn',
+  'nld.com.vn',
+  'sggp.org.vn',
+  'epicdn.me',
+  'laodong.vn',
+  'tienphong.vn',
+  'plo.vn',
+];
+
+function shouldUsePressProxyFirst(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return PRESS_CDN_PROXY_SUFFIXES.some((s) => host === s || host.endsWith(`.${s}`));
+  } catch {
+    return false;
+  }
+}
 
 interface EditorialImageProps {
   src?: string;
@@ -23,6 +70,7 @@ interface EditorialImageProps {
   category: CategoryId;
   className?: string;
   priority?: boolean;
+  preferProxy?: boolean;
 }
 
 export const EditorialImage: React.FC<EditorialImageProps> = ({
@@ -31,18 +79,29 @@ export const EditorialImage: React.FC<EditorialImageProps> = ({
   category,
   className = 'w-full h-full object-cover',
   priority = false,
+  preferProxy = false,
 }) => {
   const fallbackSrc = CATEGORY_FALLBACKS[category] || CATEGORY_FALLBACKS['thoi-su'];
-  const cleanSrc = src && src.trim() ? src.trim() : '';
-  const [stage, setStage] = useState<'direct' | 'proxy' | 'fallback'>(cleanSrc ? 'direct' : 'fallback');
-  const [loaded, setLoaded] = useState(false);
+  const rawClean = src && src.trim() ? src.trim() : '';
+  // Normalize legacy '/src/assets/images/...' fallback strings emitted by server RSS cache
+  const isLegacyLocalFallback = rawClean.startsWith('/src/assets/images/');
+  const cleanSrc = isLegacyLocalFallback ? '' : rawClean;
+  const isExternal = /^https?:\/\//i.test(cleanSrc);
+  const useProxyFirst = isExternal && (preferProxy || shouldUsePressProxyFirst(cleanSrc));
+
+  const initialStage: 'direct' | 'proxy' | 'fallback' = !cleanSrc
+    ? 'fallback'
+    : useProxyFirst
+      ? 'proxy'
+      : 'direct';
+
+  const [stage, setStage] = useState<'direct' | 'proxy' | 'fallback'>(initialStage);
   const [failedCompletely, setFailedCompletely] = useState(false);
 
   useEffect(() => {
-    setStage(cleanSrc ? 'direct' : 'fallback');
-    setLoaded(false);
+    setStage(initialStage);
     setFailedCompletely(false);
-  }, [cleanSrc, fallbackSrc]);
+  }, [cleanSrc, fallbackSrc, initialStage]);
 
   const currentSrc =
     stage === 'direct' && cleanSrc
@@ -70,10 +129,17 @@ export const EditorialImage: React.FC<EditorialImageProps> = ({
       loading={priority ? 'eager' : 'lazy'}
       decoding={priority ? 'sync' : 'async'}
       fetchPriority={priority ? 'high' : 'auto'}
-      onLoad={() => setLoaded(true)}
-      className={`${className} transition-opacity duration-300 ease-out ${loaded || priority ? 'opacity-100' : 'opacity-0'}`}
+      className={`${className} bg-stone-200/60 dark:bg-stone-800/60`}
       onError={() => {
-        if (stage === 'direct' && /^https?:\/\//i.test(cleanSrc)) {
+        if (useProxyFirst) {
+          if (stage === 'proxy' && isExternal) {
+            setStage('direct');
+          } else if (stage !== 'fallback') {
+            setStage('fallback');
+          } else {
+            setFailedCompletely(true);
+          }
+        } else if (stage === 'direct' && isExternal) {
           setStage('proxy');
         } else if (stage !== 'fallback') {
           setStage('fallback');

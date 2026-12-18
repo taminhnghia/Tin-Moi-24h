@@ -1081,8 +1081,8 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                     </h2>
                     <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
                       {lang === 'vi'
-                        ? 'Hỗ trợ tên miền chính thống: vnexpress.net, tuoitre.vn, thanhnien.vn, dantri.com.vn, vietnamnet.vn, cafef.vn, vneconomy.vn, cafebiz.vn, vietstock.vn, suckhoedoisong.vn...'
-                        : 'Supports allowlisted Vietnamese press domains (vnexpress.net, tuoitre.vn, thanhnien.vn, dantri.com.vn, vietnamnet.vn).'}
+                        ? 'Hỗ trợ 16+ báo lớn VN: VnExpress, Tuổi Trẻ, Dân Trí, Thanh Niên, VietnamNet, VTC News, VTV News, Người Lao Động, SGGP, CafeF, VnEconomy, CafeBiz, Vietstock, Kênh 14, GenK, Sức khỏe & Đời sống...'
+                        : 'Supports 16+ allowlisted Vietnamese press domains (VnExpress, Tuổi Trẻ, Dân Trí, Thanh Niên, VietnamNet, VTC News, VTV, Người Lao Động, SGGP, CafeF, GenK, Kênh 14...).'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">

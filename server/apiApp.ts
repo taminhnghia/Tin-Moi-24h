@@ -342,10 +342,16 @@ const ALLOWED_RSS_HOSTS = new Set([
   'nhandan.vn',
   'vtv.vn',
   'vov.vn',
+  'vtcnews.vn',
   'tienphong.vn',
   'sggp.org.vn',
   'nld.com.vn',
   'vietnamplus.vn',
+  'kenh14.vn',
+  'genk.vn',
+  'plo.vn',
+  'soha.vn',
+  'autopro.com.vn',
 ]);
 
 export const VALID_CATEGORIES = [
@@ -390,37 +396,13 @@ interface DefaultFeedConfig {
 }
 
 const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
-  // Báo tổng hợp chính thống hàng đầu
+  // 1. Thời sự · Tin nóng (VnExpress, Tuổi Trẻ, VTC News, VTV News, Người Lao Động, SGGP)
   {
     id: 'vnexpress-home',
     name: 'VnExpress',
     domain: 'vnexpress.net',
     rssUrl: 'https://vnexpress.net/rss/tin-moi-nhat.rss',
     defaultCategory: 'thoi-su',
-  },
-  {
-    id: 'vnexpress-kinhdoanh',
-    name: 'VnExpress',
-    domain: 'vnexpress.net',
-    rssUrl: 'https://vnexpress.net/rss/kinh-doanh.rss',
-    defaultCategory: 'kinh-doanh',
-    strictCategory: true,
-  },
-  {
-    id: 'vnexpress-sohoa',
-    name: 'VnExpress',
-    domain: 'vnexpress.net',
-    rssUrl: 'https://vnexpress.net/rss/so-hoa.rss',
-    defaultCategory: 'cong-nghe',
-    strictCategory: true,
-  },
-  {
-    id: 'vnexpress-thegioi',
-    name: 'VnExpress',
-    domain: 'vnexpress.net',
-    rssUrl: 'https://vnexpress.net/rss/the-gioi.rss',
-    defaultCategory: 'the-gioi',
-    strictCategory: true,
   },
   {
     id: 'tuoitre-home',
@@ -430,29 +412,73 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     defaultCategory: 'thoi-su',
   },
   {
-    id: 'thanhnien-home',
-    name: 'Thanh Niên',
-    domain: 'thanhnien.vn',
-    rssUrl: 'https://thanhnien.vn/rss/home.rss',
-    defaultCategory: 'du-lich',
+    id: 'vtcnews-thoisu',
+    name: 'VTC News',
+    domain: 'vtcnews.vn',
+    rssUrl: 'https://vtcnews.vn/rss/thoi-su.rss',
+    defaultCategory: 'thoi-su',
+    strictCategory: true,
   },
   {
-    id: 'dantri-home',
-    name: 'Dân Trí',
-    domain: 'dantri.com.vn',
-    rssUrl: 'https://dantri.com.vn/rss/home.rss',
-    defaultCategory: 'giao-duc',
+    id: 'vtv-home',
+    name: 'VTV News',
+    domain: 'vtv.vn',
+    rssUrl: 'https://vtv.vn/rss/home.rss',
+    defaultCategory: 'thoi-su',
+    strictCategory: true,
   },
   {
-    id: 'vietnamnet-thethao',
-    name: 'VietnamNet',
-    domain: 'vietnamnet.vn',
-    rssUrl: 'https://vietnamnet.vn/rss/the-thao.rss',
-    defaultCategory: 'the-thao',
+    id: 'nld-thoisu',
+    name: 'Người Lao Động',
+    domain: 'nld.com.vn',
+    rssUrl: 'https://nld.com.vn/rss/thoi-su.rss',
+    defaultCategory: 'thoi-su',
+    strictCategory: true,
+  },
+  {
+    id: 'sggp-home',
+    name: 'Sài Gòn Giải Phóng',
+    domain: 'sggp.org.vn',
+    rssUrl: 'https://sggp.org.vn/rss/home.rss',
+    defaultCategory: 'thoi-su',
     strictCategory: true,
   },
 
-  // Báo Kinh doanh · Tài chính · Đầu tư nổi tiếng tại Việt Nam
+  // 2. Thế giới
+  {
+    id: 'vnexpress-thegioi',
+    name: 'VnExpress',
+    domain: 'vnexpress.net',
+    rssUrl: 'https://vnexpress.net/rss/the-gioi.rss',
+    defaultCategory: 'the-gioi',
+    strictCategory: true,
+  },
+  {
+    id: 'tuoitre-thegioi',
+    name: 'Tuổi Trẻ',
+    domain: 'tuoitre.vn',
+    rssUrl: 'https://tuoitre.vn/rss/the-gioi.rss',
+    defaultCategory: 'the-gioi',
+    strictCategory: true,
+  },
+  {
+    id: 'dantri-thegioi',
+    name: 'Dân Trí',
+    domain: 'dantri.com.vn',
+    rssUrl: 'https://dantri.com.vn/rss/the-gioi.rss',
+    defaultCategory: 'the-gioi',
+    strictCategory: true,
+  },
+
+  // 3. Kinh doanh · Tài chính · Chứng khoán
+  {
+    id: 'vnexpress-kinhdoanh',
+    name: 'VnExpress',
+    domain: 'vnexpress.net',
+    rssUrl: 'https://vnexpress.net/rss/kinh-doanh.rss',
+    defaultCategory: 'kinh-doanh',
+    strictCategory: true,
+  },
   {
     id: 'cafef-chungkhoan',
     name: 'CafeF',
@@ -462,34 +488,10 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     strictCategory: true,
   },
   {
-    id: 'cafef-taichinh',
-    name: 'CafeF',
-    domain: 'cafef.vn',
-    rssUrl: 'https://cafef.vn/tai-chinh-ngan-hang.rss',
-    defaultCategory: 'kinh-doanh',
-    strictCategory: true,
-  },
-  {
-    id: 'cafef-batdongsan',
-    name: 'CafeF',
-    domain: 'cafef.vn',
-    rssUrl: 'https://cafef.vn/bat-dong-san.rss',
-    defaultCategory: 'bat-dong-san',
-    strictCategory: true,
-  },
-  {
     id: 'vneconomy-dautu',
     name: 'VnEconomy',
     domain: 'vneconomy.vn',
     rssUrl: 'https://vneconomy.vn/dau-tu.rss',
-    defaultCategory: 'kinh-doanh',
-    strictCategory: true,
-  },
-  {
-    id: 'vneconomy-taichinh',
-    name: 'VnEconomy',
-    domain: 'vneconomy.vn',
-    rssUrl: 'https://vneconomy.vn/tai-chinh.rss',
     defaultCategory: 'kinh-doanh',
     strictCategory: true,
   },
@@ -510,28 +512,226 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     strictCategory: true,
   },
 
-  // Báo Sức khỏe · Y tế uy tín tại Việt Nam
+  // 4. Bất động sản
+  {
+    id: 'cafef-batdongsan',
+    name: 'CafeF',
+    domain: 'cafef.vn',
+    rssUrl: 'https://cafef.vn/bat-dong-san.rss',
+    defaultCategory: 'bat-dong-san',
+    strictCategory: true,
+  },
+  {
+    id: 'dantri-batdongsan',
+    name: 'Dân Trí',
+    domain: 'dantri.com.vn',
+    rssUrl: 'https://dantri.com.vn/rss/bat-dong-san.rss',
+    defaultCategory: 'bat-dong-san',
+    strictCategory: true,
+  },
+  {
+    id: 'vneconomy-diaoc',
+    name: 'VnEconomy',
+    domain: 'vneconomy.vn',
+    rssUrl: 'https://vneconomy.vn/dia-oc.rss',
+    defaultCategory: 'bat-dong-san',
+    strictCategory: true,
+  },
+  {
+    id: 'vietnamnet-batdongsan',
+    name: 'VietnamNet',
+    domain: 'vietnamnet.vn',
+    rssUrl: 'https://vietnamnet.vn/rss/bat-dong-san.rss',
+    defaultCategory: 'bat-dong-san',
+    strictCategory: true,
+  },
+
+  // 5. Công nghệ & AI
+  {
+    id: 'vnexpress-sohoa',
+    name: 'VnExpress',
+    domain: 'vnexpress.net',
+    rssUrl: 'https://vnexpress.net/rss/so-hoa.rss',
+    defaultCategory: 'cong-nghe',
+    strictCategory: true,
+  },
+  {
+    id: 'tuoitre-congnghe',
+    name: 'Tuổi Trẻ',
+    domain: 'tuoitre.vn',
+    rssUrl: 'https://tuoitre.vn/rss/cong-nghe.rss',
+    defaultCategory: 'cong-nghe',
+    strictCategory: true,
+  },
+  {
+    id: 'genk-home',
+    name: 'GenK',
+    domain: 'genk.vn',
+    rssUrl: 'https://genk.vn/rss/home.rss',
+    defaultCategory: 'cong-nghe',
+    strictCategory: true,
+  },
+
+  // 6. Xe & Giao thông (5 đầu báo lớn)
+  {
+    id: 'vtcnews-xe',
+    name: 'VTC News',
+    domain: 'vtcnews.vn',
+    rssUrl: 'https://vtcnews.vn/rss/oto-xe-may.rss',
+    defaultCategory: 'xe',
+    strictCategory: true,
+  },
+  {
+    id: 'tuoitre-xe',
+    name: 'Tuổi Trẻ',
+    domain: 'tuoitre.vn',
+    rssUrl: 'https://tuoitre.vn/rss/xe.rss',
+    defaultCategory: 'xe',
+    strictCategory: true,
+  },
+  {
+    id: 'dantri-xe',
+    name: 'Dân Trí',
+    domain: 'dantri.com.vn',
+    rssUrl: 'https://dantri.com.vn/rss/o-to-xe-may.rss',
+    defaultCategory: 'xe',
+    strictCategory: true,
+  },
+  {
+    id: 'thanhnien-xe',
+    name: 'Thanh Niên',
+    domain: 'thanhnien.vn',
+    rssUrl: 'https://thanhnien.vn/rss/xe.rss',
+    defaultCategory: 'xe',
+    strictCategory: true,
+  },
+  {
+    id: 'vietnamnet-xe',
+    name: 'VietnamNet',
+    domain: 'vietnamnet.vn',
+    rssUrl: 'https://vietnamnet.vn/rss/oto-xe-may.rss',
+    defaultCategory: 'xe',
+    strictCategory: true,
+  },
+
+  // 7. Thể thao
+  {
+    id: 'tuoitre-thethao',
+    name: 'Tuổi Trẻ',
+    domain: 'tuoitre.vn',
+    rssUrl: 'https://tuoitre.vn/rss/the-thao.rss',
+    defaultCategory: 'the-thao',
+    strictCategory: true,
+  },
+  {
+    id: 'dantri-thethao',
+    name: 'Dân Trí',
+    domain: 'dantri.com.vn',
+    rssUrl: 'https://dantri.com.vn/rss/the-thao.rss',
+    defaultCategory: 'the-thao',
+    strictCategory: true,
+  },
+  {
+    id: 'vietnamnet-thethao',
+    name: 'VietnamNet',
+    domain: 'vietnamnet.vn',
+    rssUrl: 'https://vietnamnet.vn/rss/the-thao.rss',
+    defaultCategory: 'the-thao',
+    strictCategory: true,
+  },
+
+  // 8. Giải trí (5 đầu báo nổi tiếng)
+  {
+    id: 'tuoitre-giaitri',
+    name: 'Tuổi Trẻ',
+    domain: 'tuoitre.vn',
+    rssUrl: 'https://tuoitre.vn/rss/giai-tri.rss',
+    defaultCategory: 'giai-tri',
+    strictCategory: true,
+  },
+  {
+    id: 'nld-giaitri',
+    name: 'Người Lao Động',
+    domain: 'nld.com.vn',
+    rssUrl: 'https://nld.com.vn/rss/giai-tri.rss',
+    defaultCategory: 'giai-tri',
+    strictCategory: true,
+  },
+  {
+    id: 'dantri-giaitri',
+    name: 'Dân Trí',
+    domain: 'dantri.com.vn',
+    rssUrl: 'https://dantri.com.vn/rss/giai-tri.rss',
+    defaultCategory: 'giai-tri',
+    strictCategory: true,
+  },
+  {
+    id: 'kenh14-star',
+    name: 'Kênh 14',
+    domain: 'kenh14.vn',
+    rssUrl: 'https://kenh14.vn/star.rss',
+    defaultCategory: 'giai-tri',
+    strictCategory: true,
+  },
+
+  // 9. Pháp luật
+  {
+    id: 'tuoitre-phapluat',
+    name: 'Tuổi Trẻ',
+    domain: 'tuoitre.vn',
+    rssUrl: 'https://tuoitre.vn/rss/phap-luat.rss',
+    defaultCategory: 'phap-luat',
+    strictCategory: true,
+  },
+  {
+    id: 'dantri-phapluat',
+    name: 'Dân Trí',
+    domain: 'dantri.com.vn',
+    rssUrl: 'https://dantri.com.vn/rss/phap-luat.rss',
+    defaultCategory: 'phap-luat',
+    strictCategory: true,
+  },
+  {
+    id: 'nld-phapluat',
+    name: 'Người Lao Động',
+    domain: 'nld.com.vn',
+    rssUrl: 'https://nld.com.vn/rss/phap-luat.rss',
+    defaultCategory: 'phap-luat',
+    strictCategory: true,
+  },
+
+  // 10. Giáo dục
+  {
+    id: 'tuoitre-giaoduc',
+    name: 'Tuổi Trẻ',
+    domain: 'tuoitre.vn',
+    rssUrl: 'https://tuoitre.vn/rss/giao-duc.rss',
+    defaultCategory: 'giao-duc',
+    strictCategory: true,
+  },
+  {
+    id: 'dantri-giaoduc',
+    name: 'Dân Trí',
+    domain: 'dantri.com.vn',
+    rssUrl: 'https://dantri.com.vn/rss/giao-duc.rss',
+    defaultCategory: 'giao-duc',
+    strictCategory: true,
+  },
+  {
+    id: 'vietnamnet-giaoduc',
+    name: 'VietnamNet',
+    domain: 'vietnamnet.vn',
+    rssUrl: 'https://vietnamnet.vn/rss/giao-duc.rss',
+    defaultCategory: 'giao-duc',
+    strictCategory: true,
+  },
+
+  // 11. Sức khỏe · Y tế
   {
     id: 'suckhoedoisong-home',
     name: 'Sức khỏe & Đời sống',
     domain: 'suckhoedoisong.vn',
     rssUrl: 'https://suckhoedoisong.vn/rss/home.rss',
-    defaultCategory: 'suc-khoe',
-    strictCategory: true,
-  },
-  {
-    id: 'suckhoedoisong-yte',
-    name: 'Sức khỏe & Đời sống',
-    domain: 'suckhoedoisong.vn',
-    rssUrl: 'https://suckhoedoisong.vn/rss/y-te.rss',
-    defaultCategory: 'suc-khoe',
-    strictCategory: true,
-  },
-  {
-    id: 'vnexpress-suckhoe',
-    name: 'VnExpress',
-    domain: 'vnexpress.net',
-    rssUrl: 'https://vnexpress.net/rss/suc-khoe.rss',
     defaultCategory: 'suc-khoe',
     strictCategory: true,
   },
@@ -549,6 +749,32 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     domain: 'tuoitre.vn',
     rssUrl: 'https://tuoitre.vn/rss/suc-khoe.rss',
     defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+
+  // 12. Du lịch & Đời sống
+  {
+    id: 'tuoitre-dulich',
+    name: 'Tuổi Trẻ',
+    domain: 'tuoitre.vn',
+    rssUrl: 'https://tuoitre.vn/rss/du-lich.rss',
+    defaultCategory: 'du-lich',
+    strictCategory: true,
+  },
+  {
+    id: 'dantri-dulich',
+    name: 'Dân Trí',
+    domain: 'dantri.com.vn',
+    rssUrl: 'https://dantri.com.vn/rss/du-lich.rss',
+    defaultCategory: 'du-lich',
+    strictCategory: true,
+  },
+  {
+    id: 'thanhnien-dulich',
+    name: 'Thanh Niên',
+    domain: 'thanhnien.vn',
+    rssUrl: 'https://thanhnien.vn/rss/du-lich.rss',
+    defaultCategory: 'du-lich',
     strictCategory: true,
   },
 ];
@@ -574,13 +800,19 @@ export interface AggregatedArticle {
 }
 
 const rssParser = new Parser({
-  timeout: 4200,
+  timeout: 4800,
   headers: {
-    'User-Agent': 'TinMoi24NewsAggregator/1.0 (+https://tinmoi24.vn)',
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+    'Accept-Language': 'vi-VN,vi;q=0.9,en;q=0.8',
   },
   customFields: {
-    item: [['media:content', 'mediaContent']],
+    item: [
+      ['media:content', 'mediaContent'],
+      ['media:thumbnail', 'mediaThumbnail'],
+      ['content:encoded', 'contentEncoded'],
+    ],
   },
 });
 
@@ -742,7 +974,7 @@ function resolveAndValidateArticleImage(rawUrl: string | undefined, baseUrl: str
   const lower = candidate.toLowerCase();
   if (
     /\.(svg|ico|gif)(\?|$)/i.test(lower) ||
-    /(logo|favicon|icon|user[-_]?avatar|author[-_]?avatar|ava_inter|static\.thanhnien\.com\.vn\/thanhnien\.vn\/image\/|static\.mediacdn\.vn|author|banner|advert|doubleclick|pixel|spacer|blank|1x1|loading|placeholder|transparent|facebook\.com\/tr|google-analytics|badge|button|share|social|vccorp-s|google-news|userlogin|nguonuutien|menu-myvne|videodt360|subscribe|qr-?code|app-?store|play-?store)/i.test(
+    /(logo|favicon|icon|user[-_]?avatar|author[-_]?avatar|ava_inter|userdeffault|userdefault|newslette|vietstock_mobile|logousertop|static\.thanhnien\.com\.vn\/thanhnien\.vn\/image\/|static\.mediacdn\.vn|static-tuoitre\.tuoitre\.vn|\/web_images\/|\/common\/|author|banner|advert|doubleclick|pixel|spacer|blank|1x1|loading|placeholder|transparent|facebook\.com\/tr|google-analytics|badge|button|share|social|vccorp-s|google-news|userlogin|nguonuutien|menu-myvne|videodt360|subscribe|qr-?code|app-?store|play-?store)/i.test(
       lower
     ) ||
     /\/(?:zoom|thumb_w)\/(?:[1-9]\d|[12]\d\d)(?:_|\b|\/)/i.test(lower)
@@ -752,14 +984,56 @@ function resolveAndValidateArticleImage(rawUrl: string | undefined, baseUrl: str
   return candidate;
 }
 
-function normalizeImgKey(url: string): string {
+function getServerImageDedupeStem(rawUrl: string): { exact: string; alphaSlug: string } {
   try {
-    const u = new URL(url);
-    const filename = u.pathname.split('/').pop() || u.pathname;
-    return filename.toLowerCase().replace(/\?.*$/, '');
+    const u = new URL(rawUrl);
+    let filename = (u.pathname.split('/').pop() || u.pathname).toLowerCase();
+    filename = filename.replace(/\.(?:jpe?g|png|webp|avif)$/i, '');
+    filename = filename.replace(/-\d+-\d+-\d+-\d+-crop(?:-\d+)?$/i, '');
+    filename = filename.replace(/-(?:crop|cropped|edited|thumb|resize|copy)(?:-\d+)*$/i, '');
+    filename = filename.replace(/-\d{9,13}-\d{2,6}-\d{9,13}$/i, '');
+    filename = filename.replace(/-\d{10,}$/i, '');
+    filename = filename.replace(/-(?:cropped|edited|crop)$/i, '');
+    const alphaSlug = filename
+      .replace(/\d{6,}/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return { exact: filename, alphaSlug };
   } catch {
-    return url.toLowerCase();
+    const clean = String(rawUrl || '').toLowerCase().split('?')[0];
+    return { exact: clean, alphaSlug: clean };
   }
+}
+
+function areDuplicateServerImages(urlA: string, urlB: string): boolean {
+  if (!urlA || !urlB) return false;
+  if (urlA === urlB) return true;
+  const a = getServerImageDedupeStem(urlA);
+  const b = getServerImageDedupeStem(urlB);
+  if (!a.exact || !b.exact) return false;
+  if (a.exact === b.exact) return true;
+  if (a.exact.length >= 14 && b.exact.length >= 14) {
+    if (a.exact.startsWith(b.exact) || b.exact.startsWith(a.exact)) return true;
+  }
+  const genericStem = /^(?:avatar|photo|image|img|pic|picture|screenshot|anh|hinh|file|download)(?:-\d+)?$/i;
+  if (a.alphaSlug.length >= 12 && a.alphaSlug === b.alphaSlug && !genericStem.test(a.alphaSlug)) {
+    return true;
+  }
+  return false;
+}
+
+function toServerSeoSlug(text: string): string {
+  return (
+    String(text || '')
+      .replace(/[đĐ]/g, 'd')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 72)
+      .replace(/-+$/, '') || 'tin-tuc'
+  );
 }
 
 /**
@@ -793,9 +1067,11 @@ function extractImageFromHtmlBlock(
 ): { url: string; caption?: string } | null {
   const imgMatch = block.match(/<img\b[^>]*>/i);
   const sourceMatch = block.match(/<source\b[^>]*>/i);
-  if (!imgMatch && !sourceMatch) return null;
+  const wrapperTagMatch = block.match(/^<div\b[^>]*>/i);
+  if (!imgMatch && !sourceMatch && !wrapperTagMatch) return null;
   const tag = imgMatch?.[0] || '';
   const srcTag = sourceMatch?.[0] || '';
+  const wrapperTag = wrapperTagMatch?.[0] || '';
 
   const getAttrFrom = (el: string, name: string): string | undefined => {
     if (!el) return undefined;
@@ -826,6 +1102,8 @@ function extractImageFromHtmlBlock(
     getAttrFrom(tag, 'data-srcset'),
     getAttrFrom(tag, 'srcset'),
     getAttrFrom(tag, 'src'),
+    getAttrFrom(wrapperTag, 'data-thumb'),
+    getAttrFrom(wrapperTag, 'data-poster'),
   ];
 
   let resolvedUrl: string | null = null;
@@ -915,15 +1193,28 @@ async function extractFullVietnameseArticle(
     const paragraphs: string[] = [];
     const images: ExtractedArticleImage[] = [];
     const seenPara = new Set<string>();
-    const seenImgKeys = new Set<string>();
+    const seenImgUrls: string[] = [];
     if (ogImage) {
-      seenImgKeys.add(normalizeImgKey(ogImage));
+      seenImgUrls.push(ogImage);
     }
+
+    const tryPushUniqueImage = (extractedImg: { url: string; caption?: string } | null) => {
+      if (!extractedImg || images.length >= MAX_EXTRACTED_INLINE) return;
+      const isDup = seenImgUrls.some((existing) => areDuplicateServerImages(existing, extractedImg.url));
+      if (isDup) return;
+      seenImgUrls.push(extractedImg.url);
+      images.push({
+        url: extractedImg.url,
+        caption: extractedImg.caption,
+        afterParagraph: Math.max(0, paragraphs.length - 1),
+      });
+    };
 
     // Sequential cursor walk handling nested VCSortableInPreviewMode / figure / table.picture / p / standalone img
     const openerRe =
-      /<(figure)\b[^>]*>|<(div)\b[^>]+class=["'][^"']*(?:VCSortableInPreviewMode|image-box|photo-box|tplCaption|fig-picture)[^"']*["'][^>]*>|<(table)\b[^>]+class=["'][^"']*(?:picture|image)[^"']*["'][^>]*>|<(p)\b[^>]*>|<(img)\b[^>]*>/gi;
+      /<(figure)\b[^>]*>|<(div)\b[^>]+class=(?:["'][^"']*(?:VCSortableInPreviewMode|image-box|photo-box|tplCaption|fig-picture)[^"']*["']|(?:VCSortableInPreviewMode|image-box|photo-box|tplCaption|fig-picture)\b)[^>]*>|<(table)\b[^>]+class=(?:["'][^"']*(?:picture|image)[^"']*["']|(?:picture|image)\b)[^>]*>|<(p)\b[^>]*>|<(img)\b[^>]*>/gi;
 
+    const MAX_EXTRACTED_INLINE = 4;
     let pos = 0;
     let m: RegExpExecArray | null;
     while ((m = openerRe.exec(fragment)) !== null) {
@@ -932,18 +1223,7 @@ async function extractFullVietnameseArticle(
 
       if (tagName === 'img') {
         const block = m[0];
-        const extractedImg = extractImageFromHtmlBlock(block, finalUrl);
-        if (extractedImg && images.length < 10) {
-          const imgKey = normalizeImgKey(extractedImg.url);
-          if (!seenImgKeys.has(imgKey)) {
-            seenImgKeys.add(imgKey);
-            images.push({
-              url: extractedImg.url,
-              caption: extractedImg.caption,
-              afterParagraph: Math.max(0, paragraphs.length - 1),
-            });
-          }
-        }
+        tryPushUniqueImage(extractImageFromHtmlBlock(block, finalUrl));
         pos = m.index + block.length;
         continue;
       }
@@ -959,39 +1239,17 @@ async function extractFullVietnameseArticle(
 
       if (tagName !== 'p') {
         // Photo wrapper (<figure>, VCSortableInPreviewMode, table.picture)
-        const extractedImg = extractImageFromHtmlBlock(fullBlock, finalUrl);
-        if (extractedImg && images.length < 10) {
-          const imgKey = normalizeImgKey(extractedImg.url);
-          if (!seenImgKeys.has(imgKey)) {
-            seenImgKeys.add(imgKey);
-            images.push({
-              url: extractedImg.url,
-              caption: extractedImg.caption,
-              afterParagraph: Math.max(0, paragraphs.length - 1),
-            });
-          }
-        }
+        tryPushUniqueImage(extractImageFromHtmlBlock(fullBlock, finalUrl));
         continue;
       }
 
       // Inside <p>: extract embedded photo if present
       if (/<img\b/i.test(fullBlock)) {
-        const extractedImg = extractImageFromHtmlBlock(fullBlock, finalUrl);
-        if (extractedImg && images.length < 10) {
-          const imgKey = normalizeImgKey(extractedImg.url);
-          if (!seenImgKeys.has(imgKey)) {
-            seenImgKeys.add(imgKey);
-            images.push({
-              url: extractedImg.url,
-              caption: extractedImg.caption,
-              afterParagraph: Math.max(0, paragraphs.length - 1),
-            });
-          }
-        }
+        tryPushUniqueImage(extractImageFromHtmlBlock(fullBlock, finalUrl));
       }
 
       // Skip caption paragraphs (VnExpress p.Image / p.caption)
-      if (/class=["'][^"']*(?:Image|caption|PhotoCMS_Caption)[^"']*["']/i.test(m[0])) {
+      if (/class=(?:["'][^"']*(?:Image|caption|PhotoCMS_Caption)[^"']*["']|(?:Image|caption|PhotoCMS_Caption)\b)/i.test(m[0])) {
         continue;
       }
 
@@ -1008,21 +1266,16 @@ async function extractFullVietnameseArticle(
     return { paragraphs, images };
   };
 
-  // Use balanced element extraction so nested <div> tags NEVER cut off article bodies or photos!
-  const candidateFragments: string[] = [];
-  const containerOpeners = [
-    /<(div)\b[^>]+class=["'][^"']*(?:fck_detail|detail-content|detail__content|detail-cmain|maincontent|singular-content|article-body|content-detail|content_detail|contentdetail|cms-body|knc-content|detail-body|post-content|main-detail-body)[^"']*["'][^>]*>/gi,
-    /<(article)\b[^>]*>/gi,
-  ];
+  // Tier 1: Tight editorial body containers (never match outer comment/sidebar wrappers like detail-cmain!)
+  const tightFragments: string[] = [];
+  const tightContainerRe =
+    /<(div)\b[^>]+class=(?:["'][^"']*(?:fck_detail|detail-content|detail__content|singular-content|article-body|content-detail|content_detail|contentdetail|cms-body|knc-content|detail-body|post-content|main-detail-body)[^"']*["']|(?:fck_detail|detail-content|detail__content|singular-content|article-body|content-detail|content_detail|contentdetail|cms-body|knc-content|detail-body|post-content|main-detail-body)\b)[^>]*>/gi;
 
-  for (const opener of containerOpeners) {
-    let m: RegExpExecArray | null;
-    while ((m = opener.exec(cleaned)) !== null) {
-      const tag = (m[1] || 'div').toLowerCase();
-      const inner = extractBalancedInnerHtml(cleaned, m.index, tag);
-      if (inner && inner.length >= 250) {
-        candidateFragments.push(inner);
-      }
+  let cm: RegExpExecArray | null;
+  while ((cm = tightContainerRe.exec(cleaned)) !== null) {
+    const inner = extractBalancedInnerHtml(cleaned, cm.index, 'div');
+    if (inner && inner.length >= 200) {
+      tightFragments.push(inner);
     }
   }
 
@@ -1032,7 +1285,7 @@ async function extractFullVietnameseArticle(
   };
   let bestScore = 0;
 
-  for (const frag of candidateFragments) {
+  for (const frag of tightFragments) {
     const res = extractStructuredFromHtml(frag);
     const score = res.paragraphs.reduce((sum, p) => sum + p.length, 0) + res.images.length * 240;
     if (score > bestScore) {
@@ -1041,10 +1294,26 @@ async function extractFullVietnameseArticle(
     }
   }
 
+  // Tier 2: <article> fallback only if no tight editorial body container had enough text
+  if (bestResult.paragraphs.length < 3 || bestScore < 400) {
+    const articleRe = /<(article)\b[^>]*>/gi;
+    while ((cm = articleRe.exec(cleaned)) !== null) {
+      const inner = extractBalancedInnerHtml(cleaned, cm.index, 'article');
+      if (inner && inner.length >= 250) {
+        const res = extractStructuredFromHtml(inner);
+        const score = res.paragraphs.reduce((sum, p) => sum + p.length, 0) + res.images.length * 160;
+        if (score > bestScore) {
+          bestScore = score;
+          bestResult = res;
+        }
+      }
+    }
+  }
+
   if (bestResult.paragraphs.length < 3 || bestScore < 400) {
     const fullPageRes = extractStructuredFromHtml(cleaned);
     const fullScore =
-      fullPageRes.paragraphs.reduce((sum, p) => sum + p.length, 0) + fullPageRes.images.length * 140;
+      fullPageRes.paragraphs.reduce((sum, p) => sum + p.length, 0) + fullPageRes.images.length * 120;
     if (fullScore > bestScore) {
       bestResult = fullPageRes;
     }
@@ -1054,20 +1323,33 @@ async function extractFullVietnameseArticle(
     return null;
   }
 
-  // If cover og:image was missing, promote the first extracted article photo as cover!
-  if (!ogImage && bestResult.images.length > 0) {
-    ogImage = bestResult.images[0].url;
+  // If cover og:image was missing, promote the first extracted article photo as cover
+  // and remove it from inlineImages so cover and body NEVER show the same image twice!
+  let remainingImages = [...bestResult.images];
+  if (!ogImage && remainingImages.length > 0) {
+    ogImage = remainingImages[0].url;
+    remainingImages = remainingImages.slice(1);
+  }
+  // Final guard: guarantee zero duplicate photos against cover AND across inline images
+  const uniqueInline: ExtractedArticleImage[] = [];
+  const finalSeen: string[] = ogImage ? [ogImage] : [];
+  for (const img of remainingImages) {
+    if (uniqueInline.length >= 4) break;
+    if (finalSeen.some((existing) => areDuplicateServerImages(existing, img.url))) continue;
+    finalSeen.push(img.url);
+    uniqueInline.push(img);
   }
 
-  // Spread any inline images that all landed on paragraph 0 smoothly across the article body
+  // Keep at most 4 inline photos (+ 1 cover = <= 5 total per article), smoothly spaced across paragraphs
+  const cappedImages = uniqueInline;
   const totalParas = bestResult.paragraphs.length;
   const normalizedImages: ExtractedArticleImage[] = [];
   let lastAnchor = -1;
-  for (let i = 0; i < bestResult.images.length; i++) {
-    const img = bestResult.images[i];
+  for (let i = 0; i < cappedImages.length; i++) {
+    const img = cappedImages[i];
     let anchor = Math.min(Math.max(0, img.afterParagraph), Math.max(0, totalParas - 1));
     if (anchor <= lastAnchor && totalParas > 2) {
-      const spreadStep = Math.max(1, Math.floor(totalParas / (bestResult.images.length + 1)));
+      const spreadStep = Math.max(1, Math.floor(totalParas / (cappedImages.length + 1)));
       anchor = Math.min(totalParas - 1, lastAnchor + spreadStep);
     }
     lastAnchor = anchor;
@@ -1088,19 +1370,43 @@ async function extractFullVietnameseArticle(
   return { contentVi: fullContent, imageUrl: ogImage, images: normalizedImages };
 }
 
+function normalizeRssImageCandidate(raw?: string): string | null {
+  if (!raw) return null;
+  let cleaned = decodeHtmlEntities(String(raw)).trim().replace(/^['"]|['"]$/g, '');
+  if (!cleaned || cleaned.startsWith('data:') || cleaned.startsWith('javascript:')) return null;
+  if (cleaned.startsWith('//')) cleaned = `https:${cleaned}`;
+  if (!isSafeHttpUrl(cleaned)) return null;
+  const lower = cleaned.toLowerCase();
+  if (/\.(svg|ico)(\?|$)/i.test(lower) || /(1x1|spacer|pixel|blank|transparent|logo[-_]?default)/i.test(lower)) {
+    return null;
+  }
+  return cleaned;
+}
+
 function extractImageFromItem(item: Record<string, unknown>, fallbackCategory: CategoryId): string {
   const enclosure = item.enclosure as { url?: string } | undefined;
-  if (enclosure?.url && isSafeHttpUrl(enclosure.url)) {
-    return enclosure.url;
-  }
+  const encUrl = normalizeRssImageCandidate(enclosure?.url);
+  if (encUrl) return encUrl;
+
   const media = item.mediaContent as { $?: { url?: string } } | undefined;
-  if (media?.$?.url && isSafeHttpUrl(media.$.url)) {
-    return media.$.url;
-  }
-  const rawHtml = String(item.content || item.description || item.summary || '');
-  const imgMatch = rawHtml.match(/<img[^>]+src=["']([^"']+)["']/i);
-  if (imgMatch?.[1] && isSafeHttpUrl(imgMatch[1])) {
-    return imgMatch[1];
+  const mediaUrl = normalizeRssImageCandidate(media?.$?.url);
+  if (mediaUrl) return mediaUrl;
+
+  const thumb = item.mediaThumbnail as { $?: { url?: string } } | undefined;
+  const thumbUrl = normalizeRssImageCandidate(thumb?.$?.url);
+  if (thumbUrl) return thumbUrl;
+
+  const rawHtml = [item.contentEncoded, item.content, item.description, item.summary]
+    .filter((v): v is string => typeof v === 'string' && v.length > 0)
+    .join(' ');
+  const attrPatterns = [
+    /<img[^>]+(?:data-original|data-src|src)=["']([^"']+)["']/i,
+    /<img[^>]+(?:data-original|data-src|src)=([^\s>]+)/i,
+  ];
+  for (const re of attrPatterns) {
+    const m = rawHtml.match(re);
+    const candidate = normalizeRssImageCandidate(m?.[1]);
+    if (candidate) return candidate;
   }
   return CATEGORY_FALLBACK_IMAGES[fallbackCategory];
 }
@@ -1332,8 +1638,39 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
 
   collected.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
 
+  // Category-balanced editorial assembly: guarantee every one of the 12 categories has fresh,
+  // photo-rich coverage (up to 10 guaranteed per category), then fill up to 168 total by recency!
+  const MAX_TOTAL_ARTICLES = 168;
+  const MIN_PER_CATEGORY = 10;
+  const selectedIds = new Set<string>();
+  const balanced: AggregatedArticle[] = [];
+
+  for (const cat of VALID_CATEGORIES) {
+    const inCat = collected.filter((a) => a.category === cat);
+    // Prioritize articles with authentic external newspaper photography first
+    const withRealImg = inCat.filter((a) => /^https?:\/\//i.test(a.imageUrl));
+    const withoutRealImg = inCat.filter((a) => !/^https?:\/\//i.test(a.imageUrl));
+    const ordered = [...withRealImg, ...withoutRealImg];
+    for (const art of ordered.slice(0, MIN_PER_CATEGORY)) {
+      if (!selectedIds.has(art.id)) {
+        selectedIds.add(art.id);
+        balanced.push(art);
+      }
+    }
+  }
+
+  for (const art of collected) {
+    if (balanced.length >= MAX_TOTAL_ARTICLES) break;
+    if (!selectedIds.has(art.id)) {
+      selectedIds.add(art.id);
+      balanced.push(art);
+    }
+  }
+
+  balanced.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+
   const liveCount = collected.length;
-  const finalArticles = liveCount >= 4 ? collected.slice(0, 80) : [...collected, ...getStarterFallbackArticles()];
+  const finalArticles = liveCount >= 4 ? balanced : [...collected, ...getStarterFallbackArticles()];
 
   cachedArticles = finalArticles;
   lastFetchedAt = Date.now();
@@ -1374,11 +1711,61 @@ const VN_CITIES: Record<string, { id: string; nameVi: string; nameEn: string; la
 };
 
 const weatherCache = new Map<string, { data: { tempC: number; humidity: number; weatherCode: number; windKmh: number }; ts: number }>();
+const aqiCache = new Map<string, { data: { usAqi: number; pm25: number }; ts: number }>();
 let fxCache: { usdVnd: number; eurVnd: number; updatedAt: string; ts: number } | null = null;
 let vnIndexCache: { value: number; change: number; changePercent: number; updatedAt: string; ts: number } | null = null;
 let goldCache: { usdPerOz: number; updatedAt: string; ts: number } | null = null;
 const UTILITIES_TTL_MS = 20 * 60 * 1000;
 const MARKET_TTL_MS = 5 * 60 * 1000;
+
+function resolveVietnamFuelPrices(): {
+  ron95Vnd: number;
+  e5Ron92Vnd: number;
+  dieselVnd: number;
+  region2DeltaVnd: number;
+  source: string;
+  updatedAt: string;
+} {
+  // Default reference retail ceiling prices (Vùng 1 - Petrolimex / Liên Bộ Công Thương - Tài chính)
+  let ron95Vnd = 20890;
+  let e5Ron92Vnd = 19860;
+  let dieselVnd = 18740;
+  let source = 'Liên Bộ Công Thương · Vùng 1';
+
+  // Opportunistically extract fresher retail fuel numbers if present in live Vietnamese news articles
+  for (const art of cachedArticles) {
+    const text = `${art.titleVi} ${art.summaryVi}`;
+    if (!/(giá xăng|ron\s*95|e5\s*ron\s*92)/i.test(text)) continue;
+    const m95 = text.match(/ron\s*95[^0-9]{0,28}(1[89]|2[0-6])[.,](\d{3})/i);
+    if (m95) {
+      const parsed = Number(`${m95[1]}${m95[2]}`);
+      if (parsed >= 17000 && parsed <= 28000) {
+        ron95Vnd = parsed;
+        source = `${art.sourceName} · Vùng 1`;
+      }
+    }
+    const m92 = text.match(/e5\s*ron\s*92[^0-9]{0,28}(1[7-9]|2[0-5])[.,](\d{3})/i);
+    if (m92) {
+      const parsed = Number(`${m92[1]}${m92[2]}`);
+      if (parsed >= 16000 && parsed <= 27000) e5Ron92Vnd = parsed;
+    }
+    const mDo = text.match(/(?:dầu\s*diesel|diesel|do\s*0[.,]05s)[^0-9]{0,28}(1[5-9]|2[0-4])[.,](\d{3})/i);
+    if (mDo) {
+      const parsed = Number(`${mDo[1]}${mDo[2]}`);
+      if (parsed >= 15000 && parsed <= 26000) dieselVnd = parsed;
+    }
+    if (m95) break;
+  }
+
+  return {
+    ron95Vnd,
+    e5Ron92Vnd,
+    dieselVnd,
+    region2DeltaVnd: 410,
+    source,
+    updatedAt: new Date().toISOString(),
+  };
+}
 
 export function createApiApp(options?: { isServerless?: boolean }): express.Express {
   const isServerless = Boolean(options?.isServerless);
@@ -1407,6 +1794,9 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
 
     let weather = weatherCache.get(city.id)?.data || null;
     const weatherFresh = weatherCache.has(city.id) && now - weatherCache.get(city.id)!.ts < UTILITIES_TTL_MS;
+
+    let aqi = aqiCache.get(city.id)?.data || null;
+    const aqiFresh = aqiCache.has(city.id) && now - aqiCache.get(city.id)!.ts < UTILITIES_TTL_MS;
 
     let fx = fxCache && now - fxCache.ts < UTILITIES_TTL_MS ? fxCache : null;
     let vnIndex = vnIndexCache && now - vnIndexCache.ts < MARKET_TTL_MS ? vnIndexCache : null;
@@ -1441,6 +1831,31 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
             }
           } catch {
             // Keep cached weather if upstream times out
+          }
+        })()
+      );
+    }
+
+    if (!aqiFresh) {
+      tasks.push(
+        (async () => {
+          try {
+            const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${city.lat}&longitude=${city.lon}&current=us_aqi,pm2_5&timezone=Asia%2FHo_Chi_Minh`;
+            const resp = await fetch(url, { signal: AbortSignal.timeout(4500) });
+            if (resp.ok) {
+              const json = (await resp.json()) as {
+                current?: { us_aqi?: number; pm2_5?: number };
+              };
+              if (json.current && typeof json.current.us_aqi === 'number') {
+                aqi = {
+                  usAqi: Math.round(json.current.us_aqi),
+                  pm25: Number((json.current.pm2_5 ?? 0).toFixed(1)),
+                };
+                aqiCache.set(city.id, { data: aqi, ts: Date.now() });
+              }
+            }
+          } catch {
+            // Keep cached AQI if upstream times out
           }
         })()
       );
@@ -1599,6 +2014,8 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       city: { id: city.id, nameVi: city.nameVi, nameEn: city.nameEn },
       cities: Object.values(VN_CITIES).map((c) => ({ id: c.id, nameVi: c.nameVi, nameEn: c.nameEn })),
       weather,
+      aqi: aqi || aqiCache.get(city.id)?.data || null,
+      fuel: resolveVietnamFuelPrices(),
       fx: activeFx ? { usdVnd: activeFx.usdVnd, eurVnd: activeFx.eurVnd, updatedAt: activeFx.updatedAt } : null,
       vnIndex: activeVnIndex
         ? {
@@ -1996,8 +2413,10 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     'mediacdn.vn',
     'cafef.vn',
     'cafefcdn.com',
+    'cafefcdn.vn',
     'cafebiz.vn',
     'cafebizcdn.com',
+    'cafebizcdn.vn',
     'vneconomy.vn',
     'nhipcaudautu.vn',
     'baodautu.vn',
@@ -2008,12 +2427,20 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     'zdn.vn',
     'znews.vn',
     'zingnews.vn',
+    'kenh14.vn',
     'kenh14cdn.com',
+    'soha.vn',
     'sohacdn.com',
+    'afamilycdn.com',
+    'genk.vn',
     'genkcdn.vn',
+    'autopro.com.vn',
+    'autoprocdn.com',
     'laodong.vn',
     'nhandan.vn',
     'tienphong.vn',
+    'epicdn.me',
+    'vtv.vn',
     'vtcnews.vn',
     'nguoiduatin.vn',
     'plo.vn',
@@ -2021,7 +2448,11 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     'nld.com.vn',
     'vietnamplus.vn',
     'baochinhphu.vn',
+    'cdnchinhphu.vn',
     'baotintuc.vn',
+    '24h.com.vn',
+    'bnews.vn',
+    'mediacdn.com.vn',
     'wp.com',
     'cloudfront.net',
     'akamaized.net',
@@ -2057,8 +2488,15 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     const host = parsed.hostname.toLowerCase();
     if (host.endsWith('vnecdn.net')) return 'https://vnexpress.net/';
     if (host.endsWith('vnncdn.net')) return 'https://vietnamnet.vn/';
-    if (host.endsWith('cafefcdn.com')) return 'https://cafef.vn/';
-    if (host.endsWith('cafebizcdn.com')) return 'https://cafebiz.vn/';
+    if (host.endsWith('cafefcdn.com') || host.endsWith('cafefcdn.vn')) return 'https://cafef.vn/';
+    if (host.endsWith('cafebizcdn.com') || host.endsWith('cafebizcdn.vn')) return 'https://cafebiz.vn/';
+    if (host.endsWith('kenh14cdn.com')) return 'https://kenh14.vn/';
+    if (host.endsWith('genkcdn.vn')) return 'https://genk.vn/';
+    if (host.endsWith('vtcnews.vn')) return 'https://vtcnews.vn/';
+    if (host.endsWith('nld.com.vn')) return 'https://nld.com.vn/';
+    if (host.endsWith('sggp.org.vn') || host.endsWith('epicdn.me')) return 'https://www.sggp.org.vn/';
+    if (host.includes('vtv') && host.endsWith('mediacdn.vn')) return 'https://vtv.vn/';
+    if (host.includes('nld') && host.endsWith('mediacdn.vn')) return 'https://nld.com.vn/';
     if (host.endsWith('mediacdn.vn')) return 'https://suckhoedoisong.vn/';
     if (host.endsWith('dantri.com.vn')) return 'https://dantri.com.vn/';
     if (host.endsWith('tuoitre.vn') || host.endsWith('tuoitrecdn.com')) return 'https://tuoitre.vn/';
@@ -2462,7 +2900,9 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     });
   });
 
-  // 7. Ultra-Fast Google Vietnamese/English TTS (~140ms Google TTS MP3 primary -> fast-timeout Gemini TTS failover)
+  // 7. Dual-Mode Vietnamese/English TTS:
+  //    - Studio 2-MC Mode (voiceGender: 'male' | 'female', preferStudio: true): Authentic Gemini Neural Male (Charon) & Female (Kore) voices
+  //    - Turbo Article Mode (default): ~140ms Google Tiếng Việt MP3 primary -> Gemini Studio failover
   router.post('/ai/tts', async (req, res) => {
     const rawText = String(req.body?.text || '').replace(/\s+/g, ' ').trim().slice(0, 1400);
     if (!rawText) {
@@ -2470,11 +2910,13 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     }
 
     const preferredLang = typeof req.body?.lang === 'string' ? req.body.lang : undefined;
+    const voiceGender: 'male' | 'female' = req.body?.voiceGender === 'male' ? 'male' : 'female';
+    const preferStudio = Boolean(req.body?.preferStudio) || voiceGender === 'male';
     const language = detectTtsLanguage(rawText, preferredLang);
-    const cacheKey = `${language}:${rawText.length}:${rawText.slice(0, 80)}:${rawText.slice(-40)}`;
+    const cacheKey = `${language}:${voiceGender}:${preferStudio ? 'studio' : 'turbo'}:${rawText.length}:${rawText.slice(0, 80)}:${rawText.slice(-40)}`;
     const cached = ttsAudioCache.get(cacheKey);
     if (cached) {
-      return res.json({ ...cached, cached: true });
+      return res.json({ ...cached, voiceGender, cached: true });
     }
 
     const saveTtsCache = (payload: {
@@ -2483,28 +2925,25 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       language: 'vi-VN' | 'en-US';
       engine: string;
     }) => {
-      if (ttsAudioCache.size >= 60) {
+      if (ttsAudioCache.size >= 80) {
         const firstKey = ttsAudioCache.keys().next().value;
         if (firstKey) ttsAudioCache.delete(firstKey);
       }
       ttsAudioCache.set(cacheKey, payload);
     };
 
-    // Tier 1 (Turbo Default): Zero-Key Authentic Google Tiếng Việt / English MP3 (~140-260ms, works on iOS/Android/Desktop!)
-    const mp3Base64 = await fetchFreeGoogleTtsMp3(rawText, language);
-    if (mp3Base64) {
-      const payload = {
-        audioBase64: mp3Base64,
-        mimeType: 'audio/mpeg',
-        language,
-        engine: 'google-tts-free',
-      };
-      saveTtsCache(payload);
-      return res.json({ ...payload, cached: false });
-    }
+    const tryGeminiStudioVoice = async (timeoutMs: number) => {
+      if (!process.env.GEMINI_API_KEY) return null;
+      const geminiVoice = voiceGender === 'male' ? 'Charon' : 'Kore';
+      const stylePrompt =
+        language === 'vi-VN'
+          ? voiceGender === 'male'
+            ? 'Nam biên tập viên thời sự Việt Nam giọng trầm ấm, nam tính, điềm tĩnh, phát âm chuẩn rõ ràng'
+            : 'Nữ phát thanh viên thời sự Việt Nam giọng trong trẻo, truyền cảm, tự nhiên và chuyên nghiệp'
+          : voiceGender === 'male'
+            ? 'Warm, authoritative male news analyst voice, clear and natural'
+            : 'Clear, articulate female news anchor voice, warm and natural';
 
-    // Tier 2 (Failover with strict 4.5s timeout so audio NEVER hangs for 30s!)
-    if (process.env.GEMINI_API_KEY) {
       try {
         const interaction = await Promise.race([
           getAudioAiClient().interactions.create({
@@ -2516,36 +2955,63 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
                 annotations: [
                   {
                     type: 'speech_metadata',
-                    style:
-                      language === 'vi-VN'
-                        ? 'Phát thanh viên thời sự Việt Nam chuyên nghiệp, giọng đọc chuẩn, rõ ràng, tự nhiên và ấm áp'
-                        : 'Clear, articulate, professional news anchor',
+                    style: stylePrompt,
                   },
                 ],
               },
             ],
             response_format: { type: 'audio' },
             generation_config: {
-              speech_config: [{ language, voice: 'Kore' }],
+              speech_config: [{ language, voice: geminiVoice }],
             },
             store: false,
           }),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
         ]);
 
         const audio = interaction?.output_audio;
         if (audio?.data) {
-          const payload = {
+          return {
             audioBase64: audio.data,
             mimeType: audio.mime_type || 'audio/wav',
             language,
-            engine: 'google-gemini-tts',
+            engine: voiceGender === 'male' ? 'google-gemini-tts-male' : 'google-gemini-tts-female',
           };
-          saveTtsCache(payload);
-          return res.json({ ...payload, cached: false });
         }
       } catch {
         // Fall through cleanly
+      }
+      return null;
+    };
+
+    // Studio 2-MC Path: prioritizes genuine Male (Charon) & Female (Kore) Vietnamese neural voices
+    if (preferStudio && process.env.GEMINI_API_KEY) {
+      const studioPayload = await tryGeminiStudioVoice(6500);
+      if (studioPayload) {
+        saveTtsCache(studioPayload);
+        return res.json({ ...studioPayload, voiceGender, cached: false });
+      }
+    }
+
+    // Turbo / Fallback Path: Zero-Key Authentic Google Tiếng Việt / English MP3 (~140-260ms)
+    const mp3Base64 = await fetchFreeGoogleTtsMp3(rawText, language);
+    if (mp3Base64) {
+      const payload = {
+        audioBase64: mp3Base64,
+        mimeType: 'audio/mpeg',
+        language,
+        engine: 'google-tts-free',
+      };
+      saveTtsCache(payload);
+      return res.json({ ...payload, voiceGender, cached: false });
+    }
+
+    // Secondary Studio Failover if Google TTS MP3 was unavailable
+    if (!preferStudio && process.env.GEMINI_API_KEY) {
+      const studioPayload = await tryGeminiStudioVoice(4500);
+      if (studioPayload) {
+        saveTtsCache(studioPayload);
+        return res.json({ ...studioPayload, voiceGender, cached: false });
       }
     }
 
@@ -2726,15 +3192,18 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
 
     if (process.env.GEMINI_API_KEY) {
       try {
-        const aiRes = await getAiClient().interactions.create({
-          model: 'gemini-3.5-flash-lite',
-          system_instruction: sysPrompt,
-          input: JSON.stringify(items),
-          generation_config: { thinking_level: 'minimal', temperature: 0.45 },
-          response_format: { type: 'text', mime_type: 'application/json' },
-          store: false,
-        });
-        const parsed = parseJsonSafe<Record<string, unknown>>(aiRes.output_text);
+        const aiRes = await Promise.race([
+          getAiClient().interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            system_instruction: sysPrompt,
+            input: JSON.stringify(items),
+            generation_config: { thinking_level: 'minimal', temperature: 0.45 },
+            response_format: { type: 'text', mime_type: 'application/json' },
+            store: false,
+          }),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3800)),
+        ]);
+        const parsed = parseJsonSafe<Record<string, unknown>>(aiRes?.output_text);
         if (parsed && Array.isArray(parsed.dialogue) && parsed.dialogue.length >= 3) {
           const out = { ...parsed, engine: 'gemini-free' };
           podcastCache.set(cacheKey, out);
@@ -2886,7 +3355,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
 
       const categoryEntries = SEO_CATEGORIES.map(
         (cat) => `  <url>
-    <loc>${escapeXml(`${origin}/?category=${cat}`)}</loc>
+    <loc>${escapeXml(`${origin}/chuyen-muc/${cat}`)}</loc>
     <lastmod>${nowIso}</lastmod>
     <changefreq>hourly</changefreq>
     <priority>0.85</priority>
@@ -2896,7 +3365,8 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       const articleEntries = items
         .map((a) => {
           const pubDate = a.publishedAt || nowIso;
-          const loc = `${origin}/?article=${encodeURIComponent(a.id)}`;
+          const slug = toServerSeoSlug(a.titleVi);
+          const loc = `${origin}/tin/${slug}--${encodeURIComponent(a.id)}`;
           const imgTag =
             a.imageUrl && /^https?:\/\//i.test(a.imageUrl)
               ? `\n    <image:image><image:loc>${escapeXml(a.imageUrl)}</image:loc><image:title>${escapeXml(a.titleVi.slice(0, 140))}</image:title></image:image>`
@@ -2947,7 +3417,8 @@ ${articleEntries}
       const items = (live.articles || []).slice(0, 30);
       const rssItems = items
         .map((a) => {
-          const link = `${origin}/?article=${encodeURIComponent(a.id)}`;
+          const slug = toServerSeoSlug(a.titleVi);
+          const link = `${origin}/tin/${slug}--${encodeURIComponent(a.id)}`;
           const pubRfc = new Date(a.publishedAt || Date.now()).toUTCString();
           return `    <item>
       <title>${escapeXml(a.titleVi)}</title>

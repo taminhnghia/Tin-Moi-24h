@@ -4,6 +4,140 @@ const SITE_NAME = 'TinMới24';
 const DEFAULT_ORIGIN = 'https://tin-moi-24h.vercel.app';
 const DYNAMIC_JSONLD_ID = 'tm24-dynamic-jsonld';
 
+/**
+ * Converts Vietnamese headline text into a clean ASCII SEO URL slug.
+ * Example: "Giá vàng hôm nay lập đỉnh mới" -> "gia-vang-hom-nay-lap-dinh-moi"
+ */
+export function toVietnameseSeoSlug(text: string): string {
+  return String(text || '')
+    .replace(/[đĐ]/g, 'd')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 72)
+    .replace(/-+$/, '') || 'tin-tuc';
+}
+
+/**
+ * Builds a clean, shareable SEO article path: /tin/<slug-tieng-viet>--<articleId>
+ */
+export function buildArticleSeoPath(article: Pick<NewsArticle, 'id' | 'titleVi'>): string {
+  const slug = toVietnameseSeoSlug(article.titleVi);
+  return `/tin/${slug}--${encodeURIComponent(article.id)}`;
+}
+
+export function buildArticleSeoUrl(
+  article: Pick<NewsArticle, 'id' | 'titleVi'>,
+  originOverride?: string
+): string {
+  const origin = originOverride || getCurrentShareOrigin();
+  return `${origin}${buildArticleSeoPath(article)}`;
+}
+
+export function buildCategorySeoPath(category: CategoryId | 'all'): string {
+  return category === 'all' ? '/' : `/chuyen-muc/${encodeURIComponent(category)}`;
+}
+
+export function parseSeoLocation(
+  pathname: string,
+  search: string
+): { articleId: string | null; category: CategoryId | null; searchQuery: string | null } {
+  const params = new URLSearchParams(search || '');
+  let articleId: string | null = params.get('article');
+  let category: CategoryId | null = null;
+  const qCat = params.get('category');
+  if (qCat && CATEGORIES.some((c) => c.id === qCat)) {
+    category = qCat as CategoryId;
+  }
+
+  const cleanPath = (pathname || '/').replace(/\/+$/, '') || '/';
+  if (!articleId && cleanPath.startsWith('/tin/')) {
+    const rest = cleanPath.slice(5);
+    const sepIdx = rest.lastIndexOf('--');
+    if (sepIdx !== -1) {
+      try {
+        articleId = decodeURIComponent(rest.slice(sepIdx + 2));
+      } catch {
+        articleId = rest.slice(sepIdx + 2);
+      }
+    } else if (rest) {
+      try {
+        articleId = decodeURIComponent(rest);
+      } catch {
+        articleId = rest;
+      }
+    }
+  }
+
+  if (!category && cleanPath.startsWith('/chuyen-muc/')) {
+    const rawCat = cleanPath.slice('/chuyen-muc/'.length).split('/')[0];
+    if (rawCat && CATEGORIES.some((c) => c.id === rawCat)) {
+      category = rawCat as CategoryId;
+    }
+  }
+
+  const searchQuery = params.get('q');
+  return { articleId, category, searchQuery };
+}
+
+/**
+ * Extracts a canonical stem for Vietnamese newspaper CDN images so crop/resize/thumb
+ * variants of the exact same photo (e.g., Tuoi Tre -crop-..., VnExpress ?w=1200 vs ?w=1020,
+ * Dan Tri -cropped-..., CafeF thumb_w/1200 vs thumb_w/640) are reliably deduplicated.
+ */
+export function getImageDedupeStem(rawUrl: string): { exact: string; alphaSlug: string } {
+  try {
+    const u = new URL(rawUrl);
+    let filename = (u.pathname.split('/').pop() || u.pathname).toLowerCase();
+    filename = filename.replace(/\.(?:jpe?g|png|webp|avif)$/i, '');
+    // Strip Tuoi Tre / VCCorp crop coordinate suffixes: -99-0-1439-2560-crop-179758...
+    filename = filename.replace(/-\d+-\d+-\d+-\d+-crop(?:-\d+)?$/i, '');
+    filename = filename.replace(/-(?:crop|cropped|edited|thumb|resize|copy)(?:-\d+)*$/i, '');
+    // Strip VnExpress timestamp/hash triples: -1797581251-2624-1797581306
+    filename = filename.replace(/-\d{9,13}-\d{2,6}-\d{9,13}$/i, '');
+    // Strip trailing long numeric timestamps (10+ digits)
+    filename = filename.replace(/-\d{10,}$/i, '');
+    // Strip repeated -edited / -cropped after timestamp removal
+    filename = filename.replace(/-(?:cropped|edited|crop)$/i, '');
+
+    const alphaSlug = filename
+      .replace(/\d{6,}/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
+    return { exact: filename, alphaSlug };
+  } catch {
+    const clean = String(rawUrl || '').toLowerCase().split('?')[0];
+    return { exact: clean, alphaSlug: clean };
+  }
+}
+
+export function areDuplicateEditorialImages(urlA: string, urlB: string): boolean {
+  if (!urlA || !urlB) return false;
+  if (urlA === urlB) return true;
+  const a = getImageDedupeStem(urlA);
+  const b = getImageDedupeStem(urlB);
+  if (!a.exact || !b.exact) return false;
+  if (a.exact === b.exact) return true;
+  // Prefix match catches cover crop suffixes sharing the exact same long photo hash/slug
+  if (a.exact.length >= 14 && b.exact.length >= 14) {
+    if (a.exact.startsWith(b.exact) || b.exact.startsWith(a.exact)) return true;
+  }
+  // Same meaningful alphabetic filename stem (e.g. "wm1-wm1-233a7326" or "chay-kcn-phuc-khanh")
+  // Exclude generic VCCorp stems like "avatar" or "photo-1" or "screenshot-684"
+  const genericStem = /^(?:avatar|photo|image|img|pic|picture|screenshot|anh|hinh|file|download)(?:-\d+)?$/i;
+  if (
+    a.alphaSlug.length >= 12 &&
+    a.alphaSlug === b.alphaSlug &&
+    !genericStem.test(a.alphaSlug)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function upsertMeta(attr: 'name' | 'property', key: string, content: string) {
   if (typeof document === 'undefined') return;
   let el = document.head.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
@@ -38,6 +172,13 @@ function upsertJsonLd(payload: Record<string, unknown>) {
   script.textContent = JSON.stringify(payload);
 }
 
+function getCurrentShareOrigin(): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin;
+  }
+  return DEFAULT_ORIGIN;
+}
+
 function getCanonicalOrigin(): string {
   if (typeof window !== 'undefined' && window.location?.origin && !window.location.origin.includes('localhost')) {
     return window.location.origin;
@@ -67,7 +208,8 @@ export function applyDynamicSeo(params: {
     const catMeta = CATEGORIES.find((c) => c.id === article.category);
     const catLabel = lang === 'en' ? catMeta?.labelEn || article.category : catMeta?.labelVi || article.category;
     const pageTitle = `${title.slice(0, 62)} — ${SITE_NAME}`;
-    const canonicalUrl = `${origin}/?article=${encodeURIComponent(article.id)}`;
+    const canonicalUrl = buildArticleSeoUrl(article, origin);
+    const categoryUrl = `${origin}${buildCategorySeoPath(article.category)}`;
     const imageUrl =
       article.imageUrl && /^https?:\/\//i.test(article.imageUrl)
         ? article.imageUrl
@@ -129,7 +271,7 @@ export function applyDynamicSeo(params: {
               '@type': 'ListItem',
               position: 2,
               name: catLabel,
-              item: `${origin}/?category=${encodeURIComponent(article.category)}`,
+              item: categoryUrl,
             },
             {
               '@type': 'ListItem',
@@ -169,8 +311,7 @@ export function applyDynamicSeo(params: {
       ? 'Real-time Vietnamese news from VnExpress, Tuoi Tre, Dan Tri, CafeF & VietnamNet with 60s AI briefing, instant audio, live VN-Index, and VI/EN flashcards.'
       : 'Đọc tin tức tổng hợp thời gian thực từ VnExpress, Tuổi Trẻ, Dân Trí, CafeF, VietnamNet với AI tóm tắt 60s, nghe báo nhanh, song ngữ VI/EN và đọc ngoại tuyến.';
 
-  const canonicalUrl =
-    category !== 'all' ? `${origin}/?category=${encodeURIComponent(category)}` : `${origin}/`;
+  const canonicalUrl = `${origin}${buildCategorySeoPath(category)}`;
   const defaultOgImage = `${origin}/og-thumbnail.jpg`;
 
   document.title = pageTitle;
@@ -188,7 +329,7 @@ export function applyDynamicSeo(params: {
   const itemListElements = visibleArticles.slice(0, 12).map((item, idx) => ({
     '@type': 'ListItem',
     position: idx + 1,
-    url: `${origin}/?article=${encodeURIComponent(item.id)}`,
+    url: buildArticleSeoUrl(item, origin),
     name: lang === 'en' ? item.titleEn || item.titleVi : item.titleVi,
   }));
 
