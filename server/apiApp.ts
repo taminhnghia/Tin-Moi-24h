@@ -1,6 +1,95 @@
 import express from 'express';
 import Parser from 'rss-parser';
 import { GoogleGenAI } from '@google/genai';
+import zlib from 'zlib';
+
+// Lightweight zero-dependency Brotli / Gzip response compressor for JSON, XML, and text API payloads
+function createResponseCompressionMiddleware(): express.RequestHandler {
+  return (req, res, next) => {
+    const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();
+    const useBr = acceptEnc.includes('br');
+    const useGzip = !useBr && acceptEnc.includes('gzip');
+    if (!useBr && !useGzip) return next();
+
+    const origJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (res.headersSent || res.getHeader('Content-Encoding')) {
+        return origJson(body);
+      }
+      const raw = Buffer.from(JSON.stringify(body), 'utf8');
+      if (raw.byteLength < 1024) {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        return res.send(raw);
+      }
+      try {
+        const compressed = useBr
+          ? zlib.brotliCompressSync(raw, {
+              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+            })
+          : zlib.gzipSync(raw, { level: 6 });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', useBr ? 'br' : 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(compressed.byteLength));
+        return res.send(compressed);
+      } catch {
+        return origJson(body);
+      }
+    }) as typeof res.json;
+
+    return next();
+  };
+}
+
+// Bounded in-memory LRU buffer cache for proxied Vietnamese press thumbnails (sub-5ms warm hits)
+interface CachedImageEntry {
+  buffer: Buffer;
+  contentType: string;
+  ts: number;
+}
+const IMAGE_PROXY_CACHE_MAX_ITEMS = 72;
+const IMAGE_PROXY_CACHE_MAX_BYTES = 14 * 1024 * 1024;
+const IMAGE_PROXY_CACHE_TTL_MS = 30 * 60 * 1000;
+const imageProxyCache = new Map<string, CachedImageEntry>();
+let imageProxyCacheBytes = 0;
+const inFlightImageFetches = new Map<string, Promise<CachedImageEntry | { errorStatus: number; errorMsg: string }>>();
+
+function getCachedProxyImage(key: string): CachedImageEntry | null {
+  const hit = imageProxyCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > IMAGE_PROXY_CACHE_TTL_MS) {
+    imageProxyCache.delete(key);
+    imageProxyCacheBytes = Math.max(0, imageProxyCacheBytes - hit.buffer.byteLength);
+    return null;
+  }
+  // Refresh LRU order
+  imageProxyCache.delete(key);
+  imageProxyCache.set(key, hit);
+  return hit;
+}
+
+function setCachedProxyImage(key: string, entry: CachedImageEntry): void {
+  if (entry.buffer.byteLength > 1.5 * 1024 * 1024) return;
+  const prev = imageProxyCache.get(key);
+  if (prev) {
+    imageProxyCache.delete(key);
+    imageProxyCacheBytes = Math.max(0, imageProxyCacheBytes - prev.buffer.byteLength);
+  }
+  while (
+    imageProxyCache.size >= IMAGE_PROXY_CACHE_MAX_ITEMS ||
+    imageProxyCacheBytes + entry.buffer.byteLength > IMAGE_PROXY_CACHE_MAX_BYTES
+  ) {
+    const oldestKey = imageProxyCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = imageProxyCache.get(oldestKey);
+    imageProxyCache.delete(oldestKey);
+    if (oldest) {
+      imageProxyCacheBytes = Math.max(0, imageProxyCacheBytes - oldest.buffer.byteLength);
+    }
+  }
+  imageProxyCache.set(key, entry);
+  imageProxyCacheBytes += entry.buffer.byteLength;
+}
 
 // Lazy-initialized Gemini clients (server-side only, per gemini-api guidelines)
 let _aiClient: GoogleGenAI | null = null;
@@ -1564,6 +1653,12 @@ function getStarterFallbackArticles(): AggregatedArticle[] {
 let cachedArticles: AggregatedArticle[] = [];
 let lastFetchedAt = 0;
 let lastSourceStats: { name: string; count: number; ok: boolean }[] = [];
+let inFlightFeedPromise: Promise<{
+  articles: AggregatedArticle[];
+  fetchedAt: string;
+  liveCount: number;
+  sources: { name: string; count: number; ok: boolean }[];
+}> | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
 export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]): Promise<{
@@ -1572,6 +1667,12 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
   liveCount: number;
   sources: { name: string; count: number; ok: boolean }[];
 }> {
+  const isDefaultFetch = !customFeeds || customFeeds.length === 0;
+  if (isDefaultFetch && inFlightFeedPromise) {
+    return inFlightFeedPromise;
+  }
+
+  const runFetch = async () => {
   const feedsToFetch = (customFeeds && customFeeds.length > 0 ? customFeeds : DEFAULT_VN_FEEDS).filter((f) =>
     isAllowedRssUrl(f.rssUrl)
   );
@@ -1682,6 +1783,15 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
     liveCount,
     sources: lastSourceStats,
   };
+  };
+
+  if (isDefaultFetch) {
+    inFlightFeedPromise = runFetch().finally(() => {
+      inFlightFeedPromise = null;
+    });
+    return inFlightFeedPromise;
+  }
+  return runFetch();
 }
 
 function getGeminiErrorMessage(err: unknown): { status: number; message: string } {
@@ -1770,6 +1880,7 @@ function resolveVietnamFuelPrices(): {
 export function createApiApp(options?: { isServerless?: boolean }): express.Express {
   const isServerless = Boolean(options?.isServerless);
   const app = express();
+  app.use(createResponseCompressionMiddleware());
   app.use(express.json({ limit: '1mb' }));
 
   const router = express.Router();
@@ -2036,7 +2147,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     });
   });
 
-  // 1. Live Vietnamese RSS Aggregator Endpoint (Edge CDN cached for sub-100ms global response)
+  // 1. Live Vietnamese RSS Aggregator Endpoint (SWR in-memory + Edge CDN cached for sub-20ms warm response)
   router.get('/news/live', async (req, res) => {
     try {
       const force = req.query.force === '1' || req.query.force === 'true';
@@ -2045,12 +2156,20 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       } else {
         res.setHeader('Cache-Control', 'no-store');
       }
-      const isFresh = cachedArticles.length > 0 && Date.now() - lastFetchedAt < CACHE_TTL_MS;
-      if (!force && isFresh) {
+      const hasCache = cachedArticles.length > 0;
+      const isFresh = hasCache && Date.now() - lastFetchedAt < CACHE_TTL_MS;
+      if (!force && hasCache) {
+        // Stale-while-revalidate: serve immediately (<5ms) and refresh silently in background if stale
+        if (!isFresh) {
+          void fetchLiveVietnameseFeeds().catch(() => {
+            // Keep serving warm cache on transient background fetch issue
+          });
+        }
         return res.json({
           articles: cachedArticles,
           fetchedAt: new Date(lastFetchedAt).toISOString(),
           cached: true,
+          staleRevalidating: !isFresh,
           sources: lastSourceStats,
         });
       }
@@ -2510,65 +2629,95 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       return res.status(400).json({ error: 'Invalid image URL' });
     }
 
-    let currentUrl = isAllowedImageProxyUrl(rawUrl);
-    if (!currentUrl) {
+    const initialParsed = isAllowedImageProxyUrl(rawUrl);
+    if (!initialParsed) {
       return res.status(403).json({ error: 'Image host not allowed' });
     }
 
-    try {
-      let upstream: Response | null = null;
-      for (let hop = 0; hop < 3; hop += 1) {
-        const resp = await fetch(currentUrl.toString(), {
-          redirect: 'manual',
-          signal: AbortSignal.timeout(8000),
-          headers: {
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-            Accept: 'image/avif,image/webp,image/apng,image/jpeg,image/png,*/*;q=0.8',
-            Referer: resolvePressReferer(currentUrl),
-          },
-        });
-        if (resp.status >= 300 && resp.status < 400) {
-          const location = resp.headers.get('location');
-          if (!location) break;
-          const nextParsed = isAllowedImageProxyUrl(new URL(location, currentUrl).toString());
-          if (!nextParsed) {
-            return res.status(403).json({ error: 'Redirect image host not allowed' });
-          }
-          currentUrl = nextParsed;
-          continue;
-        }
-        upstream = resp;
-        break;
-      }
-
-      if (!upstream || !upstream.ok) {
-        return res.status(502).json({ error: 'Upstream image unavailable' });
-      }
-
-      const contentType = (upstream.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
-      if (!contentType.startsWith('image/') || contentType === 'image/svg+xml') {
-        return res.status(415).json({ error: 'Unsupported media type' });
-      }
-
-      const contentLenHeader = Number(upstream.headers.get('content-length') || '0');
-      if (Number.isFinite(contentLenHeader) && contentLenHeader > 6 * 1024 * 1024) {
-        return res.status(413).json({ error: 'Image too large' });
-      }
-
-      const buffer = Buffer.from(await upstream.arrayBuffer());
-      if (buffer.byteLength === 0 || buffer.byteLength > 6 * 1024 * 1024) {
-        return res.status(413).json({ error: 'Invalid image payload size' });
-      }
-
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
+    const cacheKey = initialParsed.toString();
+    const cached = getCachedProxyImage(cacheKey);
+    if (cached) {
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Security-Policy', "default-src 'none'");
-      return res.send(buffer);
-    } catch {
-      return res.status(502).json({ error: 'Failed to fetch upstream image' });
+      res.setHeader('X-Image-Cache', 'HIT');
+      return res.send(cached.buffer);
     }
+
+    let pending = inFlightImageFetches.get(cacheKey);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          let currentUrl: URL = initialParsed;
+          let upstream: Response | null = null;
+          for (let hop = 0; hop < 3; hop += 1) {
+            const resp = await fetch(currentUrl.toString(), {
+              redirect: 'manual',
+              signal: AbortSignal.timeout(6500),
+              headers: {
+                'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                Accept: 'image/avif,image/webp,image/apng,image/jpeg,image/png,*/*;q=0.8',
+                Referer: resolvePressReferer(currentUrl),
+              },
+            });
+            if (resp.status >= 300 && resp.status < 400) {
+              const location = resp.headers.get('location');
+              if (!location) break;
+              const nextParsed = isAllowedImageProxyUrl(new URL(location, currentUrl).toString());
+              if (!nextParsed) {
+                return { errorStatus: 403, errorMsg: 'Redirect image host not allowed' };
+              }
+              currentUrl = nextParsed;
+              continue;
+            }
+            upstream = resp;
+            break;
+          }
+
+          if (!upstream || !upstream.ok) {
+            return { errorStatus: 502, errorMsg: 'Upstream image unavailable' };
+          }
+
+          const contentType = (upstream.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+          if (!contentType.startsWith('image/') || contentType === 'image/svg+xml') {
+            return { errorStatus: 415, errorMsg: 'Unsupported media type' };
+          }
+
+          const contentLenHeader = Number(upstream.headers.get('content-length') || '0');
+          if (Number.isFinite(contentLenHeader) && contentLenHeader > 6 * 1024 * 1024) {
+            return { errorStatus: 413, errorMsg: 'Image too large' };
+          }
+
+          const buffer = Buffer.from(await upstream.arrayBuffer());
+          if (buffer.byteLength === 0 || buffer.byteLength > 6 * 1024 * 1024) {
+            return { errorStatus: 413, errorMsg: 'Invalid image payload size' };
+          }
+
+          const entry: CachedImageEntry = { buffer, contentType, ts: Date.now() };
+          setCachedProxyImage(cacheKey, entry);
+          return entry;
+        } catch {
+          return { errorStatus: 502, errorMsg: 'Failed to fetch upstream image' };
+        } finally {
+          inFlightImageFetches.delete(cacheKey);
+        }
+      })();
+      inFlightImageFetches.set(cacheKey, pending);
+    }
+
+    const result = await pending;
+    if ('errorStatus' in result) {
+      return res.status(result.errorStatus).json({ error: result.errorMsg });
+    }
+
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'");
+    res.setHeader('X-Image-Cache', 'MISS');
+    return res.send(result.buffer);
   });
 
   // 6a. Ultra-Fast Batch Headline & Summary VI -> EN Translation (translates front page in ~250-450ms)

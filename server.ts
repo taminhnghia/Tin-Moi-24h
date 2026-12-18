@@ -15,12 +15,17 @@ async function startServer() {
     next();
   });
 
-  // Periodic background RSS refresh (every 10 minutes, unref'd)
+  // Pre-warm live Vietnamese RSS cache asynchronously at boot so first visitor gets instant response
+  void fetchLiveVietnameseFeeds().catch(() => {
+    // Will retry on request or periodic timer
+  });
+
+  // Periodic background RSS refresh (every 8 minutes, unref'd)
   const refreshTimer = setInterval(() => {
     fetchLiveVietnameseFeeds().catch(() => {
       // Keep previous cache on transient background fetch error
     });
-  }, 10 * 60 * 1000);
+  }, 8 * 60 * 1000);
   refreshTimer.unref();
 
   const httpServer = http.createServer(app);
@@ -40,10 +45,31 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    const assetsDir = path.join(distDir, 'assets');
+    // Hashed Vite assets can be cached forever safely
+    app.use(
+      '/assets',
+      express.static(assetsDir, {
+        maxAge: '1y',
+        immutable: true,
+        etag: true,
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        maxAge: '1d',
+        etag: true,
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(indexFile);
       } else {
         res.status(404).send('Build output not found. Run npm run build first.');

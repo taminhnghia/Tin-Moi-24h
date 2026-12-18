@@ -14,15 +14,9 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: [
           'favicon.ico',
-          'favicon-16x16.png',
           'favicon-32x32.png',
           'icon.svg',
-          'logo-512.png',
-          'og-thumbnail.jpg',
           'apple-touch-icon.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
         ],
         manifest: {
           id: '/',
@@ -56,8 +50,10 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+          // Precache only the tiny critical shell so first visit never downloads 2MB+ of unused chunks/images
+          globPatterns: ['index.html', 'assets/index-*.{js,css}', 'assets/react-vendor-*.js', 'assets/icons-vendor-*.js', 'assets/rolldown-runtime-*.js'],
+          globIgnores: ['**/src/assets/**', '**/firebase-vendor-*.js', '**/AdminCMS-*.js', '**/*.jpg', '**/logo-512.png', '**/pwa-512*.png'],
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
           runtimeCaching: [
             {
@@ -89,13 +85,40 @@ export default defineConfig(() => {
               },
             },
             {
+              urlPattern: /\/api\/news\/image-proxy.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'tinmoi24-press-images-cache',
+                expiration: {
+                  maxEntries: 90,
+                  maxAgeSeconds: 60 * 60 * 24 * 3,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/assets\/.*\.(?:js|css|jpg|png|webp|svg)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'tinmoi24-static-assets-cache',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
               urlPattern: /\/api\/news\/live.*/i,
-              handler: 'NetworkFirst',
+              handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'tinmoi24-news-feed-cache',
-                networkTimeoutSeconds: 3,
                 expiration: {
-                  maxEntries: 30,
+                  maxEntries: 20,
                   maxAgeSeconds: 60 * 60 * 24 * 3,
                 },
                 cacheableResponse: {
@@ -120,8 +143,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

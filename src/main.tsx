@@ -4,9 +4,14 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
-// Register PWA service worker for offline reading mode & asset caching
+// Register PWA service worker after initial load so it never competes with FCP/LCP
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({ immediate: true });
+  const bootSw = () => registerSW({ immediate: true });
+  if (document.readyState === 'complete') {
+    bootSw();
+  } else {
+    window.addEventListener('load', bootSw, { once: true });
+  }
 }
 
 createRoot(document.getElementById('root')!).render(

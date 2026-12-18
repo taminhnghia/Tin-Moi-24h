@@ -31,31 +31,8 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import {
-  auth,
-  completeGoogleRedirectSignIn,
-  db,
-  handleFirestoreError,
-  hasPendingRedirectSignIn,
-  OperationType,
-  signInWithGoogle,
-  signOutUser,
-} from './lib/firebase';
+import type { User as FirebaseUser } from 'firebase/auth';
+import { getFirebaseRuntime, hasPendingRedirectSignInFast } from './lib/firebaseLoader';
 import {
   AdSenseSettings,
   AIRecommendation,
@@ -91,9 +68,7 @@ import { AdSenseSlot } from './components/AdSenseSlot';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { BrandLogo } from './components/BrandLogo';
 import { DailyUtilitiesBar } from './components/DailyUtilitiesBar';
-import { VocabFlashcardsModal } from './components/VocabFlashcardsModal';
 import { KeywordWatchlistBar } from './components/KeywordWatchlistBar';
-import { EventTimelineModal } from './components/EventTimelineModal';
 import { buildEventClusters } from './lib/eventClustering';
 import {
   articleMatchesKeyword,
@@ -139,6 +114,12 @@ const PodcastShowModal = lazy(() =>
 );
 const MultiSourceCompareModal = lazy(() =>
   import('./components/MultiSourceCompareModal').then((m) => ({ default: m.MultiSourceCompareModal }))
+);
+const EventTimelineModal = lazy(() =>
+  import('./components/EventTimelineModal').then((m) => ({ default: m.EventTimelineModal }))
+);
+const VocabFlashcardsModal = lazy(() =>
+  import('./components/VocabFlashcardsModal').then((m) => ({ default: m.VocabFlashcardsModal }))
 );
 
 let readerPrefetched = false;
@@ -262,14 +243,14 @@ export default function App() {
 
   // Auth & User Profile
   const [authReady, setAuthReady] = useState(false);
-  const [signingIn, setSigningIn] = useState(() => hasPendingRedirectSignIn());
+  const [signingIn, setSigningIn] = useState(() => hasPendingRedirectSignInFast());
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
 
   // Data: CMS + Live RSS + Offline
   const [cmsArticles, setCmsArticles] = useState<NewsArticle[]>([]);
   const [liveRssArticles, setLiveRssArticles] = useState<NewsArticle[]>(() => loadCachedFeedLocally());
-  const [loadingFeed, setLoadingFeed] = useState(true);
+  const [loadingFeed, setLoadingFeed] = useState(() => loadCachedFeedLocally().length === 0);
   const [syncingFeed, setSyncingFeed] = useState(false);
   const [classifyingAI, setClassifyingAI] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -332,39 +313,18 @@ export default function App() {
     });
   }, []);
 
-  // Load Google AdSense settings from Firestore
-  useEffect(() => {
-    let active = true;
-    const loadAdSense = async () => {
-      try {
-        const snap = await getDoc(doc(db, 'settings', 'adsense'));
-        if (active && snap.exists()) {
-          const data = snap.data();
-          setAdSenseConfig({
-            enabled: Boolean(data.enabled),
-            publisherId: String(data.publisherId || DEFAULT_ADSENSE_SETTINGS.publisherId),
-            testMode: Boolean(data.testMode),
-            topBannerSlot: String(data.topBannerSlot || DEFAULT_ADSENSE_SETTINGS.topBannerSlot),
-            inFeedSlot: String(data.inFeedSlot || DEFAULT_ADSENSE_SETTINGS.inFeedSlot),
-            sidebarSlot: String(data.sidebarSlot || DEFAULT_ADSENSE_SETTINGS.sidebarSlot),
-            inArticleSlot: String(data.inArticleSlot || DEFAULT_ADSENSE_SETTINGS.inArticleSlot),
-            inFeedFrequency: Number(data.inFeedFrequency) || 4,
-            updatedBy: String(data.updatedBy || ''),
-          });
-        }
-      } catch {
-        // Keep defaults if offline or uninitialized
-      }
-    };
-    loadAdSense();
-    return () => {
-      active = false;
-    };
-  }, []);
+  const langRef = useRef<Lang>(lang);
+  langRef.current = lang;
+  const pushPermissionRef = useRef(pushPermission);
+  pushPermissionRef.current = pushPermission;
 
-  // Load CMS articles from Firestore (including Contributor/Author own drafts & pending posts)
+  // Load CMS articles from Firestore (lazy Firebase runtime — never blocks first paint)
   const fetchCmsArticles = useCallback(async (profile?: UserProfile | null) => {
     try {
+      const { lib, firestoreMod } = await getFirebaseRuntime();
+      const { db } = lib;
+      const { collection, getDocs, limit, orderBy, query, Timestamp, where } = firestoreMod;
+
       const mapDoc = (d: { id: string; data: () => Record<string, unknown> }): NewsArticle => {
         const data = d.data();
         const pubIso =
@@ -434,161 +394,14 @@ export default function App() {
     }
   }, []);
 
-  // Bootstrap/load Firebase Auth user profile & reading history
-  useEffect(() => {
-    const syncUser = async (fbUser: FirebaseUser | null) => {
-      if (!fbUser) {
-        setUserProfile(null);
-        setAuthReady(true);
-        await fetchCmsArticles(null);
-        return;
-      }
-
-      const userRef = doc(db, 'users', fbUser.uid);
-      const profileCacheKey = `tm24_user_profile_${fbUser.uid}`;
-      const isBootstrappedSuperAdmin =
-        Boolean(fbUser.emailVerified && fbUser.email) &&
-        SUPER_ADMIN_EMAILS.some((e) => e.toLowerCase() === fbUser.email!.toLowerCase());
-      let resolvedProfile: UserProfile | null = null;
-      try {
-        const existingSnap = await getDoc(userRef);
-
-        if (existingSnap.exists()) {
-          const data = existingSnap.data();
-          let resolvedRole: UserRole = (data.role as UserRole) || 'subscriber';
-
-          // Automatically upgrade existing accounts in SUPER_ADMIN_EMAILS to super_admin
-          if (isBootstrappedSuperAdmin && resolvedRole !== 'super_admin') {
-            try {
-              await updateDoc(userRef, {
-                role: 'super_admin',
-                updatedAt: serverTimestamp(),
-              });
-              resolvedRole = 'super_admin';
-            } catch (upgradeErr) {
-              console.warn('Super Admin auto-upgrade retry note:', upgradeErr);
-              resolvedRole = 'super_admin';
-            }
-          }
-
-          resolvedProfile = {
-            uid: fbUser.uid,
-            email: String(data.email || fbUser.email || ''),
-            displayName: String(data.displayName || fbUser.displayName || 'Độc giả'),
-            photoURL: String(data.photoURL || fbUser.photoURL || ''),
-            role: resolvedRole,
-            preferredLang: data.preferredLang === 'en' ? 'en' : 'vi',
-            pushEnabled: Boolean(data.pushEnabled),
-          };
-        } else if (fbUser.emailVerified && fbUser.email) {
-          const initialRole: UserRole = isBootstrappedSuperAdmin ? 'super_admin' : 'subscriber';
-          const newDoc = {
-            uid: fbUser.uid,
-            email: fbUser.email.slice(0, 254),
-            displayName: (fbUser.displayName || fbUser.email.split('@')[0] || 'Độc giả').slice(0, 100),
-            photoURL: (fbUser.photoURL || '').slice(0, 500),
-            role: initialRole,
-            preferredLang: lang,
-            pushEnabled: false,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          };
-          await setDoc(userRef, newDoc);
-          resolvedProfile = {
-            uid: newDoc.uid,
-            email: newDoc.email,
-            displayName: newDoc.displayName,
-            photoURL: newDoc.photoURL,
-            role: newDoc.role,
-            preferredLang: newDoc.preferredLang,
-            pushEnabled: newDoc.pushEnabled,
-          };
-        }
-
-        if (resolvedProfile) {
-          try {
-            localStorage.setItem(profileCacheKey, JSON.stringify(resolvedProfile));
-          } catch {
-            // Ignore storage quota errors
-          }
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const isOfflineErr =
-          msg.includes('client is offline') ||
-          msg.includes('unavailable') ||
-          msg.includes('network');
-        if (isOfflineErr) {
-          try {
-            const cachedRaw = localStorage.getItem(profileCacheKey);
-            if (cachedRaw) {
-              resolvedProfile = JSON.parse(cachedRaw) as UserProfile;
-            }
-          } catch {
-            // Ignore cache parse issues
-          }
-          if (!resolvedProfile) {
-            resolvedProfile = {
-              uid: fbUser.uid,
-              email: fbUser.email || '',
-              displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Độc giả',
-              photoURL: fbUser.photoURL || '',
-              role: isBootstrappedSuperAdmin ? 'super_admin' : 'subscriber',
-              preferredLang: lang,
-              pushEnabled: false,
-            };
-          }
-          console.warn('Firestore temporarily offline; using local authenticated profile.');
-        } else {
-          console.warn('User profile sync note:', msg);
-        }
-      }
-
-      setUserProfile(resolvedProfile);
-      setAuthReady(true);
-      await fetchCmsArticles(resolvedProfile);
-
-      // Load Firestore reading history for signed-in user
-      if (resolvedProfile) {
-        try {
-          const hSnap = await getDocs(
-            query(collection(db, 'users', fbUser.uid, 'history'), orderBy('readAt', 'desc'), limit(40))
-          );
-          const remoteHistory: ReadingHistoryRecord[] = hSnap.docs.map((d) => {
-            const data = d.data();
-            const readIso =
-              data.readAt instanceof Timestamp ? data.readAt.toDate().toISOString() : new Date().toISOString();
-            return {
-              articleId: d.id,
-              titleVi: String(data.titleVi || ''),
-              titleEn: String(data.titleEn || ''),
-              category: (data.category as CategoryId) || 'thoi-su',
-              sourceName: String(data.sourceName || ''),
-              imageUrl: String(data.imageUrl || ''),
-              isBookmarked: Boolean(data.isBookmarked),
-              savedOffline: Boolean(data.savedOffline),
-              readAt: readIso,
-            };
-          });
-          if (remoteHistory.length > 0) {
-            setHistory(remoteHistory);
-            saveLocalHistory(remoteHistory);
-          }
-        } catch (err) {
-          console.warn('History load note:', err instanceof Error ? err.message : err);
-        }
-      }
-    };
-
-    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
-      void syncUser(fbUser);
-    });
-    return unsubscribe;
-  }, [fetchCmsArticles, lang]);
-
-  // Complete Google Sign-In redirect flow on Mobile Chrome / Safari / PWA
+  // Deferred Firebase Bootstrap: Auth + AdSense + CMS + Redirect completion
+  // Scheduled during browser idle time (or immediately if returning from Google redirect)
+  // so the ~1.5MB Firebase SDK never delays initial FCP/LCP!
   const redirectCheckedRef = useRef(false);
   useEffect(() => {
+    let active = true;
+    let unsubscribeAuth: (() => void) | null = null;
+
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
         setSigningIn(false);
@@ -596,34 +409,236 @@ export default function App() {
     };
     window.addEventListener('pageshow', handlePageShow);
 
-    if (redirectCheckedRef.current) {
-      return () => window.removeEventListener('pageshow', handlePageShow);
-    }
-    redirectCheckedRef.current = true;
+    const startFirebase = async () => {
+      try {
+        const { lib, authMod, firestoreMod } = await getFirebaseRuntime();
+        if (!active) return;
 
-    let active = true;
-    const finishRedirect = async () => {
-      const outcome = await completeGoogleRedirectSignIn();
-      if (!active) return;
-      setSigningIn(false);
-      if (outcome.status === 'signed_in') {
-        showToast(lang === 'vi' ? 'Đăng nhập Google thành công!' : 'Signed in with Google!');
-      } else if (outcome.status === 'partitioned_fallback') {
-        showToast(
-          lang === 'vi'
-            ? 'Chrome chặn cookie bên thứ ba khi chuyển hướng. Hãy bấm "Đăng nhập" thêm 1 lần để mở cửa sổ trực tiếp.'
-            : 'Chrome blocked cross-site redirect storage. Tap Sign In once more to continue via direct popup.'
-        );
-      } else if (outcome.status === 'error') {
-        showToast(outcome.message);
+        const { auth, completeGoogleRedirectSignIn, db } = lib;
+        const { onAuthStateChanged } = authMod;
+        const { collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc } =
+          firestoreMod;
+
+        // Non-blocking AdSense settings load
+        getDoc(doc(db, 'settings', 'adsense'))
+          .then((snap) => {
+            if (!active || !snap.exists()) return;
+            const data = snap.data();
+            setAdSenseConfig({
+              enabled: Boolean(data.enabled),
+              publisherId: String(data.publisherId || DEFAULT_ADSENSE_SETTINGS.publisherId),
+              testMode: Boolean(data.testMode),
+              topBannerSlot: String(data.topBannerSlot || DEFAULT_ADSENSE_SETTINGS.topBannerSlot),
+              inFeedSlot: String(data.inFeedSlot || DEFAULT_ADSENSE_SETTINGS.inFeedSlot),
+              sidebarSlot: String(data.sidebarSlot || DEFAULT_ADSENSE_SETTINGS.sidebarSlot),
+              inArticleSlot: String(data.inArticleSlot || DEFAULT_ADSENSE_SETTINGS.inArticleSlot),
+              inFeedFrequency: Number(data.inFeedFrequency) || 4,
+              updatedBy: String(data.updatedBy || ''),
+            });
+          })
+          .catch(() => {
+            // Keep defaults if offline
+          });
+
+        // Complete Google Sign-In redirect flow on Mobile Chrome / Safari / PWA
+        if (!redirectCheckedRef.current) {
+          redirectCheckedRef.current = true;
+          completeGoogleRedirectSignIn()
+            .then((outcome) => {
+              if (!active) return;
+              setSigningIn(false);
+              if (outcome.status === 'signed_in') {
+                showToast(langRef.current === 'vi' ? 'Đăng nhập Google thành công!' : 'Signed in with Google!');
+              } else if (outcome.status === 'partitioned_fallback') {
+                showToast(
+                  langRef.current === 'vi'
+                    ? 'Chrome chặn cookie bên thứ ba khi chuyển hướng. Hãy bấm "Đăng nhập" thêm 1 lần để mở cửa sổ trực tiếp.'
+                    : 'Chrome blocked cross-site redirect storage. Tap Sign In once more to continue via direct popup.'
+                );
+              } else if (outcome.status === 'error') {
+                showToast(outcome.message);
+              }
+            })
+            .catch(() => {
+              if (active) setSigningIn(false);
+            });
+        }
+
+        const syncUser = async (fbUser: FirebaseUser | null) => {
+          if (!active) return;
+          if (!fbUser) {
+            setUserProfile(null);
+            setAuthReady(true);
+            await fetchCmsArticles(null);
+            return;
+          }
+
+          const userRef = doc(db, 'users', fbUser.uid);
+          const profileCacheKey = `tm24_user_profile_${fbUser.uid}`;
+          const isBootstrappedSuperAdmin =
+            Boolean(fbUser.emailVerified && fbUser.email) &&
+            SUPER_ADMIN_EMAILS.some((e) => e.toLowerCase() === fbUser.email!.toLowerCase());
+          let resolvedProfile: UserProfile | null = null;
+          try {
+            const existingSnap = await getDoc(userRef);
+
+            if (existingSnap.exists()) {
+              const data = existingSnap.data();
+              let resolvedRole: UserRole = (data.role as UserRole) || 'subscriber';
+
+              if (isBootstrappedSuperAdmin && resolvedRole !== 'super_admin') {
+                try {
+                  await updateDoc(userRef, {
+                    role: 'super_admin',
+                    updatedAt: serverTimestamp(),
+                  });
+                  resolvedRole = 'super_admin';
+                } catch (upgradeErr) {
+                  console.warn('Super Admin auto-upgrade retry note:', upgradeErr);
+                  resolvedRole = 'super_admin';
+                }
+              }
+
+              resolvedProfile = {
+                uid: fbUser.uid,
+                email: String(data.email || fbUser.email || ''),
+                displayName: String(data.displayName || fbUser.displayName || 'Độc giả'),
+                photoURL: String(data.photoURL || fbUser.photoURL || ''),
+                role: resolvedRole,
+                preferredLang: data.preferredLang === 'en' ? 'en' : 'vi',
+                pushEnabled: Boolean(data.pushEnabled),
+              };
+            } else if (fbUser.emailVerified && fbUser.email) {
+              const initialRole: UserRole = isBootstrappedSuperAdmin ? 'super_admin' : 'subscriber';
+              const newDoc = {
+                uid: fbUser.uid,
+                email: fbUser.email.slice(0, 254),
+                displayName: (fbUser.displayName || fbUser.email.split('@')[0] || 'Độc giả').slice(0, 100),
+                photoURL: (fbUser.photoURL || '').slice(0, 500),
+                role: initialRole,
+                preferredLang: langRef.current,
+                pushEnabled: false,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              };
+              await setDoc(userRef, newDoc);
+              resolvedProfile = {
+                uid: newDoc.uid,
+                email: newDoc.email,
+                displayName: newDoc.displayName,
+                photoURL: newDoc.photoURL,
+                role: newDoc.role,
+                preferredLang: newDoc.preferredLang,
+                pushEnabled: newDoc.pushEnabled,
+              };
+            }
+
+            if (resolvedProfile) {
+              try {
+                localStorage.setItem(profileCacheKey, JSON.stringify(resolvedProfile));
+              } catch {
+                // Ignore storage quota errors
+              }
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            const isOfflineErr =
+              msg.includes('client is offline') ||
+              msg.includes('unavailable') ||
+              msg.includes('network');
+            if (isOfflineErr) {
+              try {
+                const cachedRaw = localStorage.getItem(profileCacheKey);
+                if (cachedRaw) {
+                  resolvedProfile = JSON.parse(cachedRaw) as UserProfile;
+                }
+              } catch {
+                // Ignore cache parse issues
+              }
+              if (!resolvedProfile) {
+                resolvedProfile = {
+                  uid: fbUser.uid,
+                  email: fbUser.email || '',
+                  displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Độc giả',
+                  photoURL: fbUser.photoURL || '',
+                  role: isBootstrappedSuperAdmin ? 'super_admin' : 'subscriber',
+                  preferredLang: langRef.current,
+                  pushEnabled: false,
+                };
+              }
+              console.warn('Firestore temporarily offline; using local authenticated profile.');
+            } else {
+              console.warn('User profile sync note:', msg);
+            }
+          }
+
+          if (!active) return;
+          setUserProfile(resolvedProfile);
+          setAuthReady(true);
+          await fetchCmsArticles(resolvedProfile);
+
+          if (resolvedProfile && active) {
+            try {
+              const hSnap = await getDocs(
+                query(collection(db, 'users', fbUser.uid, 'history'), orderBy('readAt', 'desc'), limit(40))
+              );
+              const remoteHistory: ReadingHistoryRecord[] = hSnap.docs.map((d) => {
+                const data = d.data();
+                const readIso =
+                  data.readAt instanceof Timestamp ? data.readAt.toDate().toISOString() : new Date().toISOString();
+                return {
+                  articleId: d.id,
+                  titleVi: String(data.titleVi || ''),
+                  titleEn: String(data.titleEn || ''),
+                  category: (data.category as CategoryId) || 'thoi-su',
+                  sourceName: String(data.sourceName || ''),
+                  imageUrl: String(data.imageUrl || ''),
+                  isBookmarked: Boolean(data.isBookmarked),
+                  savedOffline: Boolean(data.savedOffline),
+                  readAt: readIso,
+                };
+              });
+              if (remoteHistory.length > 0 && active) {
+                setHistory(remoteHistory);
+                saveLocalHistory(remoteHistory);
+              }
+            } catch (err) {
+              console.warn('History load note:', err instanceof Error ? err.message : err);
+            }
+          }
+        };
+
+        unsubscribeAuth = onAuthStateChanged(auth, (fbUser) => {
+          void syncUser(fbUser);
+        });
+      } catch (err) {
+        console.warn('Firebase deferred boot note:', err instanceof Error ? err.message : err);
+        if (active) setAuthReady(true);
       }
     };
-    void finishRedirect();
+
+    const isPendingRedirect = hasPendingRedirectSignInFast();
+    let idleId: number | null = null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    if (isPendingRedirect) {
+      void startFirebase();
+    } else if (typeof globalThis.requestIdleCallback === 'function') {
+      idleId = globalThis.requestIdleCallback(() => void startFirebase(), { timeout: 1400 });
+    } else {
+      timerId = globalThis.setTimeout(() => void startFirebase(), 600);
+    }
+
     return () => {
       active = false;
       window.removeEventListener('pageshow', handlePageShow);
+      if (idleId !== null && typeof globalThis.cancelIdleCallback === 'function') {
+        globalThis.cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) globalThis.clearTimeout(timerId);
+      if (unsubscribeAuth) unsubscribeAuth();
     };
-  }, [lang, showToast]);
+  }, [fetchCmsArticles, showToast]);
 
   // Fetch live Vietnamese RSS feeds from Express backend
   const fetchLiveFeeds = useCallback(
@@ -671,11 +686,11 @@ export default function App() {
 
         if (force) {
           showToast(
-            lang === 'vi'
+            langRef.current === 'vi'
               ? `Đã cập nhật ${incoming.length} tin mới nhất từ các báo lớn tại Việt Nam.`
               : `Synced ${incoming.length} latest dispatches from Vietnamese press.`
           );
-          if (pushPermission === 'granted' && incoming[0]) {
+          if (pushPermissionRef.current === 'granted' && incoming[0]) {
             void sendNotification('TinMới24 · Tin nóng mới cập nhật', incoming[0].titleVi);
           }
         }
@@ -690,7 +705,7 @@ export default function App() {
         setSyncingFeed(false);
       }
     },
-    [lang, pushPermission, sendNotification, showToast]
+    [sendNotification, showToast]
   );
 
   useEffect(() => {
@@ -1203,8 +1218,9 @@ export default function App() {
         const safeId = article.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120);
         const path = `users/${userProfile.uid}/history/${safeId}`;
         try {
-          const histRef = doc(db, 'users', userProfile.uid, 'history', safeId);
-          await setDoc(
+          const { lib, firestoreMod } = await getFirebaseRuntime();
+          const histRef = firestoreMod.doc(lib.db, 'users', userProfile.uid, 'history', safeId);
+          await firestoreMod.setDoc(
             histRef,
             {
               articleId: safeId,
@@ -1215,8 +1231,8 @@ export default function App() {
               imageUrl: nextRec.imageUrl,
               isBookmarked: nextRec.isBookmarked,
               savedOffline: nextRec.savedOffline,
-              readAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+              readAt: firestoreMod.serverTimestamp(),
+              updatedAt: firestoreMod.serverTimestamp(),
             },
             { merge: false }
           );
@@ -1237,13 +1253,17 @@ export default function App() {
 
       // Increment view counter on Firestore CMS published articles for verified users
       if (article.origin === 'cms' && userProfile) {
-        const artRef = doc(db, 'articles', article.id);
-        updateDoc(artRef, {
-          viewsCount: article.viewsCount + 1,
-          updatedAt: serverTimestamp(),
-        }).catch(() => {
-          // Non-blocking metric update
-        });
+        void getFirebaseRuntime()
+          .then(({ lib, firestoreMod }) => {
+            const artRef = firestoreMod.doc(lib.db, 'articles', article.id);
+            return firestoreMod.updateDoc(artRef, {
+              viewsCount: article.viewsCount + 1,
+              updatedAt: firestoreMod.serverTimestamp(),
+            });
+          })
+          .catch(() => {
+            // Non-blocking metric update
+          });
       }
     },
     [pushSeoPath, recordHistory, userProfile]
@@ -1346,8 +1366,9 @@ export default function App() {
       if (!userProfile || !ROLE_META[userProfile.role].canPublish) return null;
       const safeId = article.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120);
       const path = `articles/${safeId}`;
+      const { lib, firestoreMod } = await getFirebaseRuntime();
       try {
-        await setDoc(doc(db, 'articles', safeId), {
+        await firestoreMod.setDoc(firestoreMod.doc(lib.db, 'articles', safeId), {
           titleVi: article.titleVi.slice(0, 240),
           titleEn: (article.titleEn || '').slice(0, 240),
           summaryVi: article.summaryVi.slice(0, 1200),
@@ -1366,9 +1387,9 @@ export default function App() {
           authorId: userProfile.uid,
           authorName: userProfile.displayName.slice(0, 100),
           viewsCount: 0,
-          publishedAt: Timestamp.fromDate(new Date(article.publishedAt)),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+          publishedAt: firestoreMod.Timestamp.fromDate(new Date(article.publishedAt)),
+          createdAt: firestoreMod.serverTimestamp(),
+          updatedAt: firestoreMod.serverTimestamp(),
         });
         await fetchCmsArticles(userProfile);
         const promoted: NewsArticle = { ...article, id: safeId, origin: 'cms' };
@@ -1376,7 +1397,8 @@ export default function App() {
         showToast(lang === 'vi' ? 'Đã lưu bài vào tòa soạn và mở bình luận trực tiếp!' : 'Published to newsroom — live comments enabled!');
         return promoted;
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
+        lib.handleFirestoreError(err, lib.OperationType.CREATE, path);
+        return null;
       }
     },
     [fetchCmsArticles, lang, showToast, userProfile]
@@ -1386,7 +1408,8 @@ export default function App() {
     if (signingIn) return;
     setSigningIn(true);
     try {
-      const result = await signInWithGoogle();
+      const { lib } = await getFirebaseRuntime();
+      const result = await lib.signInWithGoogle();
       setShowAccountMenu(false);
       if (result?.user) {
         setSigningIn(false);
@@ -1399,7 +1422,8 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    await signOutUser();
+    const { lib } = await getFirebaseRuntime();
+    await lib.signOutUser();
     setShowAccountMenu(false);
     showToast(lang === 'vi' ? 'Đã đăng xuất.' : 'Signed out.');
   };
@@ -2734,7 +2758,7 @@ export default function App() {
                               prefetchArticleReader();
                               void prefetchArticleContent(art.id, art.sourceUrl);
                             }}
-                            className="py-3.5 first:pt-0 group flex gap-3 sm:gap-4 items-start transition-colors"
+                            className="tm24-cv-auto py-3.5 first:pt-0 group flex gap-3 sm:gap-4 items-start transition-colors"
                           >
                             <a
                               href={buildArticleSeoPath(art)}
@@ -3154,16 +3178,16 @@ export default function App() {
             }}
           />
         )}
+        {showFlashcardsModal && (
+          <VocabFlashcardsModal
+            open={showFlashcardsModal}
+            cards={vocabCards}
+            lang={lang}
+            onCardsChange={setVocabCards}
+            onClose={() => setShowFlashcardsModal(false)}
+          />
+        )}
       </Suspense>
-
-      {/* Instant-Mount Vocab Flashcards Modal (Portaled to document.body at z-[95]) */}
-      <VocabFlashcardsModal
-        open={showFlashcardsModal}
-        cards={vocabCards}
-        lang={lang}
-        onCardsChange={setVocabCards}
-        onClose={() => setShowFlashcardsModal(false)}
-      />
 
       {/* Mobile AI & Newsroom Utilities Bottom Sheet (keeps main Mobile feed ultra-compact) */}
       {!selectedArticle && showMobileToolsSheet && (
