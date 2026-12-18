@@ -6,9 +6,11 @@ import {
   Bookmark,
   BookmarkCheck,
   BookOpen,
+  Car,
   ChevronDown,
   CloudDownload,
   CloudOff,
+  Compass,
   Flame,
   GitCommitHorizontal,
   Headphones,
@@ -16,6 +18,7 @@ import {
   Languages,
   Loader2,
   LogOut,
+  MapPin,
   Mic,
   Monitor,
   Moon,
@@ -51,6 +54,7 @@ import { formatRelativeTime, t } from './lib/i18n';
 import { APP_VERSION } from './lib/version';
 import {
   cacheFeedLocally,
+  downloadOfflineReadingPack,
   loadCachedFeedLocally,
   loadLocalHistory,
   loadOfflineVault,
@@ -76,6 +80,7 @@ import {
   saveWatchlistKeywords,
 } from './lib/keywordWatchlist';
 import { loadVocabFlashcards, VocabFlashcard } from './lib/vocabFlashcards';
+import { articleMatchesLocalCity, VN_LOCAL_REGIONS } from './lib/localNews';
 import { prefetchArticleContent } from './lib/articlePrefetch';
 import { applyDynamicSeo, buildArticleSeoPath, buildCategorySeoPath, parseSeoLocation } from './lib/seo';
 import { loadSavedQuotes, removeSavedQuote, SavedQuoteItem } from './lib/savedQuotes';
@@ -120,6 +125,12 @@ const EventTimelineModal = lazy(() =>
 );
 const VocabFlashcardsModal = lazy(() =>
   import('./components/VocabFlashcardsModal').then((m) => ({ default: m.VocabFlashcardsModal }))
+);
+const AudioQueuePlayer = lazy(() =>
+  import('./components/AudioQueuePlayer').then((m) => ({ default: m.AudioQueuePlayer }))
+);
+const ReadingStreakModal = lazy(() =>
+  import('./components/ReadingStreakModal').then((m) => ({ default: m.ReadingStreakModal }))
 );
 
 let readerPrefetched = false;
@@ -286,6 +297,28 @@ export default function App() {
   const [myFeedPrefs, setMyFeedPrefs] = useState<MyFeedPreferences>(() => loadMyFeedPreferences());
   const [readingStreak, setReadingStreak] = useState<ReadingStreakState>(() => loadReadingStreak());
   const [savedCollections, setSavedCollections] = useState<SavedCollectionsState>(() => loadSavedCollections());
+
+  // Next-Gen Super-Utilities & Habit State: City Local News, Audio Queue (Drive Mode), Streak Modal, Offline Pack, Watchlist Push Alerts
+  const [selectedCityId, setSelectedCityId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('tm24_city') || 'hcm';
+    } catch {
+      return 'hcm';
+    }
+  });
+  const [localOnly, setLocalOnly] = useState(false);
+  const [audioQueueMode, setAudioQueueMode] = useState<'closed' | 'expanded' | 'minimized'>('closed');
+  const [showStreakModal, setShowStreakModal] = useState(false);
+  const [offlinePackProgress, setOfflinePackProgress] = useState<{ done: number; total: number } | null>(null);
+  const [watchlistAlertsEnabled, setWatchlistAlertsEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tm24_watch_alerts') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const notifiedWatchIdsRef = useRef<Set<string>>(new Set());
+  const watchSeededRef = useRef(false);
 
   // Google AdSense Settings
   const [adSenseConfig, setAdSenseConfig] = useState<AdSenseSettings>(DEFAULT_ADSENSE_SETTINGS);
@@ -1005,6 +1038,7 @@ export default function App() {
     return base.filter((art) => {
       if (feedMode === 'all' && selectedCategory !== 'all' && art.category !== selectedCategory) return false;
       if (selectedSource !== 'all' && art.sourceName !== selectedSource) return false;
+      if (localOnly && !articleMatchesLocalCity(art, selectedCityId)) return false;
       if (activeWatchKeyword === '__ALL_WATCHLIST__') {
         if (!watchlistKeywords.some((kw) => articleMatchesKeyword(art, kw))) return false;
       } else if (activeWatchKeyword) {
@@ -1016,7 +1050,18 @@ export default function App() {
       }
       return true;
     });
-  }, [feedMode, mergedArticles, myFeedArticles, selectedCategory, selectedSource, activeWatchKeyword, watchlistKeywords, searchQuery]);
+  }, [
+    feedMode,
+    mergedArticles,
+    myFeedArticles,
+    selectedCategory,
+    selectedSource,
+    localOnly,
+    selectedCityId,
+    activeWatchKeyword,
+    watchlistKeywords,
+    searchQuery,
+  ]);
 
   // Automatic Turbo VI -> EN headline translation whenever user switches to EN mode (0ms cache + ~350ms server batch)
   const enTranslatingIdsRef = useRef<Set<string>>(new Set());
@@ -1288,6 +1333,125 @@ export default function App() {
     setMyFeedPrefs(next);
     saveMyFeedPreferences(next);
   }, []);
+
+  const handleCityChange = useCallback((nextCity: string) => {
+    setSelectedCityId(nextCity);
+    try {
+      localStorage.setItem('tm24_city', nextCity);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleToggleWatchlistAlerts = useCallback(async () => {
+    if (watchlistAlertsEnabled) {
+      setWatchlistAlertsEnabled(false);
+      try {
+        localStorage.setItem('tm24_watch_alerts', '0');
+      } catch {
+        // ignore
+      }
+      showToast(lang === 'vi' ? 'Đã tắt báo tin khẩn theo từ khóa.' : 'Keyword breaking alerts paused.');
+      return;
+    }
+
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') {
+          showToast(
+            lang === 'vi'
+              ? 'Vui lòng cho phép Thông báo trình duyệt để nhận cảnh báo tin khẩn.'
+              : 'Please allow browser notifications to receive breaking keyword alerts.'
+          );
+          return;
+        }
+      } else if (Notification.permission === 'denied') {
+        showToast(
+          lang === 'vi'
+            ? 'Trình duyệt đang chặn thông báo. Hãy bật lại trong cài đặt trang web.'
+            : 'Browser notifications are blocked in site settings.'
+        );
+        return;
+      }
+    }
+
+    setWatchlistAlertsEnabled(true);
+    try {
+      localStorage.setItem('tm24_watch_alerts', '1');
+    } catch {
+      // ignore
+    }
+    showToast(
+      lang === 'vi'
+        ? 'Đã bật cảnh báo tức thì cho các từ khóa theo dõi.'
+        : 'Live keyword breaking alerts enabled.'
+    );
+  }, [watchlistAlertsEnabled, lang, showToast]);
+
+  const handleDownloadOfflinePack = useCallback(async () => {
+    if (offlinePackProgress) return;
+    const pool = filteredArticles.length >= 6 ? filteredArticles : mergedArticles;
+    if (pool.length === 0) return;
+    const targetCount = Math.min(20, pool.length);
+    setOfflinePackProgress({ done: 0, total: targetCount });
+    try {
+      const res = await downloadOfflineReadingPack(pool.slice(0, targetCount), (done, total) => {
+        setOfflinePackProgress({ done, total });
+      });
+      setOfflineVault(res.vault);
+      showToast(
+        lang === 'vi'
+          ? `Đã tải gói ${res.savedCount} bài đầy đủ + ảnh để đọc khi đi máy bay/mất mạng.`
+          : `Downloaded ${res.savedCount} full stories + images for offline reading.`
+      );
+    } catch {
+      showToast(lang === 'vi' ? 'Không thể tải gói Offline lúc này.' : 'Offline pack download failed.');
+    } finally {
+      setOfflinePackProgress(null);
+    }
+  }, [offlinePackProgress, filteredArticles, mergedArticles, lang, showToast]);
+
+  // Fire native browser alert when a fresh article matches a tracked watchlist keyword
+  useEffect(() => {
+    if (mergedArticles.length === 0) return;
+    if (!watchSeededRef.current) {
+      mergedArticles.forEach((a) => notifiedWatchIdsRef.current.add(a.id));
+      watchSeededRef.current = true;
+      return;
+    }
+    if (!watchlistAlertsEnabled || watchlistKeywords.length === 0) return;
+    if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
+      return;
+    }
+
+    const freshMatches = mergedArticles.filter(
+      (a) =>
+        !notifiedWatchIdsRef.current.has(a.id) &&
+        watchlistKeywords.some((kw) => articleMatchesKeyword(a, kw))
+    );
+    freshMatches.forEach((a) => notifiedWatchIdsRef.current.add(a.id));
+
+    const top = freshMatches[0];
+    if (top) {
+      try {
+        const n = new Notification(
+          lang === 'vi' ? 'Tin khẩn theo dõi · TinMới24' : 'Watchlist Alert · TinMới24',
+          {
+            body: lang === 'en' ? top.titleEn || top.titleVi : top.titleVi,
+            icon: '/logo-512.png',
+          }
+        );
+        n.onclick = () => {
+          window.focus();
+          handleOpenArticle(top);
+          n.close();
+        };
+      } catch {
+        // Ignore notification errors on restricted environments
+      }
+    }
+  }, [mergedArticles, watchlistAlertsEnabled, watchlistKeywords, lang, handleOpenArticle]);
 
   const handleAssignFolder = useCallback(
     (articleId: string, folderId: string) => {
@@ -1714,12 +1878,14 @@ export default function App() {
       </header>
       )}
 
-      {/* Operational Daily Utilities Strip (Solar/Lunar, Live Weather, FX, 60s Briefing) */}
+      {/* Operational Daily Utilities Strip (Solar/Lunar, Live Weather, Market, Football, Tools, 60s Briefing) */}
       {!selectedArticle && activeView !== 'cms' && (
         <DailyUtilitiesBar
           lang={lang}
           briefingCount={Math.min(5, mergedArticles.length)}
           onOpenBriefing={() => setShowBriefingModal(true)}
+          cityId={selectedCityId}
+          onCityChange={handleCityChange}
         />
       )}
 
@@ -1976,6 +2142,62 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setShowDesktopToolsMenu(false);
+                        setAudioQueueMode('expanded');
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Car className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                        <span>{lang === 'vi' ? 'Radio Nghe lái xe' : 'Drive Audio Queue'}</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-stone-500 tabular-nums">12</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
+                        void handleDownloadOfflinePack();
+                      }}
+                      disabled={Boolean(offlinePackProgress)}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-60"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <CloudDownload className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                        <span>
+                          {offlinePackProgress
+                            ? `${lang === 'vi' ? 'Đang tải' : 'Saving'} ${offlinePackProgress.done}/${offlinePackProgress.total}`
+                            : lang === 'vi'
+                              ? 'Tải 20 tin Offline'
+                              : 'Save 20 Offline'}
+                        </span>
+                      </span>
+                      <span className="font-mono text-[10px] text-stone-500 tabular-nums">
+                        {Object.keys(offlineVault).length}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
+                        setShowStreakModal(true);
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Compass className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                        <span>{lang === 'vi' ? 'Chuỗi đọc & Đa góc nhìn' : 'Streak & Topic Balance'}</span>
+                      </span>
+                      <span className="font-mono text-[10px] font-semibold text-[#B91C1C] dark:text-[#F87171] tabular-nums">
+                        {readingStreak.currentStreak}d
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
                         setShowFlashcardsModal(true);
                       }}
                       className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
@@ -2076,6 +2298,23 @@ export default function App() {
           {activeView === 'home' && sourceStats.length > 1 && (
             <div className="border-t border-stone-100 dark:border-stone-800/70 bg-[#FAF8F4] dark:bg-[#11100E]">
               <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setLocalOnly((v) => !v)}
+                  className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    localOnly
+                      ? 'border-[#B91C1C] bg-[#B91C1C] text-white'
+                      : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-800 dark:text-stone-200 hover:border-[#B91C1C]/50'
+                  }`}
+                >
+                  <MapPin className={`w-3 h-3 ${localOnly ? 'text-white' : 'text-[#B91C1C] dark:text-[#F87171]'}`} />
+                  <span>
+                    {lang === 'vi'
+                      ? `Tin gần bạn: ${VN_LOCAL_REGIONS[selectedCityId]?.nameVi || 'TP.HCM'}`
+                      : `Local: ${VN_LOCAL_REGIONS[selectedCityId]?.nameEn || 'HCMC'}`}
+                  </span>
+                </button>
+                <span className="text-stone-300 dark:text-stone-700 shrink-0">|</span>
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 dark:text-stone-500 shrink-0 mr-1">
                   {lang === 'vi' ? 'Nguồn báo:' : 'Press:'}
                 </span>
@@ -2151,6 +2390,8 @@ export default function App() {
               }}
               onAddKeyword={handleAddWatchKeyword}
               onRemoveKeyword={handleRemoveWatchKeyword}
+              alertsEnabled={watchlistAlertsEnabled}
+              onToggleAlerts={() => void handleToggleWatchlistAlerts()}
             />
           )}
         </div>
@@ -2402,6 +2643,7 @@ export default function App() {
                   onClick={() => {
                     setSelectedCategory('all');
                     setSelectedSource('all');
+                    setLocalOnly(false);
                     setActiveWatchKeyword(null);
                     setSearchQuery('');
                   }}
@@ -2948,16 +3190,20 @@ export default function App() {
                     {/* Google AdSense Sidebar Unit */}
                     <AdSenseSlot config={adSenseConfig} placement="sidebar" lang={lang} />
 
-                    {/* Daily Streak · Podcast 2 MC · Story Reels Compact Card */}
+                    {/* Daily Streak · Podcast 2 MC · Drive Audio Queue · Story Reels Compact Card */}
                     <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-xl p-4 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="font-serif text-sm font-semibold text-stone-950 dark:text-stone-50">
                           {lang === 'vi' ? 'Chuỗi đọc & Nghe mỗi ngày' : 'Daily Habit & Audio'}
                         </h3>
-                        <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-red-700 dark:text-red-400 tabular-nums">
+                        <button
+                          type="button"
+                          onClick={() => setShowStreakModal(true)}
+                          className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-red-700 dark:text-red-400 hover:underline tabular-nums"
+                        >
                           <Flame className="w-3.5 h-3.5" />
                           {readingStreak.currentStreak} {lang === 'vi' ? 'ngày' : 'd'}
-                        </span>
+                        </button>
                       </div>
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-[11px] text-stone-600 dark:text-stone-400 tabular-nums">
@@ -2966,11 +3212,13 @@ export default function App() {
                               ? `Hôm nay: ${readingStreak.todayArticleIds.length}/${readingStreak.dailyGoal} bài`
                               : `Today: ${readingStreak.todayArticleIds.length}/${readingStreak.dailyGoal} stories`}
                           </span>
-                          <span>
-                            {lang === 'vi'
-                              ? `Kỷ lục: ${readingStreak.longestStreak} ngày`
-                              : `Best: ${readingStreak.longestStreak}d`}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowStreakModal(true)}
+                            className="font-medium text-stone-700 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171]"
+                          >
+                            {lang === 'vi' ? 'Phân tích chủ đề →' : 'Topic balance →'}
+                          </button>
                         </div>
                         <div className="h-1.5 w-full rounded-full bg-stone-200 dark:bg-stone-800 overflow-hidden">
                           <div
@@ -2997,26 +3245,45 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setShowReelsModal(true)}
+                          onClick={() => setAudioQueueMode('expanded')}
                           className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 transition-opacity"
                         >
-                          <PlaySquare className="w-3.5 h-3.5" />
-                          <span>Tin Reels 60s</span>
+                          <Car className="w-3.5 h-3.5" />
+                          <span>{lang === 'vi' ? 'Radio Lái xe' : 'Drive Audio'}</span>
                         </button>
                       </div>
                     </div>
 
-                    {/* Offline Vault & Push Summary Card */}
+                    {/* Offline Reading Pack & Flashcards Summary Card */}
                     <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-xl p-4 space-y-2.5">
                       <h3 className="font-serif text-sm font-semibold text-stone-950 dark:text-stone-50">
-                        {lang === 'vi' ? 'Ngoại tuyến · Flashcards · Thông báo' : 'Offline · Vocab · Alerts'}
+                        {lang === 'vi' ? 'Đọc máy bay · Flashcards · Thông báo' : 'Offline Pack · Vocab · Alerts'}
                       </h3>
-                      <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
+                      <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed tabular-nums">
                         {lang === 'vi'
                           ? `${Object.keys(offlineVault).length} bài ngoại tuyến · ${vocabCards.length} thẻ từ vựng EN · ${history.length} tin đã đọc.`
                           : `${Object.keys(offlineVault).length} offline · ${vocabCards.length} EN flashcards · ${history.length} read.`}
                       </p>
                       <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          disabled={Boolean(offlinePackProgress)}
+                          onClick={() => void handleDownloadOfflinePack()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] disabled:opacity-60"
+                        >
+                          {offlinePackProgress ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <CloudDownload className="w-3 h-3" />
+                          )}
+                          <span>
+                            {offlinePackProgress
+                              ? `${offlinePackProgress.done}/${offlinePackProgress.total}`
+                              : lang === 'vi'
+                                ? 'Tải 20 tin Offline'
+                                : 'Save 20 Offline'}
+                          </span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => setShowFlashcardsModal(true)}
@@ -3031,13 +3298,6 @@ export default function App() {
                         >
                           <Headphones className="w-3 h-3" />
                           <span>60s</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handlePushToggle}
-                          className="px-2.5 py-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-medium hover:opacity-90"
-                        >
-                          {pushPermission === 'granted' ? t(lang, 'pushTest') : t(lang, 'pushEnable')}
                         </button>
                       </div>
                     </div>
@@ -3187,6 +3447,31 @@ export default function App() {
             onClose={() => setShowFlashcardsModal(false)}
           />
         )}
+
+        {audioQueueMode !== 'closed' && (
+          <AudioQueuePlayer
+            mode={audioQueueMode}
+            onModeChange={setAudioQueueMode}
+            articles={filteredArticles.length > 0 ? filteredArticles : mergedArticles}
+            lang={lang}
+            onOpenArticle={handleOpenArticle}
+          />
+        )}
+
+        {showStreakModal && (
+          <ReadingStreakModal
+            open={showStreakModal}
+            onClose={() => setShowStreakModal(false)}
+            lang={lang}
+            streak={readingStreak}
+            history={history}
+            allArticles={mergedArticles}
+            onSelectArticle={handleOpenArticle}
+            onSelectCategory={(cat) => {
+              handleSelectCategoryNav(cat);
+            }}
+          />
+        )}
       </Suspense>
 
       {/* Mobile AI & Newsroom Utilities Bottom Sheet (keeps main Mobile feed ultra-compact) */}
@@ -3276,6 +3561,49 @@ export default function App() {
               >
                 <Scale className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
                 <span>{lang === 'vi' ? 'Đa góc nhìn' : 'Compare'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  setAudioQueueMode('expanded');
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100"
+              >
+                <Car className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>{lang === 'vi' ? 'Radio Lái xe' : 'Drive Audio'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(offlinePackProgress)}
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  void handleDownloadOfflinePack();
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100 disabled:opacity-60"
+              >
+                <CloudDownload className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>
+                  {offlinePackProgress
+                    ? `${offlinePackProgress.done}/${offlinePackProgress.total}`
+                    : lang === 'vi'
+                      ? 'Gói 20 tin Offline'
+                      : '20 Offline Pack'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  setShowStreakModal(true);
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100"
+              >
+                <Compass className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>{lang === 'vi' ? `Chuỗi ${readingStreak.currentStreak} ngày` : `Streak ${readingStreak.currentStreak}d`}</span>
               </button>
 
               <button

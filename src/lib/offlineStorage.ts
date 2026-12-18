@@ -76,3 +76,71 @@ export function saveLocalHistory(records: ReadingHistoryRecord[]): void {
     // Ignore
   }
 }
+
+/**
+ * Downloads a 1-tap Offline Reading Pack (up to 20 complete articles with extracted full text
+ * + cached cover images) for smooth airplane/train reading without an Internet connection.
+ */
+export async function downloadOfflineReadingPack(
+  articles: NewsArticle[],
+  onProgress?: (done: number, total: number) => void
+): Promise<{ vault: Record<string, NewsArticle>; savedCount: number }> {
+  const targets = articles.slice(0, 20);
+  const total = targets.length;
+  let done = 0;
+  let vault = loadOfflineVault();
+  const BATCH_SIZE = 4;
+
+  for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+    const batch = targets.slice(i, i + BATCH_SIZE);
+    await Promise.allSettled(
+      batch.map(async (art) => {
+        let enriched = art;
+        if (art.sourceUrl && art.contentVi.length < 700) {
+          try {
+            const resp = await fetch('/api/news/extract', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: art.sourceUrl }),
+            });
+            if (resp.ok) {
+              const json = (await resp.json()) as {
+                contentVi?: string;
+                summaryVi?: string;
+                imageUrl?: string;
+              };
+              if (json.contentVi && json.contentVi.length > art.contentVi.length) {
+                enriched = {
+                  ...art,
+                  contentVi: json.contentVi,
+                  summaryVi: json.summaryVi || art.summaryVi,
+                  imageUrl: json.imageUrl || art.imageUrl,
+                };
+              }
+            }
+          } catch {
+            // Keep existing summary/body if source times out
+          }
+        }
+        // Best-effort warm browser cache for the cover image
+        if (enriched.imageUrl && typeof caches !== 'undefined') {
+          try {
+            const imgUrl = /^https?:\/\//i.test(enriched.imageUrl)
+              ? `/api/news/image-proxy?url=${encodeURIComponent(enriched.imageUrl)}`
+              : enriched.imageUrl;
+            const cache = await caches.open('tm24-offline-pack-v1');
+            await cache.add(imgUrl);
+          } catch {
+            // Non-blocking image cache warm
+          }
+        }
+        vault = saveArticleOffline(enriched);
+        done += 1;
+        onProgress?.(done, total);
+      })
+    );
+  }
+
+  return { vault, savedCount: done };
+}
+

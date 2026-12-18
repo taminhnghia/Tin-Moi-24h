@@ -11,6 +11,8 @@ interface KeywordWatchlistBarProps {
   onSelectKeyword: (kw: string | null) => void;
   onAddKeyword: (kw: string) => void;
   onRemoveKeyword: (kw: string) => void;
+  alertsEnabled?: boolean;
+  onToggleAlerts?: () => void;
 }
 
 export const KeywordWatchlistBar: React.FC<KeywordWatchlistBarProps> = ({
@@ -21,6 +23,8 @@ export const KeywordWatchlistBar: React.FC<KeywordWatchlistBarProps> = ({
   onSelectKeyword,
   onAddKeyword,
   onRemoveKeyword,
+  alertsEnabled = false,
+  onToggleAlerts,
 }) => {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
@@ -60,7 +64,7 @@ export const KeywordWatchlistBar: React.FC<KeywordWatchlistBarProps> = ({
   return (
     <div className="border-t border-stone-100 dark:border-stone-800/70 bg-[#FDFCFA] dark:bg-[#141210]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-[#B91C1C] dark:text-[#F87171] shrink-0 mr-0.5">
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] shrink-0 mr-0.5">
           <BellRing className="w-3.5 h-3.5" />
           <span>{lang === 'vi' ? 'Theo dõi:' : 'Watch:'}</span>
         </span>
@@ -155,6 +159,38 @@ export const KeywordWatchlistBar: React.FC<KeywordWatchlistBarProps> = ({
           >
             <Plus className="w-3 h-3" />
             <span>{lang === 'vi' ? 'Thêm từ khóa' : 'Add keyword'}</span>
+          </button>
+        )}
+
+        {onToggleAlerts && (
+          <button
+            type="button"
+            onClick={onToggleAlerts}
+            title={
+              alertsEnabled
+                ? lang === 'vi'
+                  ? 'Đang bật thông báo đẩy khi có tin nóng trùng từ khóa'
+                  : 'Breaking keyword push notifications active'
+                : lang === 'vi'
+                  ? 'Bật thông báo đẩy trên trình duyệt & app khi có tin khớp từ khóa'
+                  : 'Enable browser breaking alerts for watched keywords'
+            }
+            className={`ml-auto inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              alertsEnabled
+                ? 'border-emerald-700/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400'
+                : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-300 hover:border-[#B91C1C]/50 hover:text-[#B91C1C]'
+            }`}
+          >
+            <BellRing className="w-3 h-3" />
+            <span>
+              {alertsEnabled
+                ? lang === 'vi'
+                  ? 'Đã bật báo tin khẩn'
+                  : 'Alerts On'
+                : lang === 'vi'
+                  ? 'Bật báo tin khẩn'
+                  : 'Push Alerts'}
+            </span>
           </button>
         )}
       </div>

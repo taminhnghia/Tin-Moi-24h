@@ -242,6 +242,12 @@ export function applyDynamicSeo(params: {
           dateModified: article.publishedAt,
           inLanguage: lang === 'en' ? 'en-US' : 'vi-VN',
           articleSection: catLabel,
+          wordCount: Math.max(80, (article.contentVi || summary).split(/\s+/).filter(Boolean).length),
+          isAccessibleForFree: true,
+          speakable: {
+            '@type': 'SpeakableSpecification',
+            cssSelector: ['h1', 'article p:first-of-type'],
+          },
           keywords: article.tags.join(', '),
           author: {
             '@type': 'Organization',
@@ -250,6 +256,7 @@ export function applyDynamicSeo(params: {
           publisher: {
             '@type': 'NewsMediaOrganization',
             name: SITE_NAME,
+            url: `${origin}/`,
             logo: {
               '@type': 'ImageObject',
               url: `${origin}/logo-512.png`,
@@ -353,6 +360,28 @@ export function applyDynamicSeo(params: {
   upsertJsonLd({
     '@context': 'https://schema.org',
     '@graph': [
+      {
+        '@type': 'WebSite',
+        name: SITE_NAME,
+        url: `${origin}/`,
+        inLanguage: lang === 'en' ? 'en-US' : 'vi-VN',
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: `${origin}/?q={search_term_string}`,
+          'query-input': 'required name=search_term_string',
+        },
+      },
+      {
+        '@type': 'NewsMediaOrganization',
+        name: SITE_NAME,
+        url: `${origin}/`,
+        logo: {
+          '@type': 'ImageObject',
+          url: `${origin}/logo-512.png`,
+          width: 512,
+          height: 512,
+        },
+      },
       {
         '@type': 'CollectionPage',
         name: pageTitle,

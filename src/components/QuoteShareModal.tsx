@@ -17,6 +17,8 @@ interface QuoteShareModalProps {
 }
 
 type CardTheme = 'paper' | 'crimson' | 'photo';
+type CardRatio = 'story' | 'portrait' | 'square';
+type CardLayout = 'quote' | 'briefing';
 
 function wrapCanvasText(
   ctx: CanvasRenderingContext2D,
@@ -100,10 +102,28 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [theme, setTheme] = useState<CardTheme>('crimson');
+  const [ratio, setRatio] = useState<CardRatio>('portrait');
+  const [layoutMode, setLayoutMode] = useState<CardLayout>('quote');
   const [customQuote, setCustomQuote] = useState<string>(initialQuote?.trim() || displayTitle);
   const [rendering, setRendering] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [photoBlockedCors, setPhotoBlockedCors] = useState(false);
+
+  const briefingBullets = useMemo(() => {
+    const sentences = [displaySummary, ...paragraphs]
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 28 && s.toLowerCase() !== displayTitle.toLowerCase());
+    const out: string[] = [];
+    for (const s of sentences) {
+      if (out.length >= 3) break;
+      out.push(s.length > 135 ? `${s.slice(0, 132)}…` : s);
+    }
+    if (out.length === 0) out.push(displaySummary || displayTitle);
+    return out;
+  }, [displaySummary, displayTitle, paragraphs]);
 
   // Extract 3 crisp selectable snippets (Headline, Summary, First key sentence)
   const quotePresets = useMemo(() => {
@@ -148,7 +168,7 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
     return lang === 'vi' ? found?.labelVi || article.category : found?.labelEn || article.category;
   }, [article.category, lang]);
 
-  // Draw crisp 1080x1350 (4:5 vertical social editorial poster) on canvas
+  // Draw crisp 1080x1920 (9:16 Story), 1080x1350 (4:5 Feed), or 1080x1080 (1:1 Zalo/FB Square)
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -163,16 +183,17 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
       setPhotoBlockedCors(false);
 
       const W = 1080;
-      const H = 1350;
+      const H = ratio === 'story' ? 1920 : ratio === 'square' ? 1080 : 1350;
       canvas.width = W;
       canvas.height = H;
 
-      // Load local TinMoi24 logo (same-origin, always export-safe)
       const logoImg = await loadSafeImage('/logo-512.png', 'anonymous');
-      // Only try external article image when photo theme is active
       let coverImg: HTMLImageElement | null = null;
       if (theme === 'photo' && imageUrl) {
-        coverImg = await loadSafeImage(imageUrl, 'anonymous');
+        const proxySrc = /^https?:\/\//i.test(imageUrl)
+          ? `/api/news/image-proxy?url=${encodeURIComponent(imageUrl)}`
+          : imageUrl;
+        coverImg = await loadSafeImage(proxySrc, 'anonymous');
         if (!coverImg && !cancelled) {
           setPhotoBlockedCors(true);
         }
@@ -185,7 +206,6 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
       if (isLight) {
         ctx.fillStyle = '#F7F4EE';
         ctx.fillRect(0, 0, W, H);
-        // Subtle editorial frame line
         ctx.strokeStyle = '#E5DFD3';
         ctx.lineWidth = 3;
         ctx.strokeRect(42, 42, W - 84, H - 84);
@@ -198,32 +218,29 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
         ctx.fillRect(0, 0, W, H);
       }
 
-      // Optional editorial cover photo backdrop (only when CORS-clean)
       if (theme === 'photo' && coverImg) {
         const scale = Math.max(W / coverImg.width, H / coverImg.height);
         const dw = coverImg.width * scale;
         const dh = coverImg.height * scale;
-        const dx = (W - dw) / 2;
-        const dy = (H - dh) / 2;
         ctx.save();
-        ctx.globalAlpha = 0.42;
-        ctx.drawImage(coverImg, dx, dy, dw, dh);
+        ctx.globalAlpha = 0.44;
+        ctx.drawImage(coverImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
         ctx.restore();
 
-        // Deep readable gradient scrim
         const scrim = ctx.createLinearGradient(0, 0, 0, H);
         scrim.addColorStop(0, 'rgba(12, 10, 10, 0.72)');
-        scrim.addColorStop(0.45, 'rgba(15, 11, 12, 0.68)');
-        scrim.addColorStop(1, 'rgba(15, 10, 11, 0.94)');
+        scrim.addColorStop(0.5, 'rgba(15, 11, 12, 0.70)');
+        scrim.addColorStop(1, 'rgba(15, 10, 11, 0.95)');
         ctx.fillStyle = scrim;
         ctx.fillRect(0, 0, W, H);
       }
 
-      // 2. Top Editorial Crimson Accent Strip
+      // 2. Top Editorial Crimson Strip
       ctx.fillStyle = '#B91C1C';
       ctx.fillRect(0, 0, W, 14);
 
-      const padX = 88;
+      const padX = 84;
+      const topHeaderY = ratio === 'story' ? 160 : 118;
 
       // 3. Header: Category Kicker & Date
       const dateStr = new Intl.DateTimeFormat(lang === 'vi' ? 'vi-VN' : 'en-US', {
@@ -233,82 +250,121 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
       }).format(new Date(article.publishedAt || Date.now()));
 
       ctx.fillStyle = isLight ? '#B91C1C' : '#F87171';
-      ctx.font = '700 28px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(categoryLabel.toUpperCase(), padX, 134);
-
-      ctx.fillStyle = isLight ? '#78716C' : '#A8A29E';
-      ctx.font = '500 24px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
-      const dateW = ctx.measureText(dateStr).width;
-      ctx.fillText(dateStr, W - padX - dateW, 134);
-
-      // Thin horizontal editorial rule
-      ctx.fillStyle = isLight ? '#D6D3CD' : 'rgba(255,255,255,0.16)';
-      ctx.fillRect(padX, 164, W - padX * 2, 2);
-
-      // 4. Giant Opening Quotation Mark
-      ctx.fillStyle = isLight ? 'rgba(185, 28, 28, 0.16)' : 'rgba(248, 113, 113, 0.24)';
-      ctx.font = '700 210px Georgia, "Times New Roman", serif';
-      ctx.fillText('“', padX - 16, 360);
-
-      // 5. Main Editorial Quote Typography (adaptive sizing for length)
-      const quoteText = customQuote.trim() || displayTitle;
-      const fontSize = quoteText.length > 160 ? 48 : quoteText.length > 105 ? 56 : 64;
-      const lineHeight = Math.round(fontSize * 1.32);
-
-      ctx.fillStyle = isLight ? '#141413' : '#FAF8F5';
-      ctx.font = `600 ${fontSize}px Fraunces, Georgia, "Times New Roman", serif`;
-      const lines = wrapCanvasText(ctx, quoteText, W - padX * 2, 8);
-
-      let y = 395;
-      for (const line of lines) {
-        ctx.fillText(line, padX, y);
-        y += lineHeight;
-      }
-
-      // 6. Optional secondary attribution headline if quote differs from title
-      if (quoteText !== displayTitle) {
-        ctx.fillStyle = isLight ? '#57534E' : '#D6D3D1';
-        ctx.font = '500 28px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
-        const subLines = wrapCanvasText(ctx, `— ${displayTitle}`, W - padX * 2, 2);
-        let subY = Math.min(y + 34, 1020);
-        for (const sl of subLines) {
-          ctx.fillText(sl, padX, subY);
-          subY += 40;
-        }
-      }
-
-      // 7. Short Crimson Divider above Footer
-      ctx.fillStyle = '#B91C1C';
-      ctx.fillRect(padX, 1110, 96, 6);
-
-      // 8. Footer: TinMoi24 Brand Mark + Attribution + Domain
-      const footerY = 1170;
-      if (logoImg) {
-        ctx.save();
-        drawRoundedRect(ctx, padX, footerY, 76, 76, 16);
-        ctx.clip();
-        ctx.drawImage(logoImg, padX, footerY, 76, 76);
-        ctx.restore();
-      } else {
-        ctx.fillStyle = '#B91C1C';
-        drawRoundedRect(ctx, padX, footerY, 76, 76, 16);
-        ctx.fill();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = '700 32px Georgia, serif';
-        ctx.fillText('24', padX + 18, footerY + 50);
-      }
-
-      ctx.fillStyle = isLight ? '#141413' : '#FAF8F5';
-      ctx.font = '700 36px Fraunces, Georgia, serif';
-      ctx.fillText('TinMới24', padX + 98, footerY + 36);
+      ctx.font = '700 26px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText(
+        `${categoryLabel.toUpperCase()}${layoutMode === 'briefing' ? ' · 3 Ý CHÍNH' : ''}`,
+        padX,
+        topHeaderY
+      );
 
       ctx.fillStyle = isLight ? '#78716C' : '#A8A29E';
       ctx.font = '500 23px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+      const dateW = ctx.measureText(dateStr).width;
+      ctx.fillText(dateStr, W - padX - dateW, topHeaderY);
+
+      ctx.fillStyle = isLight ? '#D6D3CD' : 'rgba(255,255,255,0.16)';
+      ctx.fillRect(padX, topHeaderY + 26, W - padX * 2, 2);
+
+      const footerY = H - 156;
+
+      if (layoutMode === 'briefing') {
+        // Infographic 3-Bullet Summary Card Layout
+        let y = topHeaderY + 104;
+        const headSize = ratio === 'square' ? 46 : 54;
+        ctx.fillStyle = isLight ? '#141413' : '#FAF8F5';
+        ctx.font = `700 ${headSize}px Fraunces, Georgia, "Times New Roman", serif`;
+        const headLines = wrapCanvasText(ctx, displayTitle, W - padX * 2, 3);
+        for (const hl of headLines) {
+          ctx.fillText(hl, padX, y);
+          y += Math.round(headSize * 1.24);
+        }
+
+        y += 28;
+        ctx.fillStyle = '#B91C1C';
+        ctx.fillRect(padX, y, 88, 5);
+        y += 58;
+
+        const bulletFontSize = ratio === 'square' ? 28 : ratio === 'story' ? 36 : 31;
+        const bulletLH = Math.round(bulletFontSize * 1.42);
+        briefingBullets.forEach((b, bIdx) => {
+          if (y > footerY - 120) return;
+          ctx.fillStyle = isLight ? '#B91C1C' : '#F87171';
+          ctx.font = `700 ${bulletFontSize}px "JetBrains Mono", monospace`;
+          ctx.fillText(`0${bIdx + 1}.`, padX, y);
+
+          ctx.fillStyle = isLight ? '#292524' : '#E7E5E4';
+          ctx.font = `500 ${bulletFontSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+          const bLines = wrapCanvasText(ctx, b, W - padX * 2 - 74, ratio === 'square' ? 3 : 4);
+          for (const bl of bLines) {
+            ctx.fillText(bl, padX + 74, y);
+            y += bulletLH;
+          }
+          y += ratio === 'story' ? 36 : 22;
+        });
+      } else {
+        // Classic Editorial Pull-Quote Card Layout
+        const quoteMarkY = ratio === 'story' ? 430 : ratio === 'square' ? 290 : 350;
+        ctx.fillStyle = isLight ? 'rgba(185, 28, 28, 0.16)' : 'rgba(248, 113, 113, 0.24)';
+        ctx.font = '700 190px Georgia, "Times New Roman", serif';
+        ctx.fillText('“', padX - 14, quoteMarkY);
+
+        const quoteText = customQuote.trim() || displayTitle;
+        const baseSize = ratio === 'square' ? 46 : ratio === 'story' ? 62 : 56;
+        const fontSize = quoteText.length > 160 ? baseSize - 10 : quoteText.length > 105 ? baseSize - 4 : baseSize;
+        const lineHeight = Math.round(fontSize * 1.32);
+
+        ctx.fillStyle = isLight ? '#141413' : '#FAF8F5';
+        ctx.font = `600 ${fontSize}px Fraunces, Georgia, "Times New Roman", serif`;
+        const lines = wrapCanvasText(ctx, quoteText, W - padX * 2, ratio === 'square' ? 6 : 8);
+
+        let y = quoteMarkY + 40;
+        for (const line of lines) {
+          ctx.fillText(line, padX, y);
+          y += lineHeight;
+        }
+
+        if (quoteText !== displayTitle && y + 90 < footerY - 60) {
+          ctx.fillStyle = isLight ? '#57534E' : '#D6D3D1';
+          ctx.font = '500 26px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+          const subLines = wrapCanvasText(ctx, `— ${displayTitle}`, W - padX * 2, 2);
+          let subY = Math.min(y + 34, footerY - 96);
+          for (const sl of subLines) {
+            ctx.fillText(sl, padX, subY);
+            subY += 38;
+          }
+        }
+      }
+
+      // Footer Crimson Divider & Brand Mark
+      ctx.fillStyle = '#B91C1C';
+      ctx.fillRect(padX, footerY - 42, 92, 5);
+
+      if (logoImg) {
+        ctx.save();
+        drawRoundedRect(ctx, padX, footerY, 72, 72, 16);
+        ctx.clip();
+        ctx.drawImage(logoImg, padX, footerY, 72, 72);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#B91C1C';
+        drawRoundedRect(ctx, padX, footerY, 72, 72, 16);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '700 30px Georgia, serif';
+        ctx.fillText('24', padX + 16, footerY + 46);
+      }
+
+      ctx.fillStyle = isLight ? '#141413' : '#FAF8F5';
+      ctx.font = '700 34px Fraunces, Georgia, serif';
+      ctx.fillText('TinMới24', padX + 94, footerY + 34);
+
+      ctx.fillStyle = isLight ? '#78716C' : '#A8A29E';
+      ctx.font = '500 22px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
       const sourceText =
         lang === 'vi'
           ? `Nguồn: ${article.sourceName} · tin-moi-24h.vercel.app`
           : `Source: ${article.sourceName} · tin-moi-24h.vercel.app`;
-      ctx.fillText(sourceText.slice(0, 56), padX + 98, footerY + 68);
+      ctx.fillText(sourceText.slice(0, 56), padX + 94, footerY + 64);
 
       if (!cancelled) setRendering(false);
     };
@@ -317,7 +373,7 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, theme, customQuote, article.publishedAt, article.sourceName, categoryLabel, displayTitle, imageUrl, lang]);
+  }, [open, theme, ratio, layoutMode, customQuote, briefingBullets, article.publishedAt, article.sourceName, categoryLabel, displayTitle, imageUrl, lang]);
 
   if (!open) return null;
 
@@ -408,7 +464,15 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
         <div className="p-5 grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
           {/* Canvas Preview */}
           <div className="md:col-span-6 flex flex-col items-center">
-            <div className="w-full max-w-[320px] sm:max-w-[340px] aspect-[4/5] rounded-2xl overflow-hidden shadow-lg border border-stone-200 dark:border-stone-800 bg-stone-900 relative">
+            <div
+              className={`w-full rounded-2xl overflow-hidden shadow-lg border border-stone-200 dark:border-stone-800 bg-stone-900 relative ${
+                ratio === 'story'
+                  ? 'max-w-[240px] aspect-[9/16]'
+                  : ratio === 'square'
+                    ? 'max-w-[330px] aspect-square'
+                    : 'max-w-[320px] sm:max-w-[340px] aspect-[4/5]'
+              }`}
+            >
               <canvas
                 ref={canvasRef}
                 className="w-full h-full object-contain block"
@@ -429,10 +493,71 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
           </div>
 
           {/* Controls */}
-          <div className="md:col-span-6 space-y-5">
+          <div className="md:col-span-6 space-y-4">
+            {/* Aspect Ratio & Card Type */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-stone-500 dark:text-stone-400 mb-1.5">
+                  {lang === 'vi' ? 'Khổ ảnh mạng xã hội' : 'Aspect Ratio'}
+                </label>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'story', label: '9:16' },
+                      { id: 'portrait', label: '4:5' },
+                      { id: 'square', label: '1:1' },
+                    ] as const
+                  ).map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => setRatio(r.id)}
+                      className={`h-9 rounded-lg border font-mono text-xs font-semibold transition-colors ${
+                        ratio === r.id
+                          ? 'border-[#141413] dark:border-stone-100 bg-[#141413] dark:bg-stone-100 text-white dark:text-stone-950'
+                          : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300'
+                      }`}
+                    >
+                      {r.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-stone-500 dark:text-stone-400 mb-1.5">
+                  {lang === 'vi' ? 'Kiểu nội dung' : 'Card Format'}
+                </label>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setLayoutMode('quote')}
+                    className={`h-9 rounded-lg border text-xs font-semibold transition-colors ${
+                      layoutMode === 'quote'
+                        ? 'border-[#B91C1C] bg-[#B91C1C] text-white'
+                        : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300'
+                    }`}
+                  >
+                    {lang === 'vi' ? 'Trích dẫn' : 'Quote'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLayoutMode('briefing')}
+                    className={`h-9 rounded-lg border text-xs font-semibold transition-colors ${
+                      layoutMode === 'briefing'
+                        ? 'border-[#B91C1C] bg-[#B91C1C] text-white'
+                        : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300'
+                    }`}
+                  >
+                    {lang === 'vi' ? '3 ý chính' : '3 Bullets'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
             {/* Theme Selector */}
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-2">
+              <label className="block text-[11px] font-semibold text-stone-500 dark:text-stone-400 mb-1.5">
                 {lang === 'vi' ? 'Phong cách bìa báo' : 'Editorial Style'}
               </label>
               <div className="grid grid-cols-3 gap-2">
@@ -447,7 +572,7 @@ export const QuoteShareModal: React.FC<QuoteShareModalProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => setTheme(item.id)}
-                    className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                    className={`min-h-[40px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
                       theme === item.id
                         ? 'border-red-700 bg-red-700 text-white'
                         : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'

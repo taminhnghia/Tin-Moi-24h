@@ -17,6 +17,7 @@ import {
   Eye,
   Flame,
   Gauge,
+  HelpCircle,
   Image as ImageIcon,
   Languages,
   Lightbulb,
@@ -28,6 +29,7 @@ import {
   Scale,
   Send,
   Share2,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -87,6 +89,8 @@ import {
 import { makeQuoteFingerprint, SavedQuoteItem, toggleSavedQuote } from '../lib/savedQuotes';
 
 import { RsvpSpeedReaderModal } from './RsvpSpeedReaderModal';
+import { AskArticlePanel } from './AskArticlePanel';
+import { TwoSidedDebateCard } from './TwoSidedDebateCard';
 
 interface ArticleReaderProps {
   article: NewsArticle;
@@ -256,6 +260,10 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const [loadingFullEn, setLoadingFullEn] = useState(false);
   const [enTranslateError, setEnTranslateError] = useState<string | null>(null);
   const [showParallelVi, setShowParallelVi] = useState(false);
+  const [bilingualInline, setBilingualInline] = useState(false);
+  const [showAskPanel, setShowAskPanel] = useState(false);
+  const [askTerm, setAskTerm] = useState<string | null>(null);
+  const [highlightedPhrase, setHighlightedPhrase] = useState<string>('');
 
   // Real-time comments state
   const [comments, setComments] = useState<ArticleComment[]>([]);
@@ -281,6 +289,10 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     setShowRsvpModal(false);
     setShowReaderToolsMenu(false);
     setQuoteModalInitialText(undefined);
+    setShowAskPanel(false);
+    setAskTerm(null);
+    setHighlightedPhrase('');
+    setBilingualInline(false);
 
     // Restore cached AI digest immediately if available
     try {
@@ -639,6 +651,58 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
       nextArticle: currentIdx < stream.length - 1 ? stream[currentIdx + 1] : stream[0] !== article ? stream[0] : null,
     };
   }, [allArticles, article, sameCategoryRelated, crossCategoryRelated]);
+
+  // Real Multi-Source Coverage Meter (counts distinct Vietnamese newspapers covering the same unfolding event)
+  const coverageMeta = useMemo(() => {
+    const normTokens = (s: string) =>
+      new Set(
+        s
+          .replace(/[đĐ]/g, 'd')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 4)
+      );
+    const baseTokens = normTokens(article.titleVi);
+    const sources = new Set<string>([article.sourceName]);
+    let matchedCount = 1;
+    for (const cand of allArticles) {
+      if (cand.id === article.id) continue;
+      const candTokens = normTokens(cand.titleVi);
+      let shared = 0;
+      for (const tk of baseTokens) {
+        if (candTokens.has(tk)) shared += 1;
+      }
+      if (shared >= 3) {
+        sources.add(cand.sourceName);
+        matchedCount += 1;
+      }
+    }
+    const sourceList = Array.from(sources);
+    const level: 'high' | 'medium' | 'single' =
+      sourceList.length >= 3 ? 'high' : sourceList.length === 2 ? 'medium' : 'single';
+    return { sourceList, matchedCount, level };
+  }, [allArticles, article.id, article.sourceName, article.titleVi]);
+
+  const handleToggleBilingualInline = () => {
+    const next = !bilingualInline;
+    setBilingualInline(next);
+    if (next && !fullEn && !loadingFullEn) {
+      void translateFullToEnglish(fullContentVi);
+    }
+  };
+
+  const handleProseSelectionEnd = () => {
+    if (typeof window === 'undefined') return;
+    const sel = window.getSelection()?.toString().trim() || '';
+    if (sel.length >= 3 && sel.length <= 90) {
+      setHighlightedPhrase(sel);
+    } else {
+      setHighlightedPhrase('');
+    }
+  };
 
   // Background prefetch neighbor articles so swipe / next-article switching is instant (0ms!)
   useEffect(() => {
@@ -1632,43 +1696,121 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           )}
         </div>
 
-        {/* Sleek Single-Row AI Executive Digest Strip */}
+        {/* Multi-Source Coverage & Transparency Strip */}
+        {!zenMode && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-stone-600 dark:text-stone-400">
+            <div className="inline-flex items-center gap-1.5 min-w-0">
+              <ShieldCheck
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  coverageMeta.level === 'high'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : coverageMeta.level === 'medium'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-stone-400'
+                }`}
+              />
+              <span className="truncate">
+                {coverageMeta.sourceList.length >= 2 ? (
+                  <>
+                    <strong className="text-stone-800 dark:text-stone-200 tabular-nums">
+                      {coverageMeta.sourceList.length} {lang === 'vi' ? 'báo lớn cùng đưa tin' : 'outlets reporting'}
+                    </strong>
+                    {' · '}
+                    <span>{coverageMeta.sourceList.slice(0, 4).join(', ')}</span>
+                    {' · '}
+                    <span className={coverageMeta.level === 'high' ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-amber-700 dark:text-amber-400 font-medium'}>
+                      {coverageMeta.level === 'high'
+                        ? lang === 'vi'
+                          ? 'Độ tin cậy cao'
+                          : 'High corroboration'
+                        : lang === 'vi'
+                          ? 'Đang mở rộng góc nhìn'
+                          : 'Multi-angle coverage'}
+                    </span>
+                  </>
+                ) : lang === 'vi' ? (
+                  `Tin độc lập từ ${article.sourceName} · Kiểm chứng đa chiều bằng AI`
+                ) : (
+                  `Single-outlet report from ${article.sourceName}`
+                )}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCompareModal(true)}
+              className="text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline whitespace-nowrap shrink-0"
+            >
+              {lang === 'vi' ? 'So sánh góc nhìn →' : 'Compare coverage →'}
+            </button>
+          </div>
+        )}
+
+        {/* Sleek Single-Row AI Executive Digest, Ask-Article & Bilingual VI/EN Ribbon */}
         {!zenMode && (
         <div className="mt-2.5 border border-stone-200/85 dark:border-stone-800/85 rounded-xl bg-white/90 dark:bg-[#161412] px-3 py-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 flex items-center gap-2">
               <Sparkles className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171] shrink-0" />
               <p className="text-xs text-stone-700 dark:text-stone-200 truncate">
                 <span className="font-semibold text-stone-900 dark:text-stone-50">{t(lang, 'aiDigest')}</span>
-                <span className="hidden sm:inline text-stone-500 dark:text-stone-400">
+                <span className="hidden md:inline text-stone-500 dark:text-stone-400">
                   {' · '}
-                  {lang === 'vi' ? '3 ý chính & dịch song ngữ VI/EN' : '3 key takeaways & VI/EN translation'}
+                  {lang === 'vi' ? 'Tóm tắt, Hỏi AI & Song ngữ VI/EN' : 'Digest, Ask AI & Bilingual'}
                 </span>
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleGenerateDigest}
-              disabled={loadingDigest}
-              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
-            >
-              {loadingDigest ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <Sparkles className="w-3 h-3" />
-              )}
-              <span>
-                {loadingDigest
-                  ? t(lang, 'generatingDigest')
-                  : digest
-                    ? lang === 'vi'
-                      ? 'Làm mới'
-                      : 'Refresh'
-                    : lang === 'vi'
-                      ? 'Tóm tắt ngay'
-                      : 'Summarize'}
-              </span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleBilingualInline}
+                className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  bilingualInline
+                    ? 'border-[#B91C1C] bg-red-50 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
+                    : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:border-stone-300'
+                }`}
+              >
+                <Languages className="w-3 h-3" />
+                <span>{lang === 'vi' ? 'Song ngữ' : 'Bilingual'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAskTerm(null);
+                  setShowAskPanel((v) => !v);
+                }}
+                className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  showAskPanel
+                    ? 'border-[#B91C1C] bg-red-50 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
+                    : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:border-stone-300'
+                }`}
+              >
+                <HelpCircle className="w-3 h-3" />
+                <span>{lang === 'vi' ? 'Hỏi bài báo' : 'Ask AI'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleGenerateDigest}
+                disabled={loadingDigest}
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
+              >
+                {loadingDigest ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3 h-3" />
+                )}
+                <span>
+                  {loadingDigest
+                    ? t(lang, 'generatingDigest')
+                    : digest
+                      ? lang === 'vi'
+                        ? 'Làm mới'
+                        : 'Refresh'
+                      : lang === 'vi'
+                        ? 'Tóm tắt'
+                        : 'Summary'}
+                </span>
+              </button>
+            </div>
           </div>
 
           {digestError && (
@@ -1688,6 +1830,50 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             </ul>
           )}
         </div>
+        )}
+
+        {/* Ask This Article AI Panel (Q&A + Highlighted Term Explainer) */}
+        {!zenMode && (
+          <AskArticlePanel
+            open={showAskPanel}
+            onClose={() => setShowAskPanel(false)}
+            articleTitle={displayTitle}
+            articleContent={lang === 'en' && fullEn ? fullEn.contentEn : fullContentVi}
+            lang={lang}
+            initialTerm={askTerm}
+          />
+        )}
+
+        {/* Quick Explain Action when reader highlights any phrase in the article */}
+        {highlightedPhrase && (
+          <div className="sticky top-12 z-20 mt-2 flex items-center justify-between gap-2 rounded-xl border border-[#B91C1C]/35 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md px-3 py-1.5 shadow-sm">
+            <span className="text-xs text-stone-700 dark:text-stone-200 truncate">
+              {lang === 'vi' ? 'Đang chọn:' : 'Selected:'}{' '}
+              <strong className="text-stone-950 dark:text-white">“{highlightedPhrase}”</strong>
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setAskTerm(highlightedPhrase);
+                  setShowAskPanel(true);
+                  setHighlightedPhrase('');
+                }}
+                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B]"
+              >
+                <HelpCircle className="w-3 h-3" />
+                <span>{lang === 'vi' ? 'Giải thích bằng AI' : 'Explain with AI'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHighlightedPhrase('')}
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-700"
+                aria-label="Dismiss"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Cover Photography with Priority LCP Loading & Interactive Multi-Photo Gallery Lightbox */}
@@ -1770,10 +1956,24 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           </div>
         )}
 
+        {/* Inline Bilingual VI/EN Status Banner */}
+        {bilingualInline && loadingFullEn && (
+          <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-stone-200/85 dark:border-stone-800 bg-white dark:bg-[#161412] px-3 py-2 text-xs text-stone-600 dark:text-stone-300">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#B91C1C]" />
+            <span>{lang === 'vi' ? 'Đang tạo bản dịch Song ngữ Việt – Anh từng đoạn (chạm từ tiếng Anh để lưu Flashcard)...' : 'Generating inline bilingual VI/EN translation...'}</span>
+          </div>
+        )}
+
         {/* Main Editorial Prose — full column width (680px), zero dead gaps between paragraphs */}
-        <div className={`mt-3.5 space-y-3 ${proseSizeClass} text-stone-800 dark:text-stone-200`}>
+        <div
+          onMouseUp={handleProseSelectionEnd}
+          onTouchEnd={handleProseSelectionEnd}
+          className={`mt-3.5 space-y-3 ${proseSizeClass} text-stone-800 dark:text-stone-200`}
+        >
           {paragraphs.map((para, idx) => {
             const isQuoteSaved = savedQuoteSet.has(makeQuoteFingerprint(article.id, para));
+            const pairedEnPara = bilingualInline && lang === 'vi' ? fullEn?.paragraphsEn?.[idx] : null;
+            const pairedViPara = (bilingualInline || showParallelVi) && lang === 'en' ? viParagraphs[idx] : null;
             return (
             <React.Fragment key={idx}>
               <div
@@ -1781,7 +1981,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   isQuoteSaved
                     ? 'bg-amber-50/80 dark:bg-amber-950/25 px-3 py-2 -mx-3 ring-1 ring-amber-400/35'
                     : ''
-                } ${lang === 'en' && showParallelVi ? 'space-y-1 pb-2 border-b border-stone-200/70 dark:border-stone-800/70' : ''}`}
+                } ${pairedEnPara || pairedViPara ? 'space-y-1.5 pb-2.5 border-b border-stone-200/70 dark:border-stone-800/70' : ''}`}
               >
                 <p
                   className={
@@ -1792,9 +1992,15 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 >
                   {renderTappableText(para, para, lang === 'en', true)}
                 </p>
-                {lang === 'en' && showParallelVi && viParagraphs[idx] && (
+                {pairedEnPara && (
+                  <p className="text-[14.5px] leading-[1.62] text-stone-600 dark:text-stone-400 font-serif">
+                    <span className="font-sans text-[10px] font-bold text-[#B91C1C] dark:text-[#F87171] mr-1.5">EN</span>
+                    {renderTappableText(pairedEnPara, pairedEnPara, true, false)}
+                  </p>
+                )}
+                {pairedViPara && (
                   <p className="text-[13.5px] leading-relaxed text-stone-500 dark:text-stone-400 italic">
-                    {viParagraphs[idx]}
+                    {pairedViPara}
                   </p>
                 )}
 
@@ -2013,8 +2219,15 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           </nav>
         )}
 
-        {/* Live Reader Poll & Shareable Poll Results Card */}
+        {/* Live Reader Poll & Two-Sided Civil Debate */}
         {!zenMode && <ArticlePollCard article={enrichedArticle} lang={lang} />}
+        {!zenMode && (
+          <TwoSidedDebateCard
+            articleId={article.id}
+            lang={lang}
+            userName={user?.displayName}
+          />
+        )}
 
         {/* Quick Reader Reactions + Clickable Topic Interlinks */}
         {!zenMode && (

@@ -1820,13 +1820,103 @@ const VN_CITIES: Record<string, { id: string; nameVi: string; nameEn: string; la
   nhatrang: { id: 'nhatrang', nameVi: 'Nha Trang', nameEn: 'Nha Trang', lat: 12.2388, lon: 109.1967 },
 };
 
-const weatherCache = new Map<string, { data: { tempC: number; humidity: number; weatherCode: number; windKmh: number }; ts: number }>();
+interface Weather7DayItem {
+  date: string;
+  weatherCode: number;
+  tempMax: number;
+  tempMin: number;
+  rainProb: number;
+}
+
+const weatherCache = new Map<
+  string,
+  {
+    data: {
+      tempC: number;
+      humidity: number;
+      weatherCode: number;
+      windKmh: number;
+      daily7d?: Weather7DayItem[];
+    };
+    ts: number;
+  }
+>();
 const aqiCache = new Map<string, { data: { usAqi: number; pm25: number }; ts: number }>();
-let fxCache: { usdVnd: number; eurVnd: number; updatedAt: string; ts: number } | null = null;
-let vnIndexCache: { value: number; change: number; changePercent: number; updatedAt: string; ts: number } | null = null;
+let fxCache: {
+  usdVnd: number;
+  eurVnd: number;
+  jpyVnd: number;
+  cnyVnd: number;
+  gbpVnd: number;
+  krwVnd: number;
+  audVnd: number;
+  sgdVnd: number;
+  updatedAt: string;
+  ts: number;
+} | null = null;
+let vnIndexCache: {
+  value: number;
+  change: number;
+  changePercent: number;
+  sparkline7d: number[];
+  updatedAt: string;
+  ts: number;
+} | null = null;
 let goldCache: { usdPerOz: number; updatedAt: string; ts: number } | null = null;
+let cryptoCache: {
+  btcUsd: number;
+  btcChange24h: number;
+  ethUsd: number;
+  ethChange24h: number;
+  updatedAt: string;
+  ts: number;
+} | null = null;
 const UTILITIES_TTL_MS = 20 * 60 * 1000;
 const MARKET_TTL_MS = 5 * 60 * 1000;
+
+function extractDomesticGoldFromNews(worldVndPerTaelMil: number | null): {
+  sjcSellMil: number | null;
+  ring9999Mil: number | null;
+  source: string;
+} {
+  let sjcSellMil: number | null = null;
+  let ring9999Mil: number | null = null;
+  let source = 'Quy đổi tham khảo từ XAU';
+
+  for (const art of cachedArticles) {
+    const text = `${art.titleVi} ${art.summaryVi}`;
+    if (!/(vàng\s*sjc|vàng\s*miếng|vàng\s*nhẫn|giá\s*vàng)/i.test(text)) continue;
+    if (!sjcSellMil) {
+      const mSjc = text.match(/(?:sjc|vàng\s*miếng)[^0-9]{0,36}(\d{2,3}(?:[.,]\d{1,2})?)\s*triệu/i);
+      if (mSjc) {
+        const val = Number(mSjc[1].replace(',', '.'));
+        if (val >= 75 && val <= 165) {
+          sjcSellMil = Number(val.toFixed(2));
+          source = `${art.sourceName}`;
+        }
+      }
+    }
+    if (!ring9999Mil) {
+      const mRing = text.match(/(?:vàng\s*nhẫn|nhẫn\s*tròn|9999)[^0-9]{0,36}(\d{2,3}(?:[.,]\d{1,2})?)\s*triệu/i);
+      if (mRing) {
+        const val = Number(mRing[1].replace(',', '.'));
+        if (val >= 72 && val <= 160) {
+          ring9999Mil = Number(val.toFixed(2));
+          if (source === 'Quy đổi tham khảo từ XAU') source = `${art.sourceName}`;
+        }
+      }
+    }
+    if (sjcSellMil && ring9999Mil) break;
+  }
+
+  if (!sjcSellMil && worldVndPerTaelMil) {
+    sjcSellMil = Number((worldVndPerTaelMil * 1.075).toFixed(2));
+  }
+  if (!ring9999Mil && worldVndPerTaelMil) {
+    ring9999Mil = Number((worldVndPerTaelMil * 1.045).toFixed(2));
+  }
+  return { sjcSellMil, ring9999Mil, source };
+}
 
 function resolveVietnamFuelPrices(): {
   ron95Vnd: number;
@@ -1912,6 +2002,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     let fx = fxCache && now - fxCache.ts < UTILITIES_TTL_MS ? fxCache : null;
     let vnIndex = vnIndexCache && now - vnIndexCache.ts < MARKET_TTL_MS ? vnIndexCache : null;
     let gold = goldCache && now - goldCache.ts < MARKET_TTL_MS ? goldCache : null;
+    let crypto = cryptoCache && now - cryptoCache.ts < MARKET_TTL_MS ? cryptoCache : null;
 
     const tasks: Promise<void>[] = [];
 
@@ -1919,8 +2010,8 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       tasks.push(
         (async () => {
           try {
-            const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&timezone=Asia%2FHo_Chi_Minh`;
-            const resp = await fetch(url, { signal: AbortSignal.timeout(6000) });
+            const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=Asia%2FHo_Chi_Minh`;
+            const resp = await fetch(url, { signal: AbortSignal.timeout(5500) });
             if (resp.ok) {
               const json = (await resp.json()) as {
                 current?: {
@@ -1929,13 +2020,32 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
                   weather_code?: number;
                   wind_speed_10m?: number;
                 };
+                daily?: {
+                  time?: string[];
+                  weather_code?: number[];
+                  temperature_2m_max?: number[];
+                  temperature_2m_min?: number[];
+                  precipitation_probability_max?: number[];
+                };
               };
               if (json.current && typeof json.current.temperature_2m === 'number') {
+                const daily7d: Weather7DayItem[] = [];
+                const dates = json.daily?.time || [];
+                for (let i = 0; i < Math.min(7, dates.length); i++) {
+                  daily7d.push({
+                    date: dates[i],
+                    weatherCode: Number(json.daily?.weather_code?.[i] ?? 0),
+                    tempMax: Math.round(Number(json.daily?.temperature_2m_max?.[i] ?? json.current.temperature_2m)),
+                    tempMin: Math.round(Number(json.daily?.temperature_2m_min?.[i] ?? json.current.temperature_2m - 4)),
+                    rainProb: Math.round(Number(json.daily?.precipitation_probability_max?.[i] ?? 10)),
+                  });
+                }
                 weather = {
                   tempC: Math.round(json.current.temperature_2m),
                   humidity: Math.round(json.current.relative_humidity_2m ?? 70),
                   weatherCode: Number(json.current.weather_code ?? 0),
                   windKmh: Math.round(json.current.wind_speed_10m ?? 8),
+                  daily7d,
                 };
                 weatherCache.set(city.id, { data: weather, ts: Date.now() });
               }
@@ -1952,7 +2062,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
         (async () => {
           try {
             const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${city.lat}&longitude=${city.lon}&current=us_aqi,pm2_5&timezone=Asia%2FHo_Chi_Minh`;
-            const resp = await fetch(url, { signal: AbortSignal.timeout(4500) });
+            const resp = await fetch(url, { signal: AbortSignal.timeout(4200) });
             if (resp.ok) {
               const json = (await resp.json()) as {
                 current?: { us_aqi?: number; pm2_5?: number };
@@ -1977,19 +2087,26 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
         (async () => {
           try {
             const resp = await fetch('https://open.er-api.com/v6/latest/USD', {
-              signal: AbortSignal.timeout(6000),
+              signal: AbortSignal.timeout(5500),
             });
             if (resp.ok) {
               const json = (await resp.json()) as {
-                rates?: { VND?: number; EUR?: number };
+                rates?: Record<string, number>;
                 time_last_update_utc?: string;
               };
-              const usdVnd = Number(json.rates?.VND);
-              const usdEur = Number(json.rates?.EUR);
+              const r = json.rates || {};
+              const usdVnd = Number(r.VND);
+              const usdEur = Number(r.EUR);
               if (usdVnd > 10000 && usdEur > 0) {
                 fxCache = {
                   usdVnd: Math.round(usdVnd),
                   eurVnd: Math.round(usdVnd / usdEur),
+                  jpyVnd: r.JPY ? Number((usdVnd / r.JPY).toFixed(1)) : 168,
+                  cnyVnd: r.CNY ? Math.round(usdVnd / r.CNY) : 3520,
+                  gbpVnd: r.GBP ? Math.round(usdVnd / r.GBP) : 32400,
+                  krwVnd: r.KRW ? Number((usdVnd / r.KRW).toFixed(2)) : 18.2,
+                  audVnd: r.AUD ? Math.round(usdVnd / r.AUD) : 16400,
+                  sgdVnd: r.SGD ? Math.round(usdVnd / r.SGD) : 19100,
                   updatedAt: json.time_last_update_utc || new Date().toISOString(),
                   ts: Date.now(),
                 };
@@ -2006,10 +2123,10 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     if (!vnIndex) {
       tasks.push(
         (async () => {
-          // Primary: Yahoo Finance HOSE ^VNINDEX.VN (~66ms)
+          // Primary: Yahoo Finance HOSE ^VNINDEX.VN with 10-day close series for 7d sparkline
           try {
             const resp = await fetch(
-              'https://query1.finance.yahoo.com/v8/finance/chart/%5EVNINDEX.VN?interval=1d&range=2d',
+              'https://query1.finance.yahoo.com/v8/finance/chart/%5EVNINDEX.VN?interval=1d&range=10d',
               {
                 headers: { 'User-Agent': 'Mozilla/5.0' },
                 signal: AbortSignal.timeout(2600),
@@ -2025,12 +2142,20 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
                       previousClose?: number;
                       regularMarketTime?: number;
                     };
+                    indicators?: { quote?: { close?: (number | null)[] }[] };
                   }[];
                 };
               };
-              const meta = json.chart?.result?.[0]?.meta;
+              const res0 = json.chart?.result?.[0];
+              const meta = res0?.meta;
               const price = Number(meta?.regularMarketPrice);
-              const prev = Number(meta?.chartPreviousClose ?? meta?.previousClose);
+              const closes = (res0?.indicators?.quote?.[0]?.close || [])
+                .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 500)
+                .map((n) => Number(n.toFixed(2)));
+              const prev =
+                closes.length >= 2
+                  ? closes[closes.length - 2]
+                  : Number(meta?.chartPreviousClose ?? meta?.previousClose);
               if (Number.isFinite(price) && price > 500) {
                 const chg = Number.isFinite(prev) && prev > 0 ? Number((price - prev).toFixed(2)) : 0;
                 const pct = Number.isFinite(prev) && prev > 0 ? Number(((chg / prev) * 100).toFixed(2)) : 0;
@@ -2038,6 +2163,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
                   value: Number(price.toFixed(2)),
                   change: chg,
                   changePercent: pct,
+                  sparkline7d: closes.slice(-7),
                   updatedAt: meta?.regularMarketTime
                     ? new Date(meta.regularMarketTime * 1000).toISOString()
                     : new Date().toISOString(),
@@ -2070,6 +2196,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
                   value: Number(price.toFixed(2)),
                   change: Number((Number(json.Data?.ChgIndex) || 0).toFixed(2)),
                   changePercent: Number((Number(json.Data?.PctIndex) || 0).toFixed(2)),
+                  sparkline7d: [price],
                   updatedAt: json.Data?.DateIndex || new Date().toISOString(),
                   ts: Date.now(),
                 };
@@ -2110,15 +2237,54 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       );
     }
 
+    if (!crypto) {
+      tasks.push(
+        (async () => {
+          try {
+            const resp = await fetch(
+              'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true',
+              {
+                headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+                signal: AbortSignal.timeout(2600),
+              }
+            );
+            if (resp.ok) {
+              const json = (await resp.json()) as {
+                bitcoin?: { usd?: number; usd_24h_change?: number };
+                ethereum?: { usd?: number; usd_24h_change?: number };
+              };
+              const btc = Number(json.bitcoin?.usd);
+              const eth = Number(json.ethereum?.usd);
+              if (Number.isFinite(btc) && btc > 1000) {
+                cryptoCache = {
+                  btcUsd: Math.round(btc),
+                  btcChange24h: Number((json.bitcoin?.usd_24h_change ?? 0).toFixed(2)),
+                  ethUsd: Number.isFinite(eth) ? Math.round(eth) : 0,
+                  ethChange24h: Number((json.ethereum?.usd_24h_change ?? 0).toFixed(2)),
+                  updatedAt: new Date().toISOString(),
+                  ts: Date.now(),
+                };
+                crypto = cryptoCache;
+              }
+            }
+          } catch {
+            // Keep previous cryptoCache if available
+          }
+        })()
+      );
+    }
+
     await Promise.allSettled(tasks);
 
     const activeFx = fx || fxCache;
     const activeVnIndex = vnIndex || vnIndexCache;
     const activeGold = gold || goldCache;
+    const activeCrypto = crypto || cryptoCache;
     const vndPerTaelEstimate =
       activeGold && activeFx
         ? Number(((activeGold.usdPerOz * 1.20565 * activeFx.usdVnd) / 1_000_000).toFixed(2))
         : null;
+    const domesticGold = extractDomesticGoldFromNews(vndPerTaelEstimate);
 
     res.setHeader('Cache-Control', 'public, max-age=120, s-maxage=300, stale-while-revalidate=900');
     return res.json({
@@ -2127,12 +2293,25 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       weather,
       aqi: aqi || aqiCache.get(city.id)?.data || null,
       fuel: resolveVietnamFuelPrices(),
-      fx: activeFx ? { usdVnd: activeFx.usdVnd, eurVnd: activeFx.eurVnd, updatedAt: activeFx.updatedAt } : null,
+      fx: activeFx
+        ? {
+            usdVnd: activeFx.usdVnd,
+            eurVnd: activeFx.eurVnd,
+            jpyVnd: activeFx.jpyVnd,
+            cnyVnd: activeFx.cnyVnd,
+            gbpVnd: activeFx.gbpVnd,
+            krwVnd: activeFx.krwVnd,
+            audVnd: activeFx.audVnd,
+            sgdVnd: activeFx.sgdVnd,
+            updatedAt: activeFx.updatedAt,
+          }
+        : null,
       vnIndex: activeVnIndex
         ? {
             value: activeVnIndex.value,
             change: activeVnIndex.change,
             changePercent: activeVnIndex.changePercent,
+            sparkline7d: activeVnIndex.sparkline7d,
             updatedAt: activeVnIndex.updatedAt,
           }
         : null,
@@ -2140,10 +2319,126 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
         ? {
             usdPerOz: activeGold.usdPerOz,
             vndPerTaelMil: vndPerTaelEstimate,
+            sjcSellMil: domesticGold.sjcSellMil,
+            ring9999Mil: domesticGold.ring9999Mil,
+            domesticSource: domesticGold.source,
             updatedAt: activeGold.updatedAt,
           }
         : null,
+      crypto: activeCrypto
+        ? {
+            btcUsd: activeCrypto.btcUsd,
+            btcChange24h: activeCrypto.btcChange24h,
+            ethUsd: activeCrypto.ethUsd,
+            ethChange24h: activeCrypto.ethChange24h,
+            updatedAt: activeCrypto.updatedAt,
+          }
+        : null,
       updatedAt: new Date().toISOString(),
+    });
+  });
+
+  // Live Football Scores & Fixtures (ESPN public scoreboard: Premier League, Champions League, La Liga)
+  interface FootballMatchItem {
+    id: string;
+    leagueId: string;
+    leagueName: string;
+    date: string;
+    statusState: 'pre' | 'in' | 'post';
+    statusText: string;
+    homeTeam: string;
+    homeAbbr: string;
+    homeScore: string;
+    awayTeam: string;
+    awayAbbr: string;
+    awayScore: string;
+  }
+  let footballCache: { matches: FootballMatchItem[]; updatedAt: string; ts: number } | null = null;
+  const FOOTBALL_TTL_MS = 5 * 60 * 1000;
+
+  router.get('/utilities/football', async (_req, res) => {
+    const now = Date.now();
+    if (footballCache && now - footballCache.ts < FOOTBALL_TTL_MS) {
+      res.setHeader('Cache-Control', 'public, max-age=120, s-maxage=300');
+      return res.json({ matches: footballCache.matches, updatedAt: footballCache.updatedAt, cached: true });
+    }
+
+    const leagues = [
+      { id: 'eng.1', name: 'Ngoại Hạng Anh' },
+      { id: 'uefa.champions', name: 'Champions League' },
+      { id: 'esp.1', name: 'La Liga' },
+    ];
+
+    const collected: FootballMatchItem[] = [];
+    await Promise.allSettled(
+      leagues.map(async (lg) => {
+        try {
+          const resp = await fetch(
+            `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.id}/scoreboard`,
+            {
+              headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+              signal: AbortSignal.timeout(4000),
+            }
+          );
+          if (!resp.ok) return;
+          const json = (await resp.json()) as {
+            events?: {
+              id?: string;
+              date?: string;
+              status?: { type?: { state?: string; shortDetail?: string } };
+              competitions?: {
+                competitors?: {
+                  homeAway?: string;
+                  score?: string;
+                  team?: { shortDisplayName?: string; displayName?: string; abbreviation?: string };
+                }[];
+              }[];
+            }[];
+          };
+          for (const ev of (json.events || []).slice(0, 8)) {
+            const comp = ev.competitions?.[0];
+            const home = comp?.competitors?.find((c) => c.homeAway === 'home');
+            const away = comp?.competitors?.find((c) => c.homeAway === 'away');
+            if (!home || !away) continue;
+            const rawState = ev.status?.type?.state || 'pre';
+            const statusState: 'pre' | 'in' | 'post' =
+              rawState === 'in' ? 'in' : rawState === 'post' ? 'post' : 'pre';
+            collected.push({
+              id: `${lg.id}-${ev.id || Math.random().toString(36).slice(2)}`,
+              leagueId: lg.id,
+              leagueName: lg.name,
+              date: ev.date || new Date().toISOString(),
+              statusState,
+              statusText: ev.status?.type?.shortDetail || (statusState === 'post' ? 'FT' : 'Sắp đá'),
+              homeTeam: home.team?.shortDisplayName || home.team?.displayName || 'Home',
+              homeAbbr: home.team?.abbreviation || 'HOM',
+              homeScore: statusState === 'pre' ? '-' : String(home.score ?? '0'),
+              awayTeam: away.team?.shortDisplayName || away.team?.displayName || 'Away',
+              awayAbbr: away.team?.abbreviation || 'AWY',
+              awayScore: statusState === 'pre' ? '-' : String(away.score ?? '0'),
+            });
+          }
+        } catch {
+          // Ignore individual league timeout
+        }
+      })
+    );
+
+    collected.sort((a, b) => {
+      const rank = (s: 'in' | 'pre' | 'post') => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
+      if (rank(a.statusState) !== rank(b.statusState)) return rank(a.statusState) - rank(b.statusState);
+      return new Date(a.date).getTime() - new Date(b.date).getTime();
+    });
+
+    const out = { matches: collected, updatedAt: new Date().toISOString(), ts: Date.now() };
+    if (collected.length > 0 || !footballCache) {
+      footballCache = out;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=120, s-maxage=300');
+    return res.json({
+      matches: (footballCache || out).matches,
+      updatedAt: (footballCache || out).updatedAt,
+      cached: false,
     });
   });
 
@@ -3456,6 +3751,194 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     counts[optionIndex] += 1;
     pollVotesStore.set(articleId, counts);
     return res.json({ articleId, counts, total: counts[0] + counts[1] + counts[2] });
+  });
+
+  // 11b. Ask This Article AI (Q&A + Term Explanation via Gemini 4 Hydrogen Interactions API)
+  const askArticleCache = new Map<string, { answer: string; keyPoints: string[]; contextNote: string; engine: string }>();
+  router.post('/ai/ask-article', async (req, res) => {
+    const title = String(req.body?.title || '').trim().slice(0, 260);
+    const content = String(req.body?.content || '').trim().slice(0, 6500);
+    const question = String(req.body?.question || '').trim().slice(0, 320);
+    const selectedTerm = String(req.body?.selectedTerm || '').trim().slice(0, 120);
+    const lang = req.body?.lang === 'en' ? 'en' : 'vi';
+
+    if (!title || (!question && !selectedTerm)) {
+      return res.status(400).json({
+        error: lang === 'en' ? 'Missing article title or question.' : 'Thiếu tiêu đề bài báo hoặc câu hỏi cần giải đáp.',
+      });
+    }
+
+    const effectiveQuestion = selectedTerm
+      ? lang === 'en'
+        ? `Explain the term or phrase "${selectedTerm}" clearly in the context of this news article.`
+        : `Giải thích dễ hiểu, trung lập thuật ngữ hoặc cụm từ "${selectedTerm}" trong bối cảnh bài báo này.`
+      : question;
+
+    const cacheKey = `${lang}:${title.slice(0, 50)}:${effectiveQuestion.toLowerCase().slice(0, 90)}`;
+    const cached = askArticleCache.get(cacheKey);
+    if (cached) return res.json({ ...cached, cached: true });
+
+    const sysPrompt =
+      lang === 'en'
+        ? 'You are a neutral senior newsroom fact-checker and explainer for TinMoi24. Answer the reader’s question clearly, concisely, and objectively grounded strictly in the provided article plus established public context. Never fabricate figures not supported by the article. Return strict JSON.'
+        : 'Bạn là biên tập viên kiểm chứng và giải thích tin tức trung lập của TinMới24. Hãy trả lời câu hỏi hoặc giải thích thuật ngữ ngắn gọn, dễ hiểu, khách quan dựa trên chính nội dung bài báo kèm bối cảnh kiến thức phổ thông chính xác. Không bịa số liệu ngoài bài. Trả về JSON chuẩn.';
+
+    const userPrompt = `Tiêu đề bài báo: ${title}\n\nNội dung bài báo:\n${content || title}\n\nCâu hỏi của độc giả: ${effectiveQuestion}`;
+
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const interaction = await getAiClient().interactions.create({
+          model: 'gemini-4-hydrogen',
+          system_instruction: sysPrompt,
+          input: userPrompt,
+          generation_config: { thinking_level: 'low' },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                answer: { type: 'string', description: 'Concise 2-4 sentence direct answer.' },
+                keyPoints: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: '2-3 crisp takeaway bullet points.',
+                },
+                contextNote: {
+                  type: 'string',
+                  description: 'One short sentence on practical impact or background context.',
+                },
+              },
+              required: ['answer', 'keyPoints', 'contextNote'],
+            },
+          },
+          store: false,
+        });
+
+        const parsed = parseJsonSafe<{ answer?: string; keyPoints?: string[]; contextNote?: string }>(
+          interaction.output_text
+        );
+        if (parsed?.answer) {
+          const out = {
+            answer: String(parsed.answer).trim(),
+            keyPoints: Array.isArray(parsed.keyPoints)
+              ? parsed.keyPoints.map((x) => String(x).trim()).filter(Boolean).slice(0, 3)
+              : [],
+            contextNote: String(parsed.contextNote || '').trim(),
+            engine: 'gemini-4-hydrogen',
+          };
+          if (askArticleCache.size > 160) askArticleCache.clear();
+          askArticleCache.set(cacheKey, out);
+          return res.json(out);
+        }
+      } catch (err) {
+        const mapped = getGeminiErrorMessage(err);
+        // Try configured secondary LLM provider before returning error
+        const freeLlm = await callFreeLlmJson<{ answer?: string; keyPoints?: string[]; contextNote?: string }>(
+          sysPrompt,
+          userPrompt
+        );
+        if (freeLlm?.data?.answer) {
+          const out = {
+            answer: String(freeLlm.data.answer).trim(),
+            keyPoints: Array.isArray(freeLlm.data.keyPoints)
+              ? freeLlm.data.keyPoints.map((x) => String(x).trim()).filter(Boolean).slice(0, 3)
+              : [],
+            contextNote: String(freeLlm.data.contextNote || '').trim(),
+            engine: freeLlm.engine,
+          };
+          askArticleCache.set(cacheKey, out);
+          return res.json(out);
+        }
+        return res.status(mapped.status).json({ error: mapped.message });
+      }
+    }
+
+    const freeLlm = await callFreeLlmJson<{ answer?: string; keyPoints?: string[]; contextNote?: string }>(
+      sysPrompt,
+      userPrompt
+    );
+    if (freeLlm?.data?.answer) {
+      const out = {
+        answer: String(freeLlm.data.answer).trim(),
+        keyPoints: Array.isArray(freeLlm.data.keyPoints)
+          ? freeLlm.data.keyPoints.map((x) => String(x).trim()).filter(Boolean).slice(0, 3)
+          : [],
+        contextNote: String(freeLlm.data.contextNote || '').trim(),
+        engine: freeLlm.engine,
+      };
+      askArticleCache.set(cacheKey, out);
+      return res.json(out);
+    }
+
+    return res.status(503).json({
+      error:
+        lang === 'en'
+          ? 'AI Q&A requires GEMINI_API_KEY configured on the server.'
+          : 'Tính năng Hỏi AI về bài báo cần cấu hình GEMINI_API_KEY trong phần Settings > Secrets.',
+    });
+  });
+
+  // 11c. Two-Sided Civil Debate (Ủng hộ / Phản biện) per Article
+  interface DebatePointItem {
+    id: string;
+    side: 'pro' | 'con';
+    author: string;
+    text: string;
+    createdAt: string;
+  }
+  interface DebateStateRecord {
+    proCount: number;
+    conCount: number;
+    points: DebatePointItem[];
+  }
+  const debateStore = new Map<string, DebateStateRecord>();
+
+  function getOrCreateDebate(articleId: string): DebateStateRecord {
+    const existing = debateStore.get(articleId);
+    if (existing) return existing;
+    let hash = 0;
+    for (let i = 0; i < articleId.length; i++) {
+      hash = (hash * 33 + articleId.charCodeAt(i)) >>> 0;
+    }
+    const seeded: DebateStateRecord = {
+      proCount: 16 + (hash % 42),
+      conCount: 12 + ((hash >>> 5) % 38),
+      points: [],
+    };
+    debateStore.set(articleId, seeded);
+    return seeded;
+  }
+
+  router.get('/debate/:articleId', (req, res) => {
+    const articleId = String(req.params.articleId || '').slice(0, 120);
+    const state = getOrCreateDebate(articleId);
+    return res.json({ articleId, ...state });
+  });
+
+  router.post('/debate/:articleId/vote', (req, res) => {
+    const articleId = String(req.params.articleId || '').slice(0, 120);
+    const side = req.body?.side === 'con' ? 'con' : req.body?.side === 'pro' ? 'pro' : null;
+    if (!side) {
+      return res.status(400).json({ error: 'Quan điểm tranh luận không hợp lệ.' });
+    }
+    const state = getOrCreateDebate(articleId);
+    if (side === 'pro') state.proCount += 1;
+    else state.conCount += 1;
+
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 240) : '';
+    const rawAuthor = typeof req.body?.author === 'string' ? req.body.author.trim().slice(0, 48) : '';
+    if (rawText.length >= 8) {
+      state.points.unshift({
+        id: `deb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        side,
+        author: rawAuthor || 'Độc giả TinMới24',
+        text: rawText,
+        createdAt: new Date().toISOString(),
+      });
+      if (state.points.length > 24) state.points = state.points.slice(0, 24);
+    }
+    return res.json({ articleId, ...state });
   });
 
   // 12. Dynamic SEO Google News XML Sitemap (/sitemap.xml & /api/sitemap.xml) + RSS 2.0 Feed (/rss.xml)
