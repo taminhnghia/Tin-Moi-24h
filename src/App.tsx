@@ -307,6 +307,7 @@ export default function App() {
     }
   });
   const [localOnly, setLocalOnly] = useState(false);
+  const [showFilterDrawer, setShowFilterDrawer] = useState(false);
   const [audioQueueMode, setAudioQueueMode] = useState<'closed' | 'expanded' | 'minimized'>('closed');
   const [showStreakModal, setShowStreakModal] = useState(false);
   const [offlinePackProgress, setOfflinePackProgress] = useState<{ done: number; total: number } | null>(null);
@@ -1668,7 +1669,7 @@ export default function App() {
       ========================================================= */}
       {!(selectedArticle && readerZenMode) && (
       <header className="relative z-40 bg-[#F8F6F2]/95 dark:bg-[#0C0B0A]/95 backdrop-blur-md border-b border-stone-200/90 dark:border-stone-800/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-12 md:h-16 flex items-center justify-between gap-4 md:gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-12 md:h-[52px] flex items-center justify-between gap-4 md:gap-8">
           {/* Zone 1: Single-line brand mark & wordmark */}
           <a
             href="/"
@@ -1802,12 +1803,7 @@ export default function App() {
                       userProfile.displayName.charAt(0).toUpperCase()
                     )}
                   </span>
-                  <span className="flex flex-col items-start leading-none">
-                    <span className="max-w-[110px] truncate leading-tight">{userProfile.displayName}</span>
-                    <span className="mt-0.5 font-mono text-[10px] leading-none text-stone-500 dark:text-stone-400">
-                      {APP_VERSION}
-                    </span>
-                  </span>
+                  <span className="max-w-[120px] truncate leading-tight">{userProfile.displayName}</span>
                 </button>
 
                 {showAccountMenu && (
@@ -1916,7 +1912,7 @@ export default function App() {
 
             <div
               ref={categoryStripRef}
-              className="relative flex-1 min-w-0 flex items-center gap-4 overflow-x-auto no-scrollbar"
+              className="relative flex-1 min-w-0 flex items-center gap-3 md:gap-3.5 overflow-x-auto no-scrollbar"
             >
               {/* Smooth Compositor-Only Sliding Crimson Active Indicator */}
               <span
@@ -1943,7 +1939,7 @@ export default function App() {
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }
                 }}
-                className={`py-2.5 md:py-2 text-xs sm:text-[13px] whitespace-nowrap shrink-0 transition-colors ${
+                className={`py-2 md:py-1.5 text-xs sm:text-[12.5px] whitespace-nowrap shrink-0 transition-colors ${
                   feedMode === 'myfeed' && activeView === 'home'
                     ? 'text-[#B91C1C] dark:text-[#F87171] font-semibold'
                     : 'font-medium text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
@@ -1962,7 +1958,7 @@ export default function App() {
                       else categoryTabRefs.current.delete(cat.id);
                     }}
                     onClick={(e) => handleSeoHrefClick(e, () => handleSelectCategoryNav(cat.id))}
-                    className={`py-2.5 md:py-2 text-xs sm:text-[13px] whitespace-nowrap shrink-0 transition-colors ${
+                    className={`py-2 md:py-1.5 text-xs sm:text-[12.5px] whitespace-nowrap shrink-0 transition-colors ${
                       active
                         ? 'text-[#B91C1C] dark:text-[#F87171] font-semibold'
                         : 'font-medium text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
@@ -1977,13 +1973,13 @@ export default function App() {
         </nav>
       )}
 
-      {/* Editorial Search & Utility Controls Strip (scrolls naturally with page) */}
+      {/* Unified Single-Row Search & Action Toolbar (Sources & Watchlist tucked into expandable Bộ lọc drawer) */}
       {!selectedArticle && activeView !== 'cms' && (
         <div className="border-b border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60">
-          {/* Operational Utility Controls (compact on mobile: 1 search row + 1 swipeable action strip) */}
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex flex-col md:flex-row md:items-center md:justify-between gap-1.5">
-            <div className="flex items-center gap-1.5 w-full md:flex-1 md:max-w-sm">
-              <div className="relative flex-1 min-w-0">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+            {/* Left: Real full-width Search input + Local News + Collapsible Filter Toggle */}
+            <div className="flex items-center gap-1.5 w-full md:flex-1 md:min-w-0">
+              <div className="relative flex-1 min-w-[140px] md:max-w-[300px]">
                 <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
@@ -1994,19 +1990,42 @@ export default function App() {
                 />
               </div>
 
-              <select
-                aria-label="Filter by newspaper source"
-                value={selectedSource}
-                onChange={(e) => setSelectedSource(e.target.value)}
-                className="h-8 max-w-[124px] sm:max-w-none px-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs text-stone-700 dark:text-stone-200 shrink-0"
+              <button
+                type="button"
+                onClick={() => setLocalOnly((v) => !v)}
+                className={`hidden sm:inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  localOnly
+                    ? 'border-[#B91C1C] bg-[#B91C1C] text-white font-semibold'
+                    : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-stone-700 dark:text-stone-200 hover:border-[#B91C1C]/45'
+                }`}
               >
-                <option value="all">{t(lang, 'allSources')}</option>
-                {availableSources.map((src) => (
-                  <option key={src} value={src}>
-                    {src}
-                  </option>
-                ))}
-              </select>
+                <MapPin className={`w-3.5 h-3.5 ${localOnly ? 'text-white' : 'text-[#B91C1C] dark:text-[#F87171]'}`} />
+                <span>{VN_LOCAL_REGIONS[selectedCityId]?.nameVi || 'TP.HCM'}</span>
+              </button>
+
+              {activeView === 'home' && (() => {
+                const activeFilterCount =
+                  (selectedSource !== 'all' ? 1 : 0) + (activeWatchKeyword ? 1 : 0);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setShowFilterDrawer((v) => !v)}
+                    aria-expanded={showFilterDrawer}
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      showFilterDrawer || activeFilterCount > 0
+                        ? 'border-[#B91C1C]/45 bg-red-50/80 dark:bg-red-950/35 text-[#B91C1C] dark:text-[#F87171]'
+                        : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'Bộ lọc' : 'Filters'}</span>
+                    {activeFilterCount > 0 && (
+                      <span className="font-mono text-[10px] font-bold tabular-nums">({activeFilterCount})</span>
+                    )}
+                    <ChevronDown className={`w-3 h-3 transition-transform ${showFilterDrawer ? 'rotate-180' : ''}`} />
+                  </button>
+                );
+              })()}
             </div>
 
             {/* COMPACT MOBILE ACTION BAR (4 crisp equal slots, zero horizontal clutter) */}
@@ -2055,7 +2074,7 @@ export default function App() {
               </button>
             </div>
 
-            {/* SLEEK SINGLE-ROW DESKTOP ACTION BAR (Primary editorial actions + Compact Utilities Popover) */}
+            {/* SLEEK UNCLUTTERED DESKTOP ACTION BAR */}
             <div className="hidden md:flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
@@ -2073,27 +2092,6 @@ export default function App() {
               >
                 <Mic className="w-3.5 h-3.5" />
                 <span>Podcast</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedTimelineId(eventClusters[0]?.id || null);
-                  setShowTimelineModal(true);
-                }}
-                className="tm24-press inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-[#161412] text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
-              >
-                <GitCommitHorizontal className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
-                <span>{lang === 'vi' ? 'Dòng sự kiện' : 'Timelines'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowCompareModal(true)}
-                className="tm24-press inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-[#161412] text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
-              >
-                <Scale className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
-                <span>{lang === 'vi' ? 'Đa góc nhìn' : 'Compare'}</span>
               </button>
 
               {/* Quick VI/EN Toggle */}
@@ -2119,7 +2117,7 @@ export default function App() {
                 <RefreshCw className={`w-3.5 h-3.5 ${syncingFeed ? 'animate-spin' : ''}`} />
               </button>
 
-              {/* Desktop Compact Utilities Popover (Flashcards, Topics, Theme, Push, PWA) */}
+              {/* Desktop Compact Utilities Popover (Timelines, Compare, Drive Audio, Offline Pack, Streak, Flashcards, Topics, Theme, Push, PWA) */}
               <div className="relative" ref={desktopToolsRef}>
                 <button
                   type="button"
@@ -2138,6 +2136,34 @@ export default function App() {
 
                 {showDesktopToolsMenu && (
                   <div className="tm24-fade-in absolute right-0 top-10 z-50 w-64 rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] shadow-2xl p-2 space-y-1 ring-1 ring-black/5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
+                        setSelectedTimelineId(eventClusters[0]?.id || null);
+                        setShowTimelineModal(true);
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <GitCommitHorizontal className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                        <span>{lang === 'vi' ? 'Dòng sự kiện đa nguồn' : 'Event Timelines'}</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-stone-500 tabular-nums">{eventClusters.length}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
+                        setShowCompareModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <Scale className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                      <span>{lang === 'vi' ? 'So sánh đa góc nhìn' : 'Multi-Source Compare'}</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -2294,105 +2320,103 @@ export default function App() {
             </div>
           </div>
 
-          {/* Interactive Newspaper Source Quick-Filter Strip (Click to filter · Star to pin favorite press) */}
-          {activeView === 'home' && sourceStats.length > 1 && (
-            <div className="border-t border-stone-100 dark:border-stone-800/70 bg-[#FAF8F4] dark:bg-[#11100E]">
-              <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                <button
-                  type="button"
-                  onClick={() => setLocalOnly((v) => !v)}
-                  className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                    localOnly
-                      ? 'border-[#B91C1C] bg-[#B91C1C] text-white'
-                      : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-800 dark:text-stone-200 hover:border-[#B91C1C]/50'
-                  }`}
-                >
-                  <MapPin className={`w-3 h-3 ${localOnly ? 'text-white' : 'text-[#B91C1C] dark:text-[#F87171]'}`} />
-                  <span>
-                    {lang === 'vi'
-                      ? `Tin gần bạn: ${VN_LOCAL_REGIONS[selectedCityId]?.nameVi || 'TP.HCM'}`
-                      : `Local: ${VN_LOCAL_REGIONS[selectedCityId]?.nameEn || 'HCMC'}`}
-                  </span>
-                </button>
-                <span className="text-stone-300 dark:text-stone-700 shrink-0">|</span>
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 dark:text-stone-500 shrink-0 mr-1">
-                  {lang === 'vi' ? 'Nguồn báo:' : 'Press:'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedSource('all')}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                    selectedSource === 'all'
-                      ? 'bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] font-semibold'
-                      : 'text-stone-600 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-stone-800'
-                  }`}
-                >
-                  {t(lang, 'allSources')}
-                </button>
-                {sourceStats.map(({ name, count, isFav }) => {
-                  const active = selectedSource === name;
-                  return (
-                    <div
-                      key={name}
-                      className={`inline-flex items-center rounded-lg border shrink-0 transition-colors ${
-                        active
-                          ? 'border-[#B91C1C] bg-red-50 dark:bg-red-950/45 text-[#B91C1C] dark:text-[#F87171]'
-                          : 'border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-300 hover:border-stone-300 dark:hover:border-stone-700'
+          {/* Collapsible Sources & Keyword Watchlist Drawer (Hidden by default for ultra-clean above-the-fold feed) */}
+          {activeView === 'home' && showFilterDrawer && (
+            <div className="tm24-fade-in">
+              {sourceStats.length > 1 && (
+                <div className="border-t border-stone-100 dark:border-stone-800/70 bg-[#FAF8F4] dark:bg-[#11100E]">
+                  <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    <button
+                      type="button"
+                      onClick={() => setLocalOnly((v) => !v)}
+                      className={`sm:hidden inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                        localOnly
+                          ? 'border-[#B91C1C] bg-[#B91C1C] text-white'
+                          : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-800 dark:text-stone-200'
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => setSelectedSource(active ? 'all' : name)}
-                        className="h-7 pl-2.5 pr-1.5 text-[11px] font-medium whitespace-nowrap inline-flex items-center gap-1"
-                      >
-                        <span>{name}</span>
-                        <span className="font-mono text-[10px] opacity-60 tabular-nums">{count}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleFavoriteSource(name)}
-                        aria-label={isFav ? `Unpin ${name}` : `Pin ${name}`}
-                        title={
-                          lang === 'vi'
-                            ? isFav
-                              ? `Bỏ ghim ${name}`
-                              : `Ghim báo yêu thích ${name}`
-                            : isFav
-                              ? `Unpin ${name}`
-                              : `Pin favorite ${name}`
-                        }
-                        className="h-7 px-1.5 text-stone-400 hover:text-amber-500 transition-colors"
-                      >
-                        <Star
-                          className={`w-3 h-3 ${isFav ? 'fill-amber-500 text-amber-500' : ''}`}
-                        />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                      <MapPin className={`w-3 h-3 ${localOnly ? 'text-white' : 'text-[#B91C1C] dark:text-[#F87171]'}`} />
+                      <span>{VN_LOCAL_REGIONS[selectedCityId]?.nameVi || 'TP.HCM'}</span>
+                    </button>
+                    <span className="text-[11px] font-semibold text-stone-500 dark:text-stone-400 shrink-0 mr-1">
+                      {lang === 'vi' ? 'Nguồn báo:' : 'Press:'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSource('all')}
+                      className={`h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        selectedSource === 'all'
+                          ? 'bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] font-semibold'
+                          : 'text-stone-600 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-stone-800'
+                      }`}
+                    >
+                      {t(lang, 'allSources')}
+                    </button>
+                    {sourceStats.map(({ name, count, isFav }) => {
+                      const active = selectedSource === name;
+                      return (
+                        <div
+                          key={name}
+                          className={`inline-flex items-center rounded-lg border shrink-0 transition-colors ${
+                            active
+                              ? 'border-[#B91C1C] bg-red-50 dark:bg-red-950/45 text-[#B91C1C] dark:text-[#F87171]'
+                              : 'border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-300 hover:border-stone-300 dark:hover:border-stone-700'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSource(active ? 'all' : name)}
+                            className="h-7 pl-2.5 pr-1.5 text-[11px] font-medium whitespace-nowrap inline-flex items-center gap-1"
+                          >
+                            <span>{name}</span>
+                            <span className="font-mono text-[10px] opacity-60 tabular-nums">{count}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleFavoriteSource(name)}
+                            aria-label={isFav ? `Unpin ${name}` : `Pin ${name}`}
+                            title={
+                              lang === 'vi'
+                                ? isFav
+                                  ? `Bỏ ghim ${name}`
+                                  : `Ghim báo yêu thích ${name}`
+                                : isFav
+                                  ? `Unpin ${name}`
+                                  : `Pin favorite ${name}`
+                            }
+                            className="h-7 px-1.5 text-stone-400 hover:text-amber-500 transition-colors"
+                          >
+                            <Star
+                              className={`w-3 h-3 ${isFav ? 'fill-amber-500 text-amber-500' : ''}`}
+                            />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-          {/* Keyword Watchlist & Breaking Alerts Strip */}
-          {activeView === 'home' && mergedArticles.length > 0 && (
-            <KeywordWatchlistBar
-              lang={lang}
-              articles={mergedArticles}
-              keywords={watchlistKeywords}
-              activeKeyword={activeWatchKeyword}
-              onSelectKeyword={(kw) => {
-                setActiveWatchKeyword(kw);
-                if (kw) {
-                  setSelectedCategory('all');
-                  setFeedMode('all');
-                }
-              }}
-              onAddKeyword={handleAddWatchKeyword}
-              onRemoveKeyword={handleRemoveWatchKeyword}
-              alertsEnabled={watchlistAlertsEnabled}
-              onToggleAlerts={() => void handleToggleWatchlistAlerts()}
-            />
+              {mergedArticles.length > 0 && (
+                <KeywordWatchlistBar
+                  lang={lang}
+                  articles={mergedArticles}
+                  keywords={watchlistKeywords}
+                  activeKeyword={activeWatchKeyword}
+                  onSelectKeyword={(kw) => {
+                    setActiveWatchKeyword(kw);
+                    if (kw) {
+                      setSelectedCategory('all');
+                      setFeedMode('all');
+                    }
+                  }}
+                  onAddKeyword={handleAddWatchKeyword}
+                  onRemoveKeyword={handleRemoveWatchKeyword}
+                  alertsEnabled={watchlistAlertsEnabled}
+                  onToggleAlerts={() => void handleToggleWatchlistAlerts()}
+                />
+              )}
+            </div>
           )}
         </div>
       )}
@@ -2654,63 +2678,7 @@ export default function App() {
               </div>
             ) : (
               <>
-                {/* Hot Unfolding Event Timelines Strip (Front Page Top) */}
-                {selectedCategory === 'all' &&
-                  selectedSource === 'all' &&
-                  !activeWatchKeyword &&
-                  !searchQuery &&
-                  eventClusters.length > 0 && (
-                    <section
-                      aria-label={lang === 'vi' ? 'Dòng sự kiện đang diễn biến' : 'Active Event Timelines'}
-                      className="rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412] px-3.5 py-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#B91C1C] dark:text-[#F87171]">
-                          <GitCommitHorizontal className="w-3.5 h-3.5" />
-                          <span>
-                            {lang === 'vi' ? 'Dòng sự kiện nóng đa nguồn' : 'Unfolding Multi-Source Events'}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedTimelineId(eventClusters[0]?.id || null);
-                            setShowTimelineModal(true);
-                          }}
-                          className="text-[11px] font-semibold text-stone-600 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171]"
-                        >
-                          {lang === 'vi' ? `Xem bản đồ (${eventClusters.length})` : `Open map (${eventClusters.length})`} →
-                        </button>
-                      </div>
-                      <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-0.5">
-                        {eventClusters.slice(0, 5).map((cl) => (
-                          <button
-                            key={cl.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedTimelineId(cl.id);
-                              setShowTimelineModal(true);
-                            }}
-                            className="w-[240px] sm:w-[270px] shrink-0 text-left rounded-lg border border-stone-200/80 dark:border-stone-800 bg-[#FAF8F4] dark:bg-stone-950/70 hover:border-[#B91C1C]/45 px-3 py-2 transition-colors"
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[10px] text-stone-500 dark:text-stone-400">
-                              <span className="font-semibold text-[#B91C1C] dark:text-[#F87171] truncate">
-                                {cl.sources.slice(0, 2).join(' · ')}
-                              </span>
-                              <span className="font-mono shrink-0 tabular-nums">
-                                {cl.articles.length} {lang === 'vi' ? 'diễn biến' : 'updates'}
-                              </span>
-                            </div>
-                            <p className="mt-1 font-serif text-xs font-semibold text-stone-900 dark:text-stone-100 line-clamp-2 leading-snug">
-                              {lang === 'en' ? cl.titleEn : cl.titleVi}
-                            </p>
-                          </button>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-
-                {/* TIER 1: DOMINANT LEAD STORY (crawlable SEO <a> + Instant 3-Bullet Quick Summary) */}
+                {/* TIER 1: DOMINANT LEAD STORY (Immediately above the fold!) */}
                 {leadStory && (
                   <section
                     onMouseEnter={() => {
@@ -2874,6 +2842,62 @@ export default function App() {
                     </div>
                   </section>
                 )}
+
+                {/* Hot Unfolding Event Timelines Strip (Moved below Lead Story for clean above-the-fold layout) */}
+                {selectedCategory === 'all' &&
+                  selectedSource === 'all' &&
+                  !activeWatchKeyword &&
+                  !searchQuery &&
+                  eventClusters.length > 0 && (
+                    <section
+                      aria-label={lang === 'vi' ? 'Dòng sự kiện đang diễn biến' : 'Active Event Timelines'}
+                      className="rounded-xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412] px-3.5 py-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#B91C1C] dark:text-[#F87171]">
+                          <GitCommitHorizontal className="w-3.5 h-3.5" />
+                          <span>
+                            {lang === 'vi' ? 'Dòng sự kiện nóng đa nguồn' : 'Unfolding Multi-Source Events'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedTimelineId(eventClusters[0]?.id || null);
+                            setShowTimelineModal(true);
+                          }}
+                          className="text-[11px] font-semibold text-stone-600 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171]"
+                        >
+                          {lang === 'vi' ? `Xem bản đồ (${eventClusters.length})` : `Open map (${eventClusters.length})`} →
+                        </button>
+                      </div>
+                      <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-0.5">
+                        {eventClusters.slice(0, 5).map((cl) => (
+                          <button
+                            key={cl.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedTimelineId(cl.id);
+                              setShowTimelineModal(true);
+                            }}
+                            className="w-[240px] sm:w-[265px] shrink-0 text-left rounded-lg border border-stone-200/80 dark:border-stone-800 bg-[#FAF8F4] dark:bg-stone-950/70 hover:border-[#B91C1C]/45 px-3 py-2 transition-colors"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[10px] text-stone-500 dark:text-stone-400">
+                              <span className="font-semibold text-[#B91C1C] dark:text-[#F87171] truncate">
+                                {cl.sources.slice(0, 2).join(' · ')}
+                              </span>
+                              <span className="font-mono shrink-0 tabular-nums">
+                                {cl.articles.length} {lang === 'vi' ? 'diễn biến' : 'updates'}
+                              </span>
+                            </div>
+                            <p className="mt-1 font-serif text-xs font-semibold text-stone-900 dark:text-stone-100 line-clamp-2 leading-snug">
+                              {lang === 'en' ? cl.titleEn : cl.titleVi}
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
 
                 {/* TIER 2: SECONDARY FEATURED TRIO (crawlable SEO <a> + Quick Summary) */}
                 {secondaryStories.length > 0 && (

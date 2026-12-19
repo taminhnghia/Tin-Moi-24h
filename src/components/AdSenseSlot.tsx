@@ -95,6 +95,25 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
 
   if (!config.enabled) return null;
 
+  const isPlaceholderTopBanner =
+    placement === 'topBanner' && !isLive;
+
+  if (isPlaceholderTopBanner) {
+    return (
+      <aside
+        aria-label={t(lang, 'sponsoredAd')}
+        className={`border border-dashed border-stone-200 dark:border-stone-800 bg-stone-100/50 dark:bg-stone-900/40 rounded-lg px-3 py-1.5 flex items-center justify-between gap-3 text-[11px] text-stone-500 dark:text-stone-400 ${className}`}
+      >
+        <span className="truncate">
+          {t(lang, 'sponsoredAd')} · {lang === 'vi' ? 'Vị trí Banner 728×90 (chế độ thử nghiệm CMS)' : '728×90 Top Banner (CMS preview)'}
+        </span>
+        <span className="font-mono tabular-nums text-[10px] opacity-75 shrink-0">
+          {slotId ? `#${slotId}` : t(lang, 'adSlotLabel')}
+        </span>
+      </aside>
+    );
+  }
+
   return (
     <aside
       aria-label={t(lang, 'sponsoredAd')}

@@ -131,9 +131,9 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
 
   return (
     <div className="border-b border-stone-200/90 dark:border-stone-800/80 bg-[#F4F1EA] dark:bg-[#13110F]">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 sm:py-2 flex flex-nowrap items-center justify-between gap-3 overflow-x-auto no-scrollbar text-[11px] sm:text-xs text-stone-600 dark:text-stone-300">
-        {/* Left: Solar + Lunar · Weather + AQI · Fuel · VN-Index · Gold · USD · Football & Calculators */}
-        <div className="flex flex-nowrap items-center gap-x-2.5 sm:gap-x-3 shrink-0">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1 flex flex-nowrap items-center justify-between gap-2 overflow-x-auto no-scrollbar text-[11px] text-stone-600 dark:text-stone-300">
+        {/* Left: Compact Solar/Lunar · Weather + AQI · Fuel · VN-Index · Gold · Football · Tools */}
+        <div className="flex flex-nowrap items-center gap-x-2 sm:gap-x-2.5 shrink-0">
           <button
             type="button"
             onClick={() => openHub('weather')}
@@ -141,8 +141,8 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
             className="inline-flex items-center gap-1.5 text-left hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors whitespace-nowrap"
           >
             <span className="font-medium text-stone-800 dark:text-stone-100">{dateInfo.solarLabel}</span>
-            <span aria-hidden="true" className="hidden sm:inline text-stone-400">·</span>
-            <span className="hidden sm:inline text-stone-600 dark:text-stone-400">{dateInfo.lunarLabel}</span>
+            <span aria-hidden="true" className="hidden xl:inline text-stone-400">·</span>
+            <span className="hidden xl:inline text-stone-600 dark:text-stone-400">{dateInfo.lunarLabel}</span>
           </button>
 
           <span aria-hidden="true" className="text-stone-400">·</span>
@@ -153,7 +153,7 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
               aria-label={lang === 'vi' ? 'Chọn thành phố xem thời tiết & AQI' : 'Select city for weather & AQI'}
               value={cityId}
               onChange={(e) => handleCityChange(e.target.value)}
-              className="bg-transparent text-[11px] sm:text-xs font-medium text-stone-800 dark:text-stone-100 focus:outline-none cursor-pointer pr-0.5"
+              className="bg-transparent text-[11px] font-medium text-stone-800 dark:text-stone-100 focus:outline-none cursor-pointer pr-0.5"
             >
               {cities.map((c) => (
                 <option key={c.id} value={c.id} className="bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100">
@@ -189,14 +189,14 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
             )}
           </div>
 
-          {/* Vietnam Retail Fuel RON95-III */}
+          {/* Vietnam Retail Fuel RON95-III (wide screens only to prevent clipping) */}
           {fuel && (
             <>
-              <span aria-hidden="true" className="hidden lg:inline text-stone-400">·</span>
+              <span aria-hidden="true" className="hidden 2xl:inline text-stone-400">·</span>
               <button
                 type="button"
                 onClick={() => openHub('weather')}
-                className="hidden lg:inline-flex items-center gap-1 font-mono tabular-nums text-[11px] whitespace-nowrap text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100"
+                className="hidden 2xl:inline-flex items-center gap-1 font-mono tabular-nums text-[11px] whitespace-nowrap text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100"
               >
                 <Fuel className="w-3 h-3 text-amber-700 dark:text-amber-400" />
                 <span className="font-sans font-semibold text-stone-700 dark:text-stone-300">RON95</span>
@@ -216,7 +216,7 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
               >
                 <span className="font-sans font-semibold text-stone-700 dark:text-stone-300">VN-Index</span>
                 <strong className="text-stone-900 dark:text-stone-100">
-                  {vnIndex.value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {vnIndex.value.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                 </strong>
                 <span
                   className={`inline-flex items-center gap-0.5 font-semibold ${
@@ -272,7 +272,8 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
             className="inline-flex items-center gap-1 text-[11px] font-medium text-stone-700 dark:text-stone-200 hover:text-[#B91C1C] dark:hover:text-[#F87171] whitespace-nowrap"
           >
             <Calculator className="w-3 h-3 text-stone-600 dark:text-stone-400" />
-            <span>{lang === 'vi' ? 'Tính lương · Phạt nguội' : 'Calculators'}</span>
+            <span className="xl:hidden">{lang === 'vi' ? 'Công cụ' : 'Tools'}</span>
+            <span className="hidden xl:inline">{lang === 'vi' ? 'Tính lương · Phạt' : 'Calculators'}</span>
           </button>
         </div>
 
@@ -281,11 +282,11 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
           <button
             type="button"
             onClick={onOpenBriefing}
-            className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold text-[#B91C1C] dark:text-[#F87171] hover:text-[#991B1B] dark:hover:text-red-300 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:text-[#991B1B] dark:hover:text-red-300 transition-colors whitespace-nowrap shrink-0"
           >
             <Headphones className="w-3.5 h-3.5" />
             <span>
-              {lang === 'vi' ? `Bản tin 60s (${briefingCount})` : `60s Briefing (${briefingCount})`}
+              {lang === 'vi' ? `Bản tin 60s (${briefingCount})` : `60s (${briefingCount})`}
             </span>
           </button>
         )}
