@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
+  BarChart3,
   Bell,
   BellRing,
   Bookmark,
@@ -23,6 +24,7 @@ import {
   Monitor,
   Moon,
   PlaySquare,
+  Radar,
   RefreshCw,
   Scale,
   Search,
@@ -101,7 +103,22 @@ import {
 import type { DailyUtilitiesPayload } from './components/DailyLifeHubModal';
 import { prefetchArticleContent } from './lib/articlePrefetch';
 import { applyDynamicSeo, buildArticleSeoPath, buildCategorySeoPath, parseSeoLocation } from './lib/seo';
-import { loadSavedQuotes, removeSavedQuote, SavedQuoteItem } from './lib/savedQuotes';
+import {
+  loadSavedQuotes,
+  removeSavedQuote,
+  SavedQuoteItem,
+  updateSavedQuoteById,
+} from './lib/savedQuotes';
+import {
+  computeWatchedStoryMatches,
+  isArticleWatched,
+  loadWatchedStories,
+  loadWeekendDoneIds,
+  saveWatchedStories,
+  saveWeekendDoneIds,
+  toggleWatchStory,
+  WatchedStory,
+} from './lib/readerIntelligence';
 import {
   loadMyFeedPreferences,
   loadReadingStreak,
@@ -158,6 +175,21 @@ const DailyDigestModal = lazy(() =>
 );
 const MarketAlertsModal = lazy(() =>
   import('./components/MarketAlertsModal').then((m) => ({ default: m.MarketAlertsModal }))
+);
+const NewsMapModal = lazy(() =>
+  import('./components/NewsMapModal').then((m) => ({ default: m.NewsMapModal }))
+);
+const MediaLensModal = lazy(() =>
+  import('./components/MediaLensModal').then((m) => ({ default: m.MediaLensModal }))
+);
+const StoryWatchModal = lazy(() =>
+  import('./components/StoryWatchModal').then((m) => ({ default: m.StoryWatchModal }))
+);
+const WeekendEditionModal = lazy(() =>
+  import('./components/WeekendEditionModal').then((m) => ({ default: m.WeekendEditionModal }))
+);
+const ReadingWrappedModal = lazy(() =>
+  import('./components/ReadingWrappedModal').then((m) => ({ default: m.ReadingWrappedModal }))
 );
 
 let readerPrefetched = false;
@@ -346,6 +378,13 @@ export default function App() {
   const [showDigestModal, setShowDigestModal] = useState(false);
   const [digestSettings, setDigestSettings] = useState<DailyDigestSettings>(() => loadDigestSettings());
   const [showMarketAlertsModal, setShowMarketAlertsModal] = useState(false);
+  const [showNewsMapModal, setShowNewsMapModal] = useState(false);
+  const [showMediaLensModal, setShowMediaLensModal] = useState(false);
+  const [showStoryWatchModal, setShowStoryWatchModal] = useState(false);
+  const [showWeekendModal, setShowWeekendModal] = useState(false);
+  const [showWrappedModal, setShowWrappedModal] = useState(false);
+  const [watchedStories, setWatchedStories] = useState<WatchedStory[]>(() => loadWatchedStories());
+  const [weekendDoneIds, setWeekendDoneIds] = useState<string[]>(() => loadWeekendDoneIds());
   const [marketAlertRules, setMarketAlertRules] = useState<ThresholdAlertRule[]>(() => loadThresholdAlertRules());
   const [liveUtilitiesData, setLiveUtilitiesData] = useState<DailyUtilitiesPayload | null>(null);
   const [audioQueueMode, setAudioQueueMode] = useState<'closed' | 'expanded' | 'minimized'>('closed');
@@ -2364,6 +2403,30 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setShowDesktopToolsMenu(false);
+                        setShowNewsMapModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <MapPin className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                      <span>{lang === 'vi' ? 'Bản đồ tin nóng' : 'Live News Map'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
+                        setShowMediaLensModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <Radar className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                      <span>{lang === 'vi' ? 'Góc nhìn & Tin ít báo đưa' : 'Media Lens & Blindspots'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
                         setShowDigestModal(true);
                       }}
                       className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
@@ -2392,6 +2455,47 @@ export default function App() {
                       <span className={`font-mono text-[10px] tabular-nums ${activeThresholdHits.length > 0 ? 'font-bold text-[#B91C1C] dark:text-[#F87171]' : 'text-stone-500'}`}>
                         {activeThresholdHits.length > 0 ? activeThresholdHits.length : marketAlertRules.length}
                       </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
+                        setShowStoryWatchModal(true);
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Bell className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                        <span>{lang === 'vi' ? 'Bám sát vụ việc' : 'Story Watch'}</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-stone-500 tabular-nums">
+                        {watchedStories.length}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
+                        setShowWeekendModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                      <span>{lang === 'vi' ? 'Báo cuối tuần' : 'Weekend Edition'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
+                        setShowWrappedModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <BarChart3 className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                      <span>{lang === 'vi' ? 'Thống kê đọc (Wrapped)' : 'Reading Wrapped'}</span>
                     </button>
 
                     <button
@@ -2743,6 +2847,21 @@ export default function App() {
             savedQuotes={savedQuotes}
             onSavedQuotesUpdated={setSavedQuotes}
             onZenModeChange={setReaderZenMode}
+            utilities={liveUtilitiesData}
+            isWatchedStory={isArticleWatched(watchedStories, selectedArticle.id)}
+            onToggleWatchStory={(art) => {
+              const res = toggleWatchStory(art, watchedStories);
+              setWatchedStories(res.watches);
+              showToast(
+                res.added
+                  ? lang === 'vi'
+                    ? 'Đã thêm vào danh sách Bám sát vụ việc.'
+                    : 'Added to Story Watch.'
+                  : lang === 'vi'
+                    ? 'Đã ngừng bám sát vụ việc này.'
+                    : 'Removed from Story Watch.'
+              );
+            }}
             onArticleEnriched={(enriched) => {
               setSelectedArticle((cur) => (cur && cur.id === enriched.id ? enriched : cur));
               setLiveRssArticles((prev) => {
@@ -2781,6 +2900,10 @@ export default function App() {
             onRemoveSavedQuote={(id) => {
               setSavedQuotes(removeSavedQuote(id));
               showToast(lang === 'vi' ? 'Đã xóa trích dẫn.' : 'Removed saved quote.');
+            }}
+            onUpdateSavedQuote={(id, patch) => {
+              setSavedQuotes(updateSavedQuoteById(id, patch));
+              showToast(lang === 'vi' ? 'Đã lưu ghi chú.' : 'Saved note.');
             }}
             onAssignFolder={handleAssignFolder}
             onCreateFolder={handleCreateFolder}
@@ -3823,6 +3946,79 @@ export default function App() {
             onChangeRules={handleUpdateMarketAlertRules}
           />
         )}
+
+        {showNewsMapModal && (
+          <NewsMapModal
+            open={showNewsMapModal}
+            onClose={() => setShowNewsMapModal(false)}
+            articles={mergedArticles}
+            utilities={liveUtilitiesData}
+            lang={lang}
+            onSelectArticle={handleOpenArticle}
+          />
+        )}
+
+        {showMediaLensModal && (
+          <MediaLensModal
+            open={showMediaLensModal}
+            onClose={() => setShowMediaLensModal(false)}
+            articles={mergedArticles}
+            lang={lang}
+            onSelectArticle={handleOpenArticle}
+          />
+        )}
+
+        {showStoryWatchModal && (
+          <StoryWatchModal
+            open={showStoryWatchModal}
+            onClose={() => setShowStoryWatchModal(false)}
+            watches={watchedStories}
+            allArticles={mergedArticles}
+            lang={lang}
+            onRemoveWatch={(id) => {
+              setWatchedStories(saveWatchedStories(watchedStories.filter((w) => w.id !== id)));
+            }}
+            onMarkAllSeen={() => {
+              const now = new Date().toISOString();
+              setWatchedStories(
+                saveWatchedStories(watchedStories.map((w) => ({ ...w, lastCheckedAt: now })))
+              );
+              showToast(lang === 'vi' ? 'Đã đánh dấu đã xem tất cả.' : 'Marked all seen.');
+            }}
+            onSelectArticle={handleOpenArticle}
+          />
+        )}
+
+        {showWeekendModal && (
+          <WeekendEditionModal
+            open={showWeekendModal}
+            onClose={() => setShowWeekendModal(false)}
+            articles={mergedArticles}
+            history={history}
+            doneIds={weekendDoneIds}
+            lang={lang}
+            onToggleDone={(articleId) => {
+              setWeekendDoneIds((prev) => {
+                const next = prev.includes(articleId)
+                  ? prev.filter((id) => id !== articleId)
+                  : [...prev, articleId];
+                return saveWeekendDoneIds(next);
+              });
+            }}
+            onSelectArticle={handleOpenArticle}
+          />
+        )}
+
+        {showWrappedModal && (
+          <ReadingWrappedModal
+            open={showWrappedModal}
+            onClose={() => setShowWrappedModal(false)}
+            history={history}
+            quotes={savedQuotes}
+            streakDays={readingStreak.currentStreak}
+            lang={lang}
+          />
+        )}
       </Suspense>
 
       {/* Mobile AI & Newsroom Utilities Bottom Sheet (keeps main Mobile feed ultra-compact) */}
@@ -3920,6 +4116,70 @@ export default function App() {
                     ? `Cảnh báo giá${activeThresholdHits.length > 0 ? ` (${activeThresholdHits.length})` : ''}`
                     : `Alerts${activeThresholdHits.length > 0 ? ` (${activeThresholdHits.length})` : ''}`}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  setShowNewsMapModal(true);
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100"
+              >
+                <MapPin className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>{lang === 'vi' ? 'Bản đồ tin' : 'News Map'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  setShowMediaLensModal(true);
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100"
+              >
+                <Radar className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>{lang === 'vi' ? 'Ít báo đưa' : 'Blindspots'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  setShowStoryWatchModal(true);
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100"
+              >
+                <Bell className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>
+                  {lang === 'vi'
+                    ? `Bám sát${watchedStories.length > 0 ? ` (${watchedStories.length})` : ''}`
+                    : `Watch${watchedStories.length > 0 ? ` (${watchedStories.length})` : ''}`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  setShowWeekendModal(true);
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>{lang === 'vi' ? 'Cuối tuần' : 'Weekend'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  setShowWrappedModal(true);
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>{lang === 'vi' ? 'Thống kê đọc' : 'Wrapped'}</span>
               </button>
 
               <button

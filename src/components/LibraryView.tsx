@@ -3,7 +3,11 @@ import { Bookmark, BookOpen, Check, Clock, CloudOff, Copy, Flame, FolderPlus, Qu
 import { CATEGORIES, CategoryId, Lang, NewsArticle, ReadingHistoryRecord } from '../types';
 import { formatRelativeTime, t } from '../lib/i18n';
 import { ReadingStreakState, SavedCollectionsState } from '../lib/readerPreferences';
-import { SavedQuoteItem } from '../lib/savedQuotes';
+import {
+  HIGHLIGHT_COLOR_META,
+  HighlightColor,
+  SavedQuoteItem,
+} from '../lib/savedQuotes';
 import { EditorialImage } from './EditorialImage';
 
 interface LibraryViewProps {
@@ -17,6 +21,7 @@ interface LibraryViewProps {
   onOpenFlashcards?: () => void;
   savedQuotes?: SavedQuoteItem[];
   onRemoveSavedQuote?: (id: string) => void;
+  onUpdateSavedQuote?: (id: string, patch: { color?: HighlightColor; note?: string }) => void;
   onAssignFolder: (articleId: string, folderId: string) => void;
   onCreateFolder: (name: string) => void;
   onOpenArticle: (article: NewsArticle) => void;
@@ -35,6 +40,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onOpenFlashcards,
   savedQuotes = [],
   onRemoveSavedQuote,
+  onUpdateSavedQuote,
   onAssignFolder,
   onCreateFolder,
   onOpenArticle,
@@ -43,6 +49,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'history' | 'bookmarks' | 'offline' | 'quotes'>('history');
   const [copiedQuoteId, setCopiedQuoteId] = useState<string | null>(null);
+  const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
+  const [draftQuoteNote, setDraftQuoteNote] = useState<string>('');
   const [selectedFolderId, setSelectedFolderId] = useState<string>('all');
   const [newFolderName, setNewFolderName] = useState('');
   const [showNewFolderForm, setShowNewFolderForm] = useState(false);
@@ -349,14 +357,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               {savedQuotes.map((q) => {
                 const matchedArticle =
                   offlineArticles[q.articleId] || allArticles.find((a) => a.id === q.articleId);
+                const colorMeta = HIGHLIGHT_COLOR_META[q.color || 'amber'];
+                const isEditing = editingQuoteId === q.id;
                 return (
                   <div
                     key={q.id}
-                    className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-5 flex flex-col justify-between gap-4"
+                    className={`rounded-2xl border border-stone-200 dark:border-stone-800 p-5 flex flex-col justify-between gap-4 ${colorMeta.bgClass}`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400">
-                        <span className="font-semibold text-[#B91C1C] dark:text-[#F87171]">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#B91C1C] dark:text-[#F87171]">
+                          <span className={`w-2 h-2 rounded-full ${colorMeta.dotClass}`} />
                           {getCatName(q.articleCategory)} · {q.sourceName}
                         </span>
                         <span className="tabular-nums">{formatRelativeTime(q.savedAt, lang)}</span>
@@ -364,6 +375,55 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       <blockquote className="mt-2.5 font-serif text-base leading-relaxed text-stone-900 dark:text-stone-100">
                         “{q.text}”
                       </blockquote>
+
+                      {isEditing ? (
+                        <div className="mt-3 flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={draftQuoteNote}
+                            onChange={(e) => setDraftQuoteNote(e.target.value)}
+                            placeholder={lang === 'vi' ? 'Ghi chú cá nhân...' : 'Personal note...'}
+                            className="flex-1 h-8 px-2.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs text-stone-900 dark:text-stone-100"
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateSavedQuote?.(q.id, { note: draftQuoteNote.trim() });
+                              setEditingQuoteId(null);
+                            }}
+                            className="h-8 px-2.5 rounded-lg bg-[#141210] dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-medium"
+                          >
+                            {lang === 'vi' ? 'Lưu' : 'Save'}
+                          </button>
+                        </div>
+                      ) : q.note ? (
+                        <p className="mt-2.5 pt-2 border-t border-stone-300/60 dark:border-stone-700/60 text-xs text-stone-700 dark:text-stone-300">
+                          <span className="font-semibold text-stone-900 dark:text-stone-100">
+                            {lang === 'vi' ? 'Ghi chú: ' : 'Note: '}
+                          </span>
+                          {q.note}
+                        </p>
+                      ) : null}
+
+                      {onUpdateSavedQuote && !isEditing && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingQuoteId(q.id);
+                            setDraftQuoteNote(q.note || '');
+                          }}
+                          className="mt-2 text-[11px] font-medium text-stone-500 dark:text-stone-400 hover:text-[#B91C1C] dark:hover:text-[#F87171]"
+                        >
+                          {q.note
+                            ? lang === 'vi'
+                              ? 'Sửa ghi chú'
+                              : 'Edit note'
+                            : lang === 'vi'
+                              ? '+ Thêm ghi chú'
+                              : '+ Add note'}
+                        </button>
+                      )}
                     </div>
                     <div className="pt-3 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between gap-2">
                       <button

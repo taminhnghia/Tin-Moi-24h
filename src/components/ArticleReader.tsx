@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Bell,
   Bookmark,
   BookmarkCheck,
   BookOpen,
@@ -86,11 +87,31 @@ import {
   buildArticleSeoUrl,
   buildCategorySeoPath,
 } from '../lib/seo';
-import { makeQuoteFingerprint, SavedQuoteItem, toggleSavedQuote } from '../lib/savedQuotes';
+import {
+  HIGHLIGHT_COLOR_META,
+  HighlightColor,
+  makeQuoteFingerprint,
+  SavedQuoteItem,
+  toggleSavedQuote,
+  upsertQuoteAnnotation,
+} from '../lib/savedQuotes';
+import { buildTenSecondTakeaways } from '../lib/readerIntelligence';
+import { TenSecondTakeawayCard } from './TenSecondTakeawayCard';
 
 import { RsvpSpeedReaderModal } from './RsvpSpeedReaderModal';
 import { AskArticlePanel } from './AskArticlePanel';
 import { TwoSidedDebateCard } from './TwoSidedDebateCard';
+import { ArticleChangelogBar } from './ArticleChangelogBar';
+import { ArticleMetricContextStrip } from './ArticleMetricContextStrip';
+import { WalletImpactCalculator } from './WalletImpactCalculator';
+import { ArticleEntityCards } from './ArticleEntityCards';
+import type { DailyUtilitiesPayload } from './DailyLifeHubModal';
+import {
+  buildArticleChangelog,
+  detectArticleMetricContexts,
+  detectWalletImpactTopic,
+  extractArticleEntities,
+} from '../lib/editorialInsights';
 
 interface ArticleReaderProps {
   article: NewsArticle;
@@ -117,6 +138,9 @@ interface ArticleReaderProps {
   savedQuotes?: SavedQuoteItem[];
   onSavedQuotesUpdated?: (next: SavedQuoteItem[]) => void;
   onZenModeChange?: (active: boolean) => void;
+  utilities?: DailyUtilitiesPayload | null;
+  isWatchedStory?: boolean;
+  onToggleWatchStory?: (article: NewsArticle) => void;
 }
 
 function sanitizeId(raw: string): string {
@@ -148,7 +172,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   savedQuotes = [],
   onSavedQuotesUpdated,
   onZenModeChange,
+  utilities = null,
+  isWatchedStory = false,
+  onToggleWatchStory,
 }) => {
+  const [editingNoteFp, setEditingNoteFp] = useState<string | null>(null);
+  const [draftNoteText, setDraftNoteText] = useState<string>('');
   const [digest, setDigest] = useState<AIDigest | null>(null);
   const [loadingDigest, setLoadingDigest] = useState(false);
   const [digestError, setDigestError] = useState<string | null>(null);
@@ -686,6 +715,31 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     return { sourceList, matchedCount, level };
   }, [allArticles, article.id, article.sourceName, article.titleVi]);
 
+  const changelogEntries = useMemo(
+    () => buildArticleChangelog(article, allArticles),
+    [article, allArticles]
+  );
+
+  const metricContexts = useMemo(
+    () => detectArticleMetricContexts(enrichedArticle, utilities),
+    [enrichedArticle, utilities]
+  );
+
+  const walletCalcTopic = useMemo(
+    () => detectWalletImpactTopic(enrichedArticle),
+    [enrichedArticle]
+  );
+
+  const articleEntities = useMemo(
+    () => extractArticleEntities(enrichedArticle, allArticles),
+    [enrichedArticle, allArticles]
+  );
+
+  const tenSecondSummary = useMemo(
+    () => buildTenSecondTakeaways(enrichedArticle, lang),
+    [enrichedArticle, lang]
+  );
+
   const handleToggleBilingualInline = () => {
     const next = !bilingualInline;
     setBilingualInline(next);
@@ -842,17 +896,22 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     return map;
   }, [uniqueInlineImages, paragraphs.length, fullImageUrl]);
 
-  const savedQuoteSet = useMemo(() => {
-    const set = new Set<string>();
+  const savedQuoteByFp = useMemo(() => {
+    const map = new Map<string, SavedQuoteItem>();
     for (const q of savedQuotes) {
       if (q.articleId === article.id) {
-        set.add(makeQuoteFingerprint(q.articleId, q.text));
+        map.set(makeQuoteFingerprint(q.articleId, q.text), q);
       }
     }
-    return set;
+    return map;
   }, [savedQuotes, article.id]);
 
-  const handleToggleSaveParagraphQuote = (paraText: string) => {
+  const savedQuoteSet = useMemo(
+    () => new Set<string>(savedQuoteByFp.keys()),
+    [savedQuoteByFp]
+  );
+
+  const handleToggleSaveParagraphQuote = (paraText: string, color?: HighlightColor) => {
     const result = toggleSavedQuote({
       articleId: article.id,
       articleTitle: displayTitle,
@@ -860,8 +919,27 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
       sourceName: article.sourceName,
       articlePath: buildArticleSeoPath(article),
       text: paraText,
+      color,
     });
     onSavedQuotesUpdated?.(result.quotes);
+  };
+
+  const handleAnnotateParagraph = (
+    paraText: string,
+    patch: { color?: HighlightColor; note?: string }
+  ) => {
+    const next = upsertQuoteAnnotation(
+      {
+        articleId: article.id,
+        articleTitle: displayTitle,
+        articleCategory: article.category,
+        sourceName: article.sourceName,
+        articlePath: buildArticleSeoPath(article),
+        text: paraText,
+      },
+      patch
+    );
+    onSavedQuotesUpdated?.(next);
   };
 
   const setFontScaleDirect = (next: 'sm' | 'md' | 'lg' | 'xl') => {
@@ -1735,14 +1813,48 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 )}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowCompareModal(true)}
-              className="text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline whitespace-nowrap shrink-0"
-            >
-              {lang === 'vi' ? 'So sánh góc nhìn →' : 'Compare coverage →'}
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              {onToggleWatchStory && (
+                <button
+                  type="button"
+                  onClick={() => onToggleWatchStory(article)}
+                  className={`inline-flex items-center gap-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                    isWatchedStory
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-stone-600 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171]'
+                  }`}
+                >
+                  <Bell className="w-3 h-3" />
+                  <span>
+                    {isWatchedStory
+                      ? lang === 'vi'
+                        ? 'Đang bám sát'
+                        : 'Watching'
+                      : lang === 'vi'
+                        ? 'Bám sát vụ việc'
+                        : 'Watch story'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowCompareModal(true)}
+                className="text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline whitespace-nowrap shrink-0"
+              >
+                {lang === 'vi' ? 'So sánh góc nhìn →' : 'Compare coverage →'}
+              </button>
+            </div>
           </div>
+        )}
+
+        {/* #1 Article Update Changelog */}
+        {!zenMode && (
+          <ArticleChangelogBar
+            entries={changelogEntries}
+            currentArticleId={article.id}
+            lang={lang}
+            onSelectArticle={onSelectArticle}
+          />
         )}
 
         {/* Sleek Single-Row AI Executive Digest, Ask-Article & Bilingual VI/EN Ribbon */}
@@ -1964,6 +2076,16 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           </div>
         )}
 
+        {/* #4 Ten-Second Extractive Takeaways */}
+        {!zenMode && tenSecondSummary && (
+          <TenSecondTakeawayCard summary={tenSecondSummary} lang={lang} />
+        )}
+
+        {/* #2 Live Metric Context & Sparklines */}
+        {!zenMode && metricContexts.length > 0 && (
+          <ArticleMetricContextStrip metrics={metricContexts} lang={lang} />
+        )}
+
         {/* Main Editorial Prose — full column width (680px), zero dead gaps between paragraphs */}
         <div
           onMouseUp={handleProseSelectionEnd}
@@ -1971,7 +2093,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           className={`mt-3.5 space-y-3 ${proseSizeClass} text-stone-800 dark:text-stone-200`}
         >
           {paragraphs.map((para, idx) => {
-            const isQuoteSaved = savedQuoteSet.has(makeQuoteFingerprint(article.id, para));
+            const fp = makeQuoteFingerprint(article.id, para);
+            const savedItem = savedQuoteByFp.get(fp);
+            const isQuoteSaved = Boolean(savedItem);
+            const hlColor: HighlightColor = savedItem?.color || 'amber';
+            const hlMeta = HIGHLIGHT_COLOR_META[hlColor];
+            const isEditingNote = editingNoteFp === fp;
             const pairedEnPara = bilingualInline && lang === 'vi' ? fullEn?.paragraphsEn?.[idx] : null;
             const pairedViPara = (bilingualInline || showParallelVi) && lang === 'en' ? viParagraphs[idx] : null;
             return (
@@ -1979,7 +2106,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               <div
                 className={`group/para relative rounded-xl transition-colors ${
                   isQuoteSaved
-                    ? 'bg-amber-50/80 dark:bg-amber-950/25 px-3 py-2 -mx-3 ring-1 ring-amber-400/35'
+                    ? `${hlMeta.bgClass} px-3 py-2 -mx-3 ring-1 ${hlMeta.ringClass}`
                     : ''
                 } ${pairedEnPara || pairedViPara ? 'space-y-1.5 pb-2.5 border-b border-stone-200/70 dark:border-stone-800/70' : ''}`}
               >
@@ -2004,46 +2131,128 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   </p>
                 )}
 
-                {/* Zero-footprint Paragraph Highlight & Quote Card Actions (only occupies space when hovered/focused/saved) */}
+                {/* Zero-footprint Paragraph Highlight, Color Swatches & Personal Margin Notes */}
                 {para.length >= 45 && (
-                  <div
-                    className={`${
-                      isQuoteSaved
-                        ? 'mt-1 flex'
-                        : 'hidden group-hover/para:flex focus-within:flex mt-1'
-                    } items-center gap-3 text-[11px]`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleToggleSaveParagraphQuote(para)}
-                      className={`inline-flex items-center gap-1 font-medium transition-colors ${
-                        isQuoteSaved
-                          ? 'text-[#B91C1C] dark:text-[#F87171]'
-                          : 'text-stone-400 hover:text-[#B91C1C] dark:hover:text-[#F87171]'
-                      }`}
+                  <div className="space-y-1.5">
+                    {savedItem?.note && !isEditingNote && (
+                      <p className="mt-1.5 pt-1.5 border-t border-stone-300/60 dark:border-stone-700/60 text-[12px] leading-snug text-stone-700 dark:text-stone-300 font-sans">
+                        <span className="font-semibold text-stone-900 dark:text-stone-100">
+                          {lang === 'vi' ? 'Ghi chú: ' : 'Note: '}
+                        </span>
+                        {savedItem.note}
+                      </p>
+                    )}
+
+                    <div
+                      className={`${
+                        isQuoteSaved || isEditingNote
+                          ? 'mt-1 flex'
+                          : 'hidden group-hover/para:flex focus-within:flex mt-1'
+                      } flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-sans`}
                     >
-                      <Quote className="w-3 h-3" />
-                      <span>
-                        {isQuoteSaved
-                          ? lang === 'vi'
-                            ? 'Đã lưu trích dẫn'
-                            : 'Quote saved'
-                          : lang === 'vi'
-                            ? 'Lưu trích dẫn'
-                            : 'Save highlight'}
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSaveParagraphQuote(para)}
+                        className={`inline-flex items-center gap-1 font-medium transition-colors ${
+                          isQuoteSaved
+                            ? 'text-[#B91C1C] dark:text-[#F87171]'
+                            : 'text-stone-400 hover:text-[#B91C1C] dark:hover:text-[#F87171]'
+                        }`}
+                      >
+                        <Quote className="w-3 h-3" />
+                        <span>
+                          {isQuoteSaved
+                            ? lang === 'vi'
+                              ? 'Bỏ tô sáng'
+                              : 'Remove'
+                            : lang === 'vi'
+                              ? 'Tô sáng'
+                              : 'Highlight'}
+                        </span>
+                      </button>
+
+                      {/* 4 Highlight color dots */}
+                      <span className="inline-flex items-center gap-1" aria-label={lang === 'vi' ? 'Màu tô sáng' : 'Highlight color'}>
+                        {(['amber', 'emerald', 'blue', 'rose'] as HighlightColor[]).map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => handleAnnotateParagraph(para, { color: c })}
+                            aria-label={HIGHLIGHT_COLOR_META[c].labelVi}
+                            className={`w-3 h-3 rounded-full ${HIGHLIGHT_COLOR_META[c].dotClass} transition-transform ${
+                              isQuoteSaved && hlColor === c ? 'ring-2 ring-offset-1 ring-stone-700 dark:ring-stone-200 scale-110' : 'opacity-70 hover:opacity-100'
+                            }`}
+                          />
+                        ))}
                       </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuoteModalInitialText(para.slice(0, 220));
-                        setShowQuoteModal(true);
-                      }}
-                      className="inline-flex items-center gap-1 font-medium text-stone-400 hover:text-stone-800 dark:hover:text-stone-100 transition-colors"
-                    >
-                      <ImageIcon className="w-3 h-3" />
-                      <span>{lang === 'vi' ? 'Tạo ảnh Quote' : 'Quote card'}</span>
-                    </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isEditingNote) {
+                            setEditingNoteFp(null);
+                          } else {
+                            setEditingNoteFp(fp);
+                            setDraftNoteText(savedItem?.note || '');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 font-medium text-stone-400 hover:text-stone-800 dark:hover:text-stone-100 transition-colors"
+                      >
+                        <MessageSquare className="w-3 h-3" />
+                        <span>
+                          {savedItem?.note
+                            ? lang === 'vi'
+                              ? 'Sửa ghi chú'
+                              : 'Edit note'
+                            : lang === 'vi'
+                              ? 'Ghi chú'
+                              : 'Note'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuoteModalInitialText(para.slice(0, 220));
+                          setShowQuoteModal(true);
+                        }}
+                        className="inline-flex items-center gap-1 font-medium text-stone-400 hover:text-stone-800 dark:hover:text-stone-100 transition-colors"
+                      >
+                        <ImageIcon className="w-3 h-3" />
+                        <span>{lang === 'vi' ? 'Tạo ảnh Quote' : 'Quote card'}</span>
+                      </button>
+                    </div>
+
+                    {isEditingNote && (
+                      <div className="mt-1.5 flex items-center gap-1.5 font-sans">
+                        <input
+                          type="text"
+                          value={draftNoteText}
+                          onChange={(e) => setDraftNoteText(e.target.value)}
+                          placeholder={lang === 'vi' ? 'Viết ghi chú cá nhân cho đoạn này...' : 'Add a personal margin note...'}
+                          className="flex-1 h-8 px-2.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs text-stone-900 dark:text-stone-100"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              handleAnnotateParagraph(para, { note: draftNoteText.trim() });
+                              setEditingNoteFp(null);
+                            } else if (e.key === 'Escape') {
+                              setEditingNoteFp(null);
+                            }
+                          }}
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleAnnotateParagraph(para, { note: draftNoteText.trim() });
+                            setEditingNoteFp(null);
+                          }}
+                          className="h-8 px-2.5 rounded-lg bg-[#141210] dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-medium"
+                        >
+                          {lang === 'vi' ? 'Lưu' : 'Save'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -2217,6 +2426,22 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               </a>
             )}
           </nav>
+        )}
+
+        {/* #5 Smart Entity Cards & #3 Personal Wallet Impact Calculator */}
+        {!zenMode && articleEntities.length > 0 && (
+          <ArticleEntityCards
+            entities={articleEntities}
+            lang={lang}
+            onSelectArticle={onSelectArticle}
+          />
+        )}
+        {!zenMode && walletCalcTopic && (
+          <WalletImpactCalculator
+            topic={walletCalcTopic}
+            utilities={utilities}
+            lang={lang}
+          />
         )}
 
         {/* Live Reader Poll & Two-Sided Civil Debate */}
