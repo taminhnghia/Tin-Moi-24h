@@ -27,12 +27,14 @@ import {
   Scale,
   Search,
   Shield,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Star,
   Sun,
   User as UserIcon,
   X,
+  Zap,
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { getFirebaseRuntime, hasPendingRedirectSignInFast } from './lib/firebaseLoader';
@@ -81,6 +83,22 @@ import {
 } from './lib/keywordWatchlist';
 import { loadVocabFlashcards, VocabFlashcard } from './lib/vocabFlashcards';
 import { articleMatchesLocalCity, VN_LOCAL_REGIONS } from './lib/localNews';
+import { deduplicateAndVerifyArticles } from './lib/storyDedup';
+import {
+  checkDueDigestWindow,
+  DailyDigestSettings,
+  getLocalDateKey,
+  loadDigestSettings,
+  pickPersonalizedDigestStories,
+  saveDigestSettings,
+} from './lib/dailyDigest';
+import {
+  evaluateThresholdAlerts,
+  loadThresholdAlertRules,
+  saveThresholdAlertRules,
+  ThresholdAlertRule,
+} from './lib/marketAlerts';
+import type { DailyUtilitiesPayload } from './components/DailyLifeHubModal';
 import { prefetchArticleContent } from './lib/articlePrefetch';
 import { applyDynamicSeo, buildArticleSeoPath, buildCategorySeoPath, parseSeoLocation } from './lib/seo';
 import { loadSavedQuotes, removeSavedQuote, SavedQuoteItem } from './lib/savedQuotes';
@@ -131,6 +149,15 @@ const AudioQueuePlayer = lazy(() =>
 );
 const ReadingStreakModal = lazy(() =>
   import('./components/ReadingStreakModal').then((m) => ({ default: m.ReadingStreakModal }))
+);
+const ExecutiveScanView = lazy(() =>
+  import('./components/ExecutiveScanView').then((m) => ({ default: m.ExecutiveScanView }))
+);
+const DailyDigestModal = lazy(() =>
+  import('./components/DailyDigestModal').then((m) => ({ default: m.DailyDigestModal }))
+);
+const MarketAlertsModal = lazy(() =>
+  import('./components/MarketAlertsModal').then((m) => ({ default: m.MarketAlertsModal }))
 );
 
 let readerPrefetched = false;
@@ -308,6 +335,19 @@ export default function App() {
   });
   const [localOnly, setLocalOnly] = useState(false);
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
+  const [dedupEnabled, setDedupEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tm24_dedup') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [scanMode, setScanMode] = useState<'broadsheet' | 'scan'>('broadsheet');
+  const [showDigestModal, setShowDigestModal] = useState(false);
+  const [digestSettings, setDigestSettings] = useState<DailyDigestSettings>(() => loadDigestSettings());
+  const [showMarketAlertsModal, setShowMarketAlertsModal] = useState(false);
+  const [marketAlertRules, setMarketAlertRules] = useState<ThresholdAlertRule[]>(() => loadThresholdAlertRules());
+  const [liveUtilitiesData, setLiveUtilitiesData] = useState<DailyUtilitiesPayload | null>(null);
   const [audioQueueMode, setAudioQueueMode] = useState<'closed' | 'expanded' | 'minimized'>('closed');
   const [showStreakModal, setShowStreakModal] = useState(false);
   const [offlinePackProgress, setOfflinePackProgress] = useState<{ done: number; total: number } | null>(null);
@@ -1623,9 +1663,142 @@ export default function App() {
     return lang === 'vi' ? found?.labelVi || catId : found?.labelEn || catId;
   };
 
-  const leadStory = filteredArticles[0] || null;
-  const secondaryStories = filteredArticles.slice(1, 4);
-  const streamStories = filteredArticles.slice(4);
+  // Smart near-duplicate clustering & multi-source verification signal
+  const dedupedGroups = useMemo(
+    () => deduplicateAndVerifyArticles(filteredArticles),
+    [filteredArticles]
+  );
+
+  const verificationByArticleId = useMemo(() => {
+    const map = new Map<string, { count: number; level: 'verified' | 'corroborated' | 'single'; sources: string[] }>();
+    for (const g of dedupedGroups) {
+      map.set(g.primary.id, {
+        count: g.sourceCount,
+        level: g.verificationLevel,
+        sources: g.sources,
+      });
+    }
+    return map;
+  }, [dedupedGroups]);
+
+  const feedArticles = useMemo(
+    () => (dedupEnabled ? dedupedGroups.map((g) => g.primary) : filteredArticles),
+    [dedupEnabled, dedupedGroups, filteredArticles]
+  );
+
+  const hiddenDuplicateCount = Math.max(0, filteredArticles.length - dedupedGroups.length);
+
+  // Live threshold alert hits (no cooldown for badge display)
+  const activeThresholdHits = useMemo(
+    () => evaluateThresholdAlerts(marketAlertRules, liveUtilitiesData, false),
+    [marketAlertRules, liveUtilitiesData]
+  );
+
+  // Notify once per 6h cooldown when a threshold rule crosses
+  useEffect(() => {
+    if (!liveUtilitiesData || marketAlertRules.length === 0) return;
+    const dueHits = evaluateThresholdAlerts(marketAlertRules, liveUtilitiesData, true);
+    if (dueHits.length === 0) return;
+
+    const top = dueHits[0];
+    const now = Date.now();
+    const hitIds = new Set(dueHits.map((h) => h.rule.id));
+    setMarketAlertRules((prev) => {
+      const updated = prev.map((r) => (hitIds.has(r.id) ? { ...r, lastTriggeredAt: now } : r));
+      return saveThresholdAlertRules(updated);
+    });
+
+    showToast(lang === 'vi' ? top.messageVi : top.messageEn);
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification(lang === 'vi' ? 'Cảnh báo biến động · TinMới24' : 'Threshold Alert · TinMới24', {
+          body: lang === 'vi' ? top.messageVi : top.messageEn,
+          icon: '/logo-512.png',
+        });
+      } catch {
+        // ignore notification errors
+      }
+    }
+  }, [liveUtilitiesData, marketAlertRules, lang, showToast]);
+
+  // Scheduled Morning (07:00) & Evening (21:00) Personalized Daily Digest watcher
+  const dispatchDigestNotification = useCallback(
+    (edition: 'morning' | 'evening', stories: NewsArticle[]) => {
+      const top = stories[0];
+      if (!top) return;
+      const title =
+        edition === 'morning'
+          ? lang === 'vi'
+            ? `Bản tin sáng · ${stories.length} tin đáng chú ý`
+            : `Morning Digest · ${stories.length} top stories`
+          : lang === 'vi'
+            ? `Tổng kết tối · ${stories.length} tin quan trọng`
+            : `Evening Digest · ${stories.length} key stories`;
+      const body = lang === 'en' ? top.titleEn || top.titleVi : top.titleVi;
+      showToast(`${title}: ${body}`);
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+          const n = new Notification(title, { body, icon: '/logo-512.png' });
+          n.onclick = () => {
+            window.focus();
+            handleOpenArticle(top);
+            n.close();
+          };
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [lang, showToast, handleOpenArticle]
+  );
+
+  useEffect(() => {
+    if (!digestSettings.enabled || mergedArticles.length === 0) return;
+    const check = () => {
+      const due = checkDueDigestWindow(digestSettings);
+      if (!due) return;
+      const dateKey = getLocalDateKey();
+      const picks = pickPersonalizedDigestStories(mergedArticles, myFeedPrefs, 5);
+      dispatchDigestNotification(due, picks);
+      setDigestSettings((prev) =>
+        saveDigestSettings({
+          ...prev,
+          lastMorningSentDate: due === 'morning' ? dateKey : prev.lastMorningSentDate,
+          lastEveningSentDate: due === 'evening' ? dateKey : prev.lastEveningSentDate,
+        })
+      );
+    };
+    check();
+    const id = window.setInterval(check, 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [digestSettings, mergedArticles, myFeedPrefs, dispatchDigestNotification]);
+
+  const handleUpdateDigestSettings = useCallback((next: DailyDigestSettings) => {
+    setDigestSettings(saveDigestSettings(next));
+    if (next.enabled && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+      void Notification.requestPermission();
+    }
+  }, []);
+
+  const handleUpdateMarketAlertRules = useCallback((next: ThresholdAlertRule[]) => {
+    setMarketAlertRules(saveThresholdAlertRules(next));
+  }, []);
+
+  const handleToggleDedup = useCallback(() => {
+    setDedupEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('tm24_dedup', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const leadStory = feedArticles[0] || null;
+  const secondaryStories = feedArticles.slice(1, 4);
+  const streamStories = feedArticles.slice(4);
   const [showBackToTop, setShowBackToTop] = useState(false);
 
   // Silently warm-prefetch the Lead Story full content so opening #1 headline is 0ms instant
@@ -1882,6 +2055,9 @@ export default function App() {
           onOpenBriefing={() => setShowBriefingModal(true)}
           cityId={selectedCityId}
           onCityChange={handleCityChange}
+          onDataLoaded={setLiveUtilitiesData}
+          onOpenMarketAlerts={() => setShowMarketAlertsModal(true)}
+          alertHitCount={activeThresholdHits.length}
         />
       )}
 
@@ -2026,6 +2202,26 @@ export default function App() {
                   </button>
                 );
               })()}
+
+              {activeView === 'home' && (
+                <button
+                  type="button"
+                  onClick={() => setScanMode((m) => (m === 'scan' ? 'broadsheet' : 'scan'))}
+                  title={
+                    lang === 'vi'
+                      ? 'Chế độ Đọc nhanh kiểu Bloomberg: 1 dòng cốt lõi + số liệu + kiểm chứng'
+                      : 'Executive Scan Mode: rapid headline, takeaway & figure wire'
+                  }
+                  className={`hidden sm:inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    scanMode === 'scan'
+                      ? 'border-[#141210] dark:border-stone-100 bg-[#141210] dark:bg-stone-100 text-white dark:text-stone-950 font-semibold'
+                      : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-stone-700 dark:text-stone-200 hover:border-[#B91C1C]/45'
+                  }`}
+                >
+                  <Zap className={`w-3.5 h-3.5 ${scanMode === 'scan' ? 'text-amber-400 dark:text-[#B91C1C]' : 'text-[#B91C1C] dark:text-[#F87171]'}`} />
+                  <span>{lang === 'vi' ? 'Đọc nhanh' : 'Scan'}</span>
+                </button>
+              )}
             </div>
 
             {/* COMPACT MOBILE ACTION BAR (4 crisp equal slots, zero horizontal clutter) */}
@@ -2162,6 +2358,40 @@ export default function App() {
                     >
                       <Scale className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
                       <span>{lang === 'vi' ? 'So sánh đa góc nhìn' : 'Multi-Source Compare'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
+                        setShowDigestModal(true);
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Sun className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                        <span>{lang === 'vi' ? 'Bản tin 7h & 21h' : 'Daily Digest 7/21'}</span>
+                      </span>
+                      <span className={`font-mono text-[10px] ${digestSettings.enabled ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-stone-400'}`}>
+                        {digestSettings.enabled ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDesktopToolsMenu(false);
+                        setShowMarketAlertsModal(true);
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <BellRing className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                        <span>{lang === 'vi' ? 'Cảnh báo giá / AQI' : 'Threshold Alerts'}</span>
+                      </span>
+                      <span className={`font-mono text-[10px] tabular-nums ${activeThresholdHits.length > 0 ? 'font-bold text-[#B91C1C] dark:text-[#F87171]' : 'text-stone-500'}`}>
+                        {activeThresholdHits.length > 0 ? activeThresholdHits.length : marketAlertRules.length}
+                      </span>
                     </button>
 
                     <button
@@ -2337,6 +2567,22 @@ export default function App() {
                     >
                       <MapPin className={`w-3 h-3 ${localOnly ? 'text-white' : 'text-[#B91C1C] dark:text-[#F87171]'}`} />
                       <span>{VN_LOCAL_REGIONS[selectedCityId]?.nameVi || 'TP.HCM'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleToggleDedup}
+                      className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                        dedupEnabled
+                          ? 'border-emerald-700/40 bg-emerald-50 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-400'
+                          : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-600 dark:text-stone-300'
+                      }`}
+                    >
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>
+                        {lang === 'vi'
+                          ? `Gộp tin trùng${hiddenDuplicateCount > 0 ? ` (${hiddenDuplicateCount})` : ''}`
+                          : `Dedupe${hiddenDuplicateCount > 0 ? ` (${hiddenDuplicateCount})` : ''}`}
+                      </span>
                     </button>
                     <span className="text-[11px] font-semibold text-stone-500 dark:text-stone-400 shrink-0 mr-1">
                       {lang === 'vi' ? 'Nguồn báo:' : 'Press:'}
@@ -2676,6 +2922,18 @@ export default function App() {
                   {lang === 'vi' ? 'Xem tất cả tin mới' : 'Reset filters'}
                 </button>
               </div>
+            ) : scanMode === 'scan' ? (
+              <ExecutiveScanView
+                groups={dedupedGroups}
+                lang={lang}
+                bookmarkedIds={bookmarkedIdSet}
+                onOpenArticle={handleOpenArticle}
+                onToggleBookmark={handleToggleBookmark}
+                onSelectCategory={(cat) => {
+                  setScanMode('broadsheet');
+                  handleSelectCategoryNav(cat);
+                }}
+              />
             ) : (
               <>
                 {/* TIER 1: DOMINANT LEAD STORY (Immediately above the fold!) */}
@@ -2727,6 +2985,28 @@ export default function App() {
                           <span>{leadStory.sourceName}</span>
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">{formatRelativeTime(leadStory.publishedAt, lang)}</span>
+                          {(() => {
+                            const v = verificationByArticleId.get(leadStory.id);
+                            if (!v || v.count < 2) return null;
+                            return (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span
+                                  title={v.sources.join(', ')}
+                                  className={`inline-flex items-center gap-1 font-medium tabular-nums ${
+                                    v.level === 'verified'
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-stone-600 dark:text-stone-300'
+                                  }`}
+                                >
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  {lang === 'vi'
+                                    ? `Kiểm chứng ${v.count} nguồn`
+                                    : `${v.count} sources`}
+                                </span>
+                              </>
+                            );
+                          })()}
                         </div>
 
                         <a
@@ -3054,6 +3334,26 @@ export default function App() {
                                 </span>
                                 <span aria-hidden="true">·</span>
                                 <span className="tabular-nums">{formatRelativeTime(art.publishedAt, lang)}</span>
+                                {(() => {
+                                  const v = verificationByArticleId.get(art.id);
+                                  if (!v || v.count < 2) return null;
+                                  return (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span
+                                        title={v.sources.join(', ')}
+                                        className={`inline-flex items-center gap-0.5 font-medium tabular-nums ${
+                                          v.level === 'verified'
+                                            ? 'text-emerald-700 dark:text-emerald-400'
+                                            : 'text-stone-600 dark:text-stone-300'
+                                        }`}
+                                      >
+                                        <ShieldCheck className="w-3 h-3" />
+                                        {lang === 'vi' ? `${v.count} nguồn` : `${v.count} src`}
+                                      </span>
+                                    </>
+                                  );
+                                })()}
                                 {art.origin === 'cms' && (
                                   <>
                                     <span aria-hidden="true">·</span>
@@ -3496,6 +3796,33 @@ export default function App() {
             }}
           />
         )}
+
+        {showDigestModal && (
+          <DailyDigestModal
+            open={showDigestModal}
+            onClose={() => setShowDigestModal(false)}
+            lang={lang}
+            articles={mergedArticles}
+            prefs={myFeedPrefs}
+            utilities={liveUtilitiesData}
+            settings={digestSettings}
+            onChangeSettings={handleUpdateDigestSettings}
+            onSendTestDigest={dispatchDigestNotification}
+            onOpenArticle={handleOpenArticle}
+          />
+        )}
+
+        {showMarketAlertsModal && (
+          <MarketAlertsModal
+            open={showMarketAlertsModal}
+            onClose={() => setShowMarketAlertsModal(false)}
+            lang={lang}
+            utilities={liveUtilitiesData}
+            rules={marketAlertRules}
+            triggeredHits={activeThresholdHits}
+            onChangeRules={handleUpdateMarketAlertRules}
+          />
+        )}
       </Suspense>
 
       {/* Mobile AI & Newsroom Utilities Bottom Sheet (keeps main Mobile feed ultra-compact) */}
@@ -3549,6 +3876,50 @@ export default function App() {
               >
                 <RefreshCw className={`w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171] ${syncingFeed ? 'animate-spin' : ''}`} />
                 <span>{lang === 'vi' ? 'Cập nhật tin' : 'Refresh Feed'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  setScanMode((m) => (m === 'scan' ? 'broadsheet' : 'scan'));
+                }}
+                className={`flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border text-xs font-medium ${
+                  scanMode === 'scan'
+                    ? 'border-[#141210] dark:border-stone-100 bg-[#141210] dark:bg-stone-100 text-white dark:text-stone-950 font-semibold'
+                    : 'border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-stone-800 dark:text-stone-100'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>{lang === 'vi' ? 'Đọc nhanh' : 'Scan Mode'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  setShowDigestModal(true);
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100"
+              >
+                <Sun className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>{lang === 'vi' ? 'Bản tin 7h/21h' : 'Daily Digest'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileToolsSheet(false);
+                  setShowMarketAlertsModal(true);
+                }}
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-100"
+              >
+                <BellRing className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span>
+                  {lang === 'vi'
+                    ? `Cảnh báo giá${activeThresholdHits.length > 0 ? ` (${activeThresholdHits.length})` : ''}`
+                    : `Alerts${activeThresholdHits.length > 0 ? ` (${activeThresholdHits.length})` : ''}`}
+                </span>
               </button>
 
               <button

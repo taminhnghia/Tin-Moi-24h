@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
+  BellRing,
   Calculator,
   Cloud,
   CloudRain,
@@ -48,6 +49,9 @@ interface DailyUtilitiesBarProps {
   onCityChange?: (nextCity: string) => void;
   externalOpenTab?: HubTab | null;
   onExternalHubClosed?: () => void;
+  onDataLoaded?: (payload: DailyUtilitiesPayload) => void;
+  onOpenMarketAlerts?: () => void;
+  alertHitCount?: number;
 }
 
 export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
@@ -58,6 +62,9 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
   onCityChange,
   externalOpenTab,
   onExternalHubClosed,
+  onDataLoaded,
+  onOpenMarketAlerts,
+  alertHitCount = 0,
 }) => {
   const [internalCityId, setInternalCityId] = useState<string>(() => {
     try {
@@ -89,7 +96,10 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
         const ct = res.headers.get('content-type') || '';
         if (!res.ok || !ct.includes('application/json')) return;
         const json = (await res.json()) as DailyUtilitiesPayload;
-        if (active) setData(json);
+        if (active) {
+          setData(json);
+          onDataLoaded?.(json);
+        }
       } catch {
         // Keep clean calendar + briefing strip when offline
       }
@@ -98,7 +108,7 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
     return () => {
       active = false;
     };
-  }, [cityId]);
+  }, [cityId, onDataLoaded]);
 
   const handleCityChange = (nextCity: string) => {
     setInternalCityId(nextCity);
@@ -277,19 +287,44 @@ export const DailyUtilitiesBar: React.FC<DailyUtilitiesBarProps> = ({
           </button>
         </div>
 
-        {/* Right: 60-Second Daily Briefing */}
-        {briefingCount > 0 && (
-          <button
-            type="button"
-            onClick={onOpenBriefing}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:text-[#991B1B] dark:hover:text-red-300 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Headphones className="w-3.5 h-3.5" />
-            <span>
-              {lang === 'vi' ? `Bản tin 60s (${briefingCount})` : `60s (${briefingCount})`}
-            </span>
-          </button>
-        )}
+        {/* Right: Threshold Alerts + 60-Second Daily Briefing */}
+        <div className="inline-flex items-center gap-2.5 shrink-0">
+          {onOpenMarketAlerts && (
+            <button
+              type="button"
+              onClick={onOpenMarketAlerts}
+              title={
+                lang === 'vi'
+                  ? 'Cảnh báo giá Vàng, Xăng, Tỷ giá, AQI & VN-Index'
+                  : 'Threshold alerts for Gold, Fuel, FX, AQI & VN-Index'
+              }
+              className={`inline-flex items-center gap-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                alertHitCount > 0
+                  ? 'text-[#B91C1C] dark:text-[#F87171] font-semibold'
+                  : 'text-stone-600 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171]'
+              }`}
+            >
+              <BellRing className="w-3.5 h-3.5" />
+              {alertHitCount > 0 ? (
+                <span className="font-mono tabular-nums">{alertHitCount}</span>
+              ) : (
+                <span className="hidden lg:inline">{lang === 'vi' ? 'Cảnh báo' : 'Alerts'}</span>
+              )}
+            </button>
+          )}
+          {briefingCount > 0 && (
+            <button
+              type="button"
+              onClick={onOpenBriefing}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:text-[#991B1B] dark:hover:text-red-300 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'vi' ? `Bản tin 60s (${briefingCount})` : `60s (${briefingCount})`}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
 
       {showDetailModal && (
