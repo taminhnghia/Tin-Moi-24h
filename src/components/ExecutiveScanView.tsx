@@ -9,6 +9,7 @@ import {
 import { CATEGORIES, CategoryId, Lang, NewsArticle } from '../types';
 import { formatRelativeTime } from '../lib/i18n';
 import { buildArticleSeoPath } from '../lib/seo';
+import { AutoAiBadgeIcon } from './AutoAiBadgeIcon';
 import {
   buildExecutiveTakeaway,
   DedupedArticleGroup,
@@ -119,6 +120,7 @@ export const ExecutiveScanView: React.FC<ExecutiveScanViewProps> = ({
                     }}
                     className="block mt-0.5 font-serif text-[15px] font-semibold leading-snug text-[#141210] dark:text-[#F6F4EF] hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
                   >
+                    <AutoAiBadgeIcon article={art} lang={lang} />
                     {title}
                   </a>
                   {takeaway && (

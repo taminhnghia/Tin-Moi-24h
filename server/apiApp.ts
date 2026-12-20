@@ -441,6 +441,9 @@ const ALLOWED_RSS_HOSTS = new Set([
   'plo.vn',
   'soha.vn',
   'autopro.com.vn',
+  'giaoducthoidai.vn',
+  'giaoduc.net.vn',
+  'anninhthudo.vn',
 ]);
 
 export const VALID_CATEGORIES = [
@@ -763,7 +766,7 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     strictCategory: true,
   },
 
-  // 9. Pháp luật
+  // 9. Pháp luật (Expanded specialized & major press sources)
   {
     id: 'tuoitre-phapluat',
     name: 'Tuổi Trẻ',
@@ -788,8 +791,80 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     defaultCategory: 'phap-luat',
     strictCategory: true,
   },
+  {
+    id: 'vnexpress-phapluat',
+    name: 'VnExpress',
+    domain: 'vnexpress.net',
+    rssUrl: 'https://vnexpress.net/rss/phap-luat.rss',
+    defaultCategory: 'phap-luat',
+    strictCategory: true,
+  },
+  {
+    id: 'vietnamnet-phapluat',
+    name: 'VietnamNet',
+    domain: 'vietnamnet.vn',
+    rssUrl: 'https://vietnamnet.vn/rss/phap-luat.rss',
+    defaultCategory: 'phap-luat',
+    strictCategory: true,
+  },
+  {
+    id: 'thanhnien-phapluat',
+    name: 'Thanh Niên',
+    domain: 'thanhnien.vn',
+    rssUrl: 'https://thanhnien.vn/rss/thoi-su/phap-luat.rss',
+    defaultCategory: 'phap-luat',
+    strictCategory: true,
+  },
+  {
+    id: 'anninhthudo-phapluat',
+    name: 'An Ninh Thủ Đô',
+    domain: 'anninhthudo.vn',
+    rssUrl: 'https://www.anninhthudo.vn/rss/phap-luat-88.rss',
+    defaultCategory: 'phap-luat',
+    strictCategory: true,
+  },
+  {
+    id: 'tienphong-phapluat',
+    name: 'Tiền Phong',
+    domain: 'tienphong.vn',
+    rssUrl: 'https://tienphong.vn/rss/phap-luat-12.rss',
+    defaultCategory: 'phap-luat',
+    strictCategory: true,
+  },
+  {
+    id: 'sggp-phapluat',
+    name: 'Sài Gòn Giải Phóng',
+    domain: 'sggp.org.vn',
+    rssUrl: 'https://www.sggp.org.vn/rss/phapluat-119.rss',
+    defaultCategory: 'phap-luat',
+    strictCategory: true,
+  },
+  {
+    id: 'vtcnews-phapluat',
+    name: 'VTC News',
+    domain: 'vtcnews.vn',
+    rssUrl: 'https://vtcnews.vn/rss/phap-luat.rss',
+    defaultCategory: 'phap-luat',
+    strictCategory: true,
+  },
 
-  // 10. Giáo dục
+  // 10. Giáo dục (Expanded specialized Ministry & education press)
+  {
+    id: 'giaoducthoidai-home',
+    name: 'Giáo dục & Thời đại',
+    domain: 'giaoducthoidai.vn',
+    rssUrl: 'https://giaoducthoidai.vn/rss/home.rss',
+    defaultCategory: 'giao-duc',
+    strictCategory: true,
+  },
+  {
+    id: 'giaoducnet-home',
+    name: 'Giáo dục Việt Nam',
+    domain: 'giaoduc.net.vn',
+    rssUrl: 'https://giaoduc.net.vn/rss/home.rss',
+    defaultCategory: 'giao-duc',
+    strictCategory: true,
+  },
   {
     id: 'tuoitre-giaoduc',
     name: 'Tuổi Trẻ',
@@ -814,13 +889,61 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     defaultCategory: 'giao-duc',
     strictCategory: true,
   },
+  {
+    id: 'vnexpress-giaoduc',
+    name: 'VnExpress',
+    domain: 'vnexpress.net',
+    rssUrl: 'https://vnexpress.net/rss/giao-duc.rss',
+    defaultCategory: 'giao-duc',
+    strictCategory: true,
+  },
+  {
+    id: 'thanhnien-giaoduc',
+    name: 'Thanh Niên',
+    domain: 'thanhnien.vn',
+    rssUrl: 'https://thanhnien.vn/rss/giao-duc.rss',
+    defaultCategory: 'giao-duc',
+    strictCategory: true,
+  },
+  {
+    id: 'tienphong-giaoduc',
+    name: 'Tiền Phong',
+    domain: 'tienphong.vn',
+    rssUrl: 'https://tienphong.vn/rss/giao-duc-71.rss',
+    defaultCategory: 'giao-duc',
+    strictCategory: true,
+  },
+  {
+    id: 'nld-giaoduc',
+    name: 'Người Lao Động',
+    domain: 'nld.com.vn',
+    rssUrl: 'https://nld.com.vn/rss/giao-duc-khoa-hoc.rss',
+    defaultCategory: 'giao-duc',
+    strictCategory: true,
+  },
 
-  // 11. Sức khỏe · Y tế
+  // 11. Sức khỏe · Y tế (Expanded specialized medical & Ministry of Health feeds)
   {
     id: 'suckhoedoisong-home',
     name: 'Sức khỏe & Đời sống',
     domain: 'suckhoedoisong.vn',
     rssUrl: 'https://suckhoedoisong.vn/rss/home.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+  {
+    id: 'suckhoedoisong-dinhduong',
+    name: 'SK&ĐS · Dinh dưỡng',
+    domain: 'suckhoedoisong.vn',
+    rssUrl: 'https://suckhoedoisong.vn/rss/dinh-duong.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+  {
+    id: 'suckhoedoisong-yhct',
+    name: 'SK&ĐS · Y học cổ truyền',
+    domain: 'suckhoedoisong.vn',
+    rssUrl: 'https://suckhoedoisong.vn/rss/y-hoc-co-truyen.rss',
     defaultCategory: 'suc-khoe',
     strictCategory: true,
   },
@@ -837,6 +960,46 @@ const DEFAULT_VN_FEEDS: DefaultFeedConfig[] = [
     name: 'Tuổi Trẻ',
     domain: 'tuoitre.vn',
     rssUrl: 'https://tuoitre.vn/rss/suc-khoe.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+  {
+    id: 'vnexpress-suckhoe',
+    name: 'VnExpress',
+    domain: 'vnexpress.net',
+    rssUrl: 'https://vnexpress.net/rss/suc-khoe.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+  {
+    id: 'vietnamnet-suckhoe',
+    name: 'VietnamNet',
+    domain: 'vietnamnet.vn',
+    rssUrl: 'https://vietnamnet.vn/rss/suc-khoe.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+  {
+    id: 'thanhnien-suckhoe',
+    name: 'Thanh Niên',
+    domain: 'thanhnien.vn',
+    rssUrl: 'https://thanhnien.vn/rss/suc-khoe.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+  {
+    id: 'tienphong-suckhoe',
+    name: 'Tiền Phong',
+    domain: 'tienphong.vn',
+    rssUrl: 'https://tienphong.vn/rss/suc-khoe-210.rss',
+    defaultCategory: 'suc-khoe',
+    strictCategory: true,
+  },
+  {
+    id: 'nld-suckhoe',
+    name: 'Người Lao Động',
+    domain: 'nld.com.vn',
+    rssUrl: 'https://nld.com.vn/rss/suc-khoe.rss',
     defaultCategory: 'suc-khoe',
     strictCategory: true,
   },
@@ -1074,22 +1237,35 @@ function resolveAndValidateArticleImage(rawUrl: string | undefined, baseUrl: str
 }
 
 function getServerImageDedupeStem(rawUrl: string): { exact: string; alphaSlug: string } {
+  let candidate = String(rawUrl || '').trim();
+  if (candidate.includes('/api/news/image-proxy?')) {
+    try {
+      const p = new URL(candidate, 'http://localhost');
+      const unwrapped = p.searchParams.get('url');
+      if (unwrapped) candidate = unwrapped;
+    } catch {
+      // keep candidate
+    }
+  }
   try {
-    const u = new URL(rawUrl);
-    let filename = (u.pathname.split('/').pop() || u.pathname).toLowerCase();
-    filename = filename.replace(/\.(?:jpe?g|png|webp|avif)$/i, '');
+    const u = new URL(candidate);
+    let filename = decodeURIComponent(u.pathname.split('/').pop() || u.pathname).toLowerCase();
+    filename = filename.replace(/(?:\.(?:jpe?g|png|webp|avif|gif))+$/i, '');
+    filename = filename.replace(/^(?:crop|thumb|og|fb|share|social|cover|avt|avatar|wm\d*|resized?|scaled)[-_]+/i, '');
     filename = filename.replace(/-\d+-\d+-\d+-\d+-crop(?:-\d+)?$/i, '');
-    filename = filename.replace(/-(?:crop|cropped|edited|thumb|resize|copy)(?:-\d+)*$/i, '');
+    filename = filename.replace(/-(?:crop|cropped|edited|thumb|resize|resized|copy|full|large|medium|small|hd|orig|original)(?:-\d+)*$/i, '');
+    filename = filename.replace(/[-_](?:\d{2,4}x\d{2,4}|w\d{2,4}|h\d{2,4}|size\d+|thumb\d*)(?:[-_].*)?$/i, '');
     filename = filename.replace(/-\d{9,13}-\d{2,6}-\d{9,13}$/i, '');
     filename = filename.replace(/-\d{10,}$/i, '');
     filename = filename.replace(/-(?:cropped|edited|crop)$/i, '');
     const alphaSlug = filename
       .replace(/\d{6,}/g, '')
+      .replace(/[-_]\d{1,3}$/g, '')
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '');
     return { exact: filename, alphaSlug };
   } catch {
-    const clean = String(rawUrl || '').toLowerCase().split('?')[0];
+    const clean = candidate.toLowerCase().split('?')[0];
     return { exact: clean, alphaSlug: clean };
   }
 }
@@ -1101,11 +1277,13 @@ function areDuplicateServerImages(urlA: string, urlB: string): boolean {
   const b = getServerImageDedupeStem(urlB);
   if (!a.exact || !b.exact) return false;
   if (a.exact === b.exact) return true;
-  if (a.exact.length >= 14 && b.exact.length >= 14) {
-    if (a.exact.startsWith(b.exact) || b.exact.startsWith(a.exact)) return true;
+  const shorterExact = a.exact.length <= b.exact.length ? a.exact : b.exact;
+  const longerExact = a.exact.length > b.exact.length ? a.exact : b.exact;
+  if (shorterExact.length >= 14 && longerExact.includes(shorterExact)) {
+    return true;
   }
   const genericStem = /^(?:avatar|photo|image|img|pic|picture|screenshot|anh|hinh|file|download)(?:-\d+)?$/i;
-  if (a.alphaSlug.length >= 12 && a.alphaSlug === b.alphaSlug && !genericStem.test(a.alphaSlug)) {
+  if (a.alphaSlug.length >= 10 && a.alphaSlug === b.alphaSlug && !genericStem.test(a.alphaSlug)) {
     return true;
   }
   return false;
@@ -1419,12 +1597,19 @@ async function extractFullVietnameseArticle(
     ogImage = remainingImages[0].url;
     remainingImages = remainingImages.slice(1);
   }
-  // Final guard: guarantee zero duplicate photos against cover AND across inline images
+  // Final guard: guarantee zero duplicate photos against cover, across inline images, AND by duplicate caption
   const uniqueInline: ExtractedArticleImage[] = [];
   const finalSeen: string[] = ogImage ? [ogImage] : [];
+  const seenCaptions = new Set<string>();
   for (const img of remainingImages) {
     if (uniqueInline.length >= 4) break;
     if (finalSeen.some((existing) => areDuplicateServerImages(existing, img.url))) continue;
+    const normCap = (img.caption || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]+/gi, ' ')
+      .trim();
+    if (normCap.length >= 20 && seenCaptions.has(normCap)) continue;
+    if (normCap.length >= 20) seenCaptions.add(normCap);
     finalSeen.push(img.url);
     uniqueInline.push(img);
   }
@@ -1740,9 +1925,9 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
   collected.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
 
   // Category-balanced editorial assembly: guarantee every one of the 12 categories has fresh,
-  // photo-rich coverage (up to 10 guaranteed per category), then fill up to 168 total by recency!
-  const MAX_TOTAL_ARTICLES = 168;
-  const MIN_PER_CATEGORY = 10;
+  // photo-rich coverage (up to 14 guaranteed per category), then fill up to 216 total by recency!
+  const MAX_TOTAL_ARTICLES = 216;
+  const MIN_PER_CATEGORY = 14;
   const selectedIds = new Set<string>();
   const balanced: AggregatedArticle[] = [];
 
@@ -4091,6 +4276,452 @@ ${rssItems}
   router.get('/rss.xml', (req, res) => {
     void handleRssXml(req, res);
   });
+
+  // Auto-Editorial Synthesis: rewrite 1-3 daily articles per category grounded in live RSS feeds
+  const VALID_EDITORIAL_CATS = new Set([
+    'thoi-su', 'the-gioi', 'kinh-doanh', 'bat-dong-san', 'cong-nghe', 'xe',
+    'the-thao', 'giai-tri', 'phap-luat', 'giao-duc', 'suc-khoe', 'du-lich',
+  ]);
+  const EDITORIAL_FOLD = (s: string) =>
+    s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+
+  router.post('/cms/auto-editorial', async (req, res) => {
+    try {
+      const category = String(req.body?.category || 'thoi-su').trim();
+      if (!VALID_EDITORIAL_CATS.has(category)) {
+        return res.status(400).json({ error: 'Chuyên mục không hợp lệ.' });
+      }
+      const requestedCount = Math.max(1, Math.min(3, Math.floor(Number(req.body?.count) || 2)));
+      const existingTitles: string[] = Array.isArray(req.body?.existingTitles)
+        ? req.body.existingTitles.map((t: unknown) => EDITORIAL_FOLD(String(t || ''))).filter(Boolean).slice(0, 120)
+        : [];
+
+      const feedData = await fetchLiveVietnameseFeeds();
+      const pool = (feedData.articles || [])
+        .filter((a) => a.category === category && a.titleVi && a.summaryVi)
+        .filter((a) => {
+          const folded = EDITORIAL_FOLD(a.titleVi);
+          if (!folded) return false;
+          return !existingTitles.some((ex) => ex && (ex.includes(folded.slice(0, 28)) || folded.includes(ex.slice(0, 28))));
+        })
+        .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+
+      if (pool.length === 0) {
+        return res.json({
+          category,
+          articles: [],
+          engine: 'none',
+          message: 'Không còn nguồn RSS mới chưa được biên tập trong chuyên mục này.',
+        });
+      }
+
+      // Build up to requestedCount source bundles (pair a corroborating outlet when tokens overlap)
+      const usedIds = new Set<string>();
+      const bundles: AggregatedArticle[][] = [];
+      for (const seed of pool) {
+        if (bundles.length >= requestedCount) break;
+        if (usedIds.has(seed.id)) continue;
+        usedIds.add(seed.id);
+        const seedTokens = new Set(EDITORIAL_FOLD(seed.titleVi).split(' ').filter((w) => w.length >= 4));
+        const group: AggregatedArticle[] = [seed];
+        for (const cand of pool) {
+          if (group.length >= 2 || usedIds.has(cand.id) || cand.sourceName === seed.sourceName) continue;
+          const candTokens = EDITORIAL_FOLD(cand.titleVi).split(' ').filter((w) => w.length >= 4);
+          let overlap = 0;
+          for (const tok of candTokens) if (seedTokens.has(tok)) overlap += 1;
+          if (overlap >= 3) {
+            usedIds.add(cand.id);
+            group.push(cand);
+          }
+        }
+        bundles.push(group);
+      }
+
+      const drafted: {
+        titleVi: string;
+        titleEn: string;
+        summaryVi: string;
+        summaryEn: string;
+        contentVi: string;
+        contentEn: string;
+        category: string;
+        sourceName: string;
+        sourceUrl: string;
+        imageUrl: string;
+        tags: string[];
+        publishedAt: string;
+        originalSources: { name: string; url: string }[];
+      }[] = [];
+
+      let usedEngine = 'gemini-free';
+
+      for (const bundle of bundles) {
+        const primary = bundle[0];
+        const sourceNames = Array.from(new Set(bundle.map((b) => b.sourceName).filter(Boolean)));
+        const sourceLabel = `TH: ${sourceNames.join(', ')}`.slice(0, 80);
+        const citationLines = bundle.map((b) => `${b.sourceName} (${b.sourceUrl})`).join('; ');
+        const sourcePayload = bundle.map((b) => ({
+          sourceName: b.sourceName,
+          sourceUrl: b.sourceUrl,
+          titleVi: b.titleVi,
+          summaryVi: b.summaryVi,
+          publishedAt: b.publishedAt,
+        }));
+
+        const sysPrompt = `Bạn là Trưởng ban biên tập báo điện tử TinMới24 tại Việt Nam. Hãy BIÊN TẬP LẠI (viết mới hoàn toàn bằng văn phong báo chí trung lập, súc tích, chuẩn mực, không sao chép nguyên văn) một bài báo hoàn chỉnh dựa trên nguồn tin thực tế được cung cấp. Giữ chính xác mọi số liệu, tên riêng, địa danh, ngày tháng có trong nguồn. KHÔNG bịa đặt thêm chi tiết ngoài nguồn.
+Trả về JSON thuần theo mẫu:
+{
+  "titleVi": "Tiêu đề mới hấp dẫn, chuẩn báo chí (60-110 ký tự)",
+  "titleEn": "Accurate concise English headline (max 120 chars)",
+  "summaryVi": "Đoạn sapo cô đọng 1-2 câu (max 280 ký tự)",
+  "summaryEn": "1-2 sentence English lead (max 280 chars)",
+  "contentVi": "3-4 đoạn nội dung hoàn chỉnh, cách nhau bằng \\n\\n, mạch lạc và khách quan",
+  "contentEn": "2-3 concise English summary paragraphs separated by \\n\\n",
+  "tags": ["tối đa 4 thẻ tiếng Việt ngắn gọn"]
+}`;
+
+        let parsed: Record<string, unknown> | null = null;
+        if (process.env.GEMINI_API_KEY) {
+          try {
+            const aiRes = await getAiClient().interactions.create({
+              model: 'gemini-3.5-flash-lite',
+              system_instruction: sysPrompt,
+              input: JSON.stringify(sourcePayload),
+              generation_config: { thinking_level: 'low' },
+              response_format: { type: 'text', mime_type: 'application/json' },
+              store: false,
+            });
+            parsed = parseJsonSafe<Record<string, unknown>>(aiRes?.output_text);
+            usedEngine = 'gemini-free';
+          } catch (aiErr) {
+            console.warn('Auto-editorial Gemini fallback:', aiErr instanceof Error ? aiErr.message : aiErr);
+          }
+        }
+
+        if (!parsed) {
+          const freeLlm = await callFreeLlmJson<Record<string, unknown>>(sysPrompt, JSON.stringify(sourcePayload));
+          if (freeLlm?.data) {
+            parsed = freeLlm.data;
+            usedEngine = freeLlm.engine;
+          }
+        }
+
+        if (!parsed || typeof parsed.titleVi !== 'string' || typeof parsed.contentVi !== 'string') {
+          continue;
+        }
+
+        const rawTags = Array.isArray(parsed.tags)
+          ? parsed.tags.map((t) => String(t || '').trim().slice(0, 38)).filter(Boolean)
+          : [];
+        const safeTags = Array.from(new Set(['Biên tập AI', ...rawTags])).slice(0, 6);
+
+        const bodyVi = `${String(parsed.contentVi).trim()}\n\nNguồn tổng hợp & biên tập lại: ${citationLines}.`;
+        const bodyEn = `${String(parsed.contentEn || parsed.summaryEn || '').trim()}\n\nSynthesized & edited from: ${citationLines}.`;
+
+        drafted.push({
+          titleVi: String(parsed.titleVi).trim().slice(0, 240),
+          titleEn: String(parsed.titleEn || '').trim().slice(0, 240),
+          summaryVi: String(parsed.summaryVi || primary.summaryVi).trim().slice(0, 1200),
+          summaryEn: String(parsed.summaryEn || '').trim().slice(0, 1200),
+          contentVi: bodyVi.slice(0, 30000),
+          contentEn: bodyEn.slice(0, 30000),
+          category,
+          sourceName: sourceLabel,
+          sourceUrl: String(primary.sourceUrl || '').slice(0, 600),
+          imageUrl: String(primary.imageUrl || '').slice(0, 600),
+          tags: safeTags,
+          publishedAt: primary.publishedAt || new Date().toISOString(),
+          originalSources: bundle.map((b) => ({ name: b.sourceName, url: b.sourceUrl })),
+        });
+      }
+
+      if (drafted.length === 0) {
+        return res.status(502).json({
+          error: 'Không thể biên tập tự động lúc này (kiểm tra GEMINI_API_KEY hoặc thử lại sau).',
+        });
+      }
+
+      return res.json({
+        category,
+        articles: drafted,
+        engine: usedEngine,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Lỗi máy chủ khi biên tập tự động.',
+      });
+    }
+  });
+
+  // Dynamic Broadsheet Editorial Cover SVG (free, instant, crisp 1200x675, URL <= 580 chars for Firestore)
+  const COVER_CAT_LABELS: Record<string, { label: string; accent: string }> = {
+    'thoi-su': { label: 'THỜI SỰ', accent: '#B91C1C' },
+    'the-gioi': { label: 'THẾ GIỚI', accent: '#047857' },
+    'kinh-doanh': { label: 'KINH DOANH', accent: '#B45309' },
+    'bat-dong-san': { label: 'BẤT ĐỘNG SẢN', accent: '#A16207' },
+    'cong-nghe': { label: 'CÔNG NGHỆ & AI', accent: '#1D4ED8' },
+    xe: { label: 'XE & GIAO THÔNG', accent: '#334155' },
+    'the-thao': { label: 'THỂ THAO', accent: '#C2410C' },
+    'giai-tri': { label: 'GIẢI TRÍ', accent: '#BE123C' },
+    'phap-luat': { label: 'PHÁP LUẬT', accent: '#44403C' },
+    'giao-duc': { label: 'GIÁO DỤC', accent: '#4338CA' },
+    'suc-khoe': { label: 'SỨC KHỎE', accent: '#0F766E' },
+    'du-lich': { label: 'DU LỊCH & ĐỜI SỐNG', accent: '#0E7490' },
+  };
+  const escSvg = (str: string) =>
+    str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  const wrapSvgLines = (text: string, maxChars = 30, maxLines = 3): string[] => {
+    const words = text.trim().split(/\s+/).filter(Boolean);
+    const lines: string[] = [];
+    let cur = '';
+    for (const w of words) {
+      if ((cur ? `${cur} ${w}` : w).length <= maxChars) {
+        cur = cur ? `${cur} ${w}` : w;
+      } else {
+        if (cur) lines.push(cur);
+        cur = w;
+        if (lines.length >= maxLines - 1) break;
+      }
+    }
+    if (cur && lines.length < maxLines) lines.push(cur);
+    return lines;
+  };
+
+  router.get('/cms/cover.svg', (req, res) => {
+    const title = String(req.query.title || 'TinMới24 · Bản tin tổng hợp').slice(0, 120);
+    const catKey = String(req.query.cat || 'thoi-su');
+    const src = String(req.query.src || 'TinMới24').slice(0, 50);
+    const meta = COVER_CAT_LABELS[catKey] || COVER_CAT_LABELS['thoi-su'];
+    const lines = wrapSvgLines(title, 28, 3);
+    const dateStr = new Date().toLocaleDateString('vi-VN', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141210"/>
+      <stop offset="100%" stop-color="#27211C"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="85%" cy="18%" r="55%">
+      <stop offset="0%" stop-color="${meta.accent}" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="${meta.accent}" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="675" fill="url(#bg)"/>
+  <rect width="1200" height="675" fill="url(#glow)"/>
+  <line x1="72" y1="112" x2="1128" y2="112" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.5"/>
+  <rect x="72" y="72" width="10" height="22" fill="${meta.accent}"/>
+  <text x="96" y="90" fill="#F6F4EF" font-family="system-ui,-apple-system,sans-serif" font-size="22" font-weight="700" letter-spacing="3">${escSvg(meta.label)}</text>
+  <text x="1128" y="90" text-anchor="end" fill="#A8A29E" font-family="ui-monospace,monospace" font-size="20">${escSvg(dateStr)}</text>
+  ${lines
+    .map(
+      (ln, idx) =>
+        `<text x="72" y="${250 + idx * 78}" fill="#FAFAF9" font-family="Georgia,'Times New Roman',serif" font-size="60" font-weight="700">${escSvg(ln)}</text>`
+    )
+    .join('\n  ')}
+  <line x1="72" y1="548" x2="1128" y2="548" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.5"/>
+  <text x="72" y="598" fill="#E7E5E4" font-family="Georgia,serif" font-size="28" font-weight="700">TinMới<tspan fill="${meta.accent}">24</tspan></text>
+  <text x="1128" y="596" text-anchor="end" fill="#A8A29E" font-family="system-ui,-apple-system,sans-serif" font-size="22">${escSvg(src)}</text>
+</svg>`;
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(svg);
+  });
+
+  // SEO A/B Headline Suggestions for CMS Editor
+  router.post('/cms/seo-titles', async (req, res) => {
+    try {
+      const titleVi = String(req.body?.titleVi || '').trim().slice(0, 220);
+      const summaryVi = String(req.body?.summaryVi || '').trim().slice(0, 500);
+      if (!titleVi) {
+        return res.status(400).json({ error: 'Vui lòng nhập tiêu đề gốc trước.' });
+      }
+
+      const sysPrompt = `Bạn là biên tập viên SEO báo điện tử Việt Nam. Dựa vào tiêu đề & sapo, hãy đề xuất đúng 3 phương án tiêu đề A/B hấp dẫn, chuẩn báo chí (không giật tít sai sự thật, 55-92 ký tự). Trả về JSON thuần {"titles":["tiêu đề 1","tiêu đề 2","tiêu đề 3"]}.`;
+      const inputStr = JSON.stringify({ titleVi, summaryVi });
+
+      if (process.env.GEMINI_API_KEY) {
+        try {
+          const aiRes = await getAiClient().interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            system_instruction: sysPrompt,
+            input: inputStr,
+            generation_config: { thinking_level: 'minimal' },
+            response_format: { type: 'text', mime_type: 'application/json' },
+            store: false,
+          });
+          const parsed = parseJsonSafe<{ titles?: unknown[] }>(aiRes?.output_text);
+          if (parsed && Array.isArray(parsed.titles) && parsed.titles.length >= 2) {
+            return res.json({
+              titles: parsed.titles.map((t) => String(t).trim()).filter(Boolean).slice(0, 3),
+              engine: 'gemini-free',
+            });
+          }
+        } catch {
+          // fall through
+        }
+      }
+
+      const cleanBase = titleVi.replace(/[.!?]+$/, '').trim();
+      return res.json({
+        titles: [
+          `Toàn cảnh: ${cleanBase}`.slice(0, 96),
+          `${cleanBase} — Những điểm cần chú ý`.slice(0, 96),
+          `Cập nhật mới nhất: ${cleanBase}`.slice(0, 96),
+        ],
+        engine: 'newsroom-rule',
+      });
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Lỗi gợi ý tiêu đề.' });
+    }
+  });
+
+  // Live Editorial Pin Updates under Breaking Stories
+  const editorialPinsStore = new Map<
+    string,
+    { id: string; text: string; authorName: string; createdAt: string }[]
+  >();
+
+  router.get('/editorial-pins/:articleId', (req, res) => {
+    const articleId = String(req.params.articleId || '').slice(0, 120);
+    return res.json({ articleId, pins: editorialPinsStore.get(articleId) || [] });
+  });
+
+  router.post('/editorial-pins/:articleId', (req, res) => {
+    const articleId = String(req.params.articleId || '').slice(0, 120);
+    const text = String(req.body?.text || '').trim().slice(0, 420);
+    const authorName = String(req.body?.authorName || 'Ban biên tập').trim().slice(0, 80);
+    if (!text) return res.status(400).json({ error: 'Nội dung ghim không được để trống.' });
+    const list = editorialPinsStore.get(articleId) || [];
+    const pin = {
+      id: `pin-${Date.now().toString(36)}`,
+      text,
+      authorName,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [pin, ...list].slice(0, 5);
+    editorialPinsStore.set(articleId, next);
+    return res.json({ articleId, pins: next });
+  });
+
+  router.delete('/editorial-pins/:articleId/:pinId', (req, res) => {
+    const articleId = String(req.params.articleId || '').slice(0, 120);
+    const pinId = String(req.params.pinId || '').slice(0, 60);
+    const next = (editorialPinsStore.get(articleId) || []).filter((p) => p.id !== pinId);
+    editorialPinsStore.set(articleId, next);
+    return res.json({ articleId, pins: next });
+  });
+
+  // Secondary Corner API: Cẩm nang, Mẹo vặt, Thư giãn & Truyện cười (kept out of main news menu)
+  interface LifestyleFeedItem {
+    id: string;
+    section: 'guides' | 'relax' | 'jokes';
+    title: string;
+    summary: string;
+    sourceName: string;
+    sourceUrl: string;
+    imageUrl: string;
+    publishedAt: string;
+  }
+
+  let lifestyleCache: { fetchedAt: number; guides: LifestyleFeedItem[]; relax: LifestyleFeedItem[]; jokes: LifestyleFeedItem[] } | null = null;
+  const LIFESTYLE_TTL_MS = 10 * 60 * 1000;
+
+  const LIFESTYLE_SOURCES: { section: 'guides' | 'relax' | 'jokes'; name: string; domain: string; rssUrl: string }[] = [
+    { section: 'guides', name: 'VietnamNet · Cẩm nang Bếp', domain: 'vietnamnet.vn', rssUrl: 'https://vietnamnet.vn/rss/doi-song/am-thuc.rss' },
+    { section: 'guides', name: 'SK&ĐS · Khỏe & Đẹp', domain: 'suckhoedoisong.vn', rssUrl: 'https://suckhoedoisong.vn/rss/khoe-dep.rss' },
+    { section: 'guides', name: 'Thanh Niên · Ẩm thực', domain: 'thanhnien.vn', rssUrl: 'https://thanhnien.vn/rss/doi-song/am-thuc.rss' },
+    { section: 'guides', name: 'Thanh Niên · Công nghệ', domain: 'thanhnien.vn', rssUrl: 'https://thanhnien.vn/rss/cong-nghe.rss' },
+    { section: 'relax', name: 'Tuổi Trẻ · Nhịp sống trẻ', domain: 'tuoitre.vn', rssUrl: 'https://tuoitre.vn/rss/nhip-song-tre.rss' },
+    { section: 'relax', name: 'VietnamNet · Đời sống', domain: 'vietnamnet.vn', rssUrl: 'https://vietnamnet.vn/rss/doi-song.rss' },
+    { section: 'jokes', name: 'VnExpress · Cười', domain: 'vnexpress.net', rssUrl: 'https://vnexpress.net/rss/cuoi.rss' },
+  ];
+
+  const GUIDE_INCLUDE_RE = /(mẹo|cách|bí quyết|hướng dẫn|kinh nghiệm|lưu ý|khắc phục|bảo quản|khử mùi|tiết kiệm|nấu|pha|chế biến|công thức|thói quen|phòng tránh|giặt|làm sạch|dọn|cẩm nang|sửa lỗi|thủ thuật|máy tính|điện thoại|windows|pin|sạc|wifi|tủ lạnh|giặt giũ|tẩy|nước dùng|lẩu|xào|kho|luộc|nướng)/i;
+  const GUIDE_EXCLUDE_RE = /(khởi tố|bắt giữ|tai nạn|tử vong|án mạng|vietlott|xổ số|độc đắc|ly hôn|ngoại tình|mẹ chồng|nàng dâu|vợ chồng|con rể|hôn nhân|bạn gái|bạn trai|tâm sự|mối duyên|chế giễu|hỗn chiến|hung khí|về quê đón tết|tầm soát miễn phí|lễ hội|huy chương|ra mắt gemini|chi \d+ triệu usd|từ chức)/i;
+
+  router.get('/news/lifestyle', async (req, res) => {
+    const force = req.query.force === '1';
+    if (!force && lifestyleCache && Date.now() - lifestyleCache.fetchedAt < LIFESTYLE_TTL_MS) {
+      return res.json(lifestyleCache);
+    }
+    try {
+      const guides: LifestyleFeedItem[] = [];
+      const guidesFallback: LifestyleFeedItem[] = [];
+      const relax: LifestyleFeedItem[] = [];
+      const jokes: LifestyleFeedItem[] = [];
+      const seen = new Set<string>();
+
+      const results = await Promise.allSettled(
+        LIFESTYLE_SOURCES.map(async (src) => {
+          const parsed = await rssParser.parseURL(src.rssUrl);
+          const cap = src.section === 'guides' ? 35 : 10;
+          return { src, items: (parsed.items || []).slice(0, cap) };
+        })
+      );
+
+      for (const r of results) {
+        if (r.status !== 'fulfilled') continue;
+        const { src, items } = r.value;
+        items.forEach((item, idx) => {
+          const title = stripHtml(String(item.title || '')).slice(0, 200);
+          if (!title || title.length < 6) return;
+          const summary = stripHtml(String(item.contentSnippet || item.summary || item.content || '')).slice(0, 320);
+          const combined = `${title} ${summary}`;
+
+          if (src.section === 'guides' && GUIDE_EXCLUDE_RE.test(combined)) return;
+
+          const key = title.toLowerCase().slice(0, 56);
+          if (seen.has(key)) return;
+          seen.add(key);
+
+          const link = isSafeHttpUrl(String(item.link || '')) ? String(item.link) : `https://${src.domain}`;
+          const imageUrl = extractImageFromItem(item as unknown as Record<string, unknown>, 'du-lich');
+          const pub = item.isoDate || item.pubDate ? new Date(String(item.isoDate || item.pubDate)) : new Date();
+          const row: LifestyleFeedItem = {
+            id: makeSlugId(src.name, title, idx),
+            section: src.section,
+            title,
+            summary: summary || title,
+            sourceName: src.name,
+            sourceUrl: link,
+            imageUrl: /^https?:\/\//i.test(imageUrl) ? imageUrl : '',
+            publishedAt: Number.isNaN(pub.getTime()) ? new Date().toISOString() : pub.toISOString(),
+          };
+          if (src.section === 'guides') {
+            if (GUIDE_INCLUDE_RE.test(combined)) guides.push(row);
+            else if (guidesFallback.length < 10) guidesFallback.push(row);
+          } else if (src.section === 'relax') {
+            if (!GUIDE_EXCLUDE_RE.test(combined)) relax.push(row);
+          } else {
+            jokes.push(row);
+          }
+        });
+      }
+
+      const finalGuides = guides.length >= 6 ? guides : [...guides, ...guidesFallback];
+      finalGuides.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+
+      lifestyleCache = {
+        fetchedAt: Date.now(),
+        guides: finalGuides.slice(0, 14),
+        relax: relax.slice(0, 12),
+        jokes: jokes.slice(0, 12),
+      };
+      return res.json(lifestyleCache);
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Lỗi tải góc cẩm nang & thư giãn.' });
+    }
+  });
+
   app.get('/sitemap.xml', (req, res) => {
     void handleSitemapXml(req, res);
   });

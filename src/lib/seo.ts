@@ -89,12 +89,24 @@ export function parseSeoLocation(
  */
 export function getImageDedupeStem(rawUrl: string): { exact: string; alphaSlug: string } {
   try {
-    const u = new URL(rawUrl);
-    let filename = (u.pathname.split('/').pop() || u.pathname).toLowerCase();
-    filename = filename.replace(/\.(?:jpe?g|png|webp|avif)$/i, '');
+    let candidate = String(rawUrl || '').trim();
+    if (candidate.includes('/api/news/image-proxy?')) {
+      try {
+        const p = new URL(candidate, 'http://localhost');
+        const unwrapped = p.searchParams.get('url');
+        if (unwrapped) candidate = unwrapped;
+      } catch {
+        // keep candidate
+      }
+    }
+    const u = new URL(candidate);
+    let filename = decodeURIComponent(u.pathname.split('/').pop() || u.pathname).toLowerCase();
+    filename = filename.replace(/(?:\.(?:jpe?g|png|webp|avif|gif))+$/i, '');
+    filename = filename.replace(/^(?:crop|thumb|og|fb|share|social|cover|avt|avatar|wm\d*|resized?|scaled)[-_]+/i, '');
     // Strip Tuoi Tre / VCCorp crop coordinate suffixes: -99-0-1439-2560-crop-179758...
     filename = filename.replace(/-\d+-\d+-\d+-\d+-crop(?:-\d+)?$/i, '');
-    filename = filename.replace(/-(?:crop|cropped|edited|thumb|resize|copy)(?:-\d+)*$/i, '');
+    filename = filename.replace(/-(?:crop|cropped|edited|thumb|resize|resized|copy|full|large|medium|small|hd|orig|original)(?:-\d+)*$/i, '');
+    filename = filename.replace(/[-_](?:\d{2,4}x\d{2,4}|w\d{2,4}|h\d{2,4}|size\d+|thumb\d*)(?:[-_].*)?$/i, '');
     // Strip VnExpress timestamp/hash triples: -1797581251-2624-1797581306
     filename = filename.replace(/-\d{9,13}-\d{2,6}-\d{9,13}$/i, '');
     // Strip trailing long numeric timestamps (10+ digits)
@@ -104,6 +116,7 @@ export function getImageDedupeStem(rawUrl: string): { exact: string; alphaSlug: 
 
     const alphaSlug = filename
       .replace(/\d{6,}/g, '')
+      .replace(/[-_]\d{1,3}$/g, '')
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '');
 
@@ -121,15 +134,17 @@ export function areDuplicateEditorialImages(urlA: string, urlB: string): boolean
   const b = getImageDedupeStem(urlB);
   if (!a.exact || !b.exact) return false;
   if (a.exact === b.exact) return true;
-  // Prefix match catches cover crop suffixes sharing the exact same long photo hash/slug
-  if (a.exact.length >= 14 && b.exact.length >= 14) {
-    if (a.exact.startsWith(b.exact) || b.exact.startsWith(a.exact)) return true;
+  // Containment match catches cover crop prefixes/suffixes sharing the same photo hash/slug
+  const shorterExact = a.exact.length <= b.exact.length ? a.exact : b.exact;
+  const longerExact = a.exact.length > b.exact.length ? a.exact : b.exact;
+  if (shorterExact.length >= 14 && longerExact.includes(shorterExact)) {
+    return true;
   }
-  // Same meaningful alphabetic filename stem (e.g. "wm1-wm1-233a7326" or "chay-kcn-phuc-khanh")
+  // Same meaningful alphabetic filename stem (e.g. "chay-kcn-phuc-khanh")
   // Exclude generic VCCorp stems like "avatar" or "photo-1" or "screenshot-684"
   const genericStem = /^(?:avatar|photo|image|img|pic|picture|screenshot|anh|hinh|file|download)(?:-\d+)?$/i;
   if (
-    a.alphaSlug.length >= 12 &&
+    a.alphaSlug.length >= 10 &&
     a.alphaSlug === b.alphaSlug &&
     !genericStem.test(a.alphaSlug)
   ) {

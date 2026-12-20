@@ -102,6 +102,8 @@ import { RsvpSpeedReaderModal } from './RsvpSpeedReaderModal';
 import { AskArticlePanel } from './AskArticlePanel';
 import { TwoSidedDebateCard } from './TwoSidedDebateCard';
 import { ArticleChangelogBar } from './ArticleChangelogBar';
+import { LiveEditorialPinCard } from './LiveEditorialPinCard';
+import { AutoAiBadgeIcon } from './AutoAiBadgeIcon';
 import { ArticleMetricContextStrip } from './ArticleMetricContextStrip';
 import { WalletImpactCalculator } from './WalletImpactCalculator';
 import { ArticleEntityCards } from './ArticleEntityCards';
@@ -783,16 +785,23 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [showReaderToolsMenu]);
 
-  // Strictly deduplicate inline photos against cover AND against each other (zero duplicate photos!)
+  // Strictly deduplicate inline photos against cover, against each other, AND by normalized caption
   const uniqueInlineImages = useMemo(() => {
     const result: ArticleInlineImage[] = [];
     const seenUrls: string[] = [];
+    const seenCaptions = new Set<string>();
     if (fullImageUrl) seenUrls.push(fullImageUrl);
     if (article.imageUrl && !seenUrls.includes(article.imageUrl)) seenUrls.push(article.imageUrl);
 
     for (const img of inlineImages) {
       if (!img?.url || failedInlineUrls[img.url]) continue;
       if (seenUrls.some((existing) => areDuplicateEditorialImages(existing, img.url))) continue;
+      const normCap = (img.caption || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]+/gi, ' ')
+        .trim();
+      if (normCap.length >= 20 && seenCaptions.has(normCap)) continue;
+      if (normCap.length >= 20) seenCaptions.add(normCap);
       seenUrls.push(img.url);
       result.push(img);
       if (result.length >= 4) break;
@@ -1669,32 +1678,48 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+                className="px-2.5 py-1 rounded-md text-xs font-medium bg-blue-50 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/70 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors"
               >
                 Facebook
+              </a>
+              <a
+                href={`https://zalo.me/share?url=${encodeURIComponent(shareUrl)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1 rounded-md text-xs font-medium bg-sky-50 dark:bg-sky-950/40 border border-sky-200/80 dark:border-sky-800/70 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 transition-colors"
+              >
+                Zalo
               </a>
               <a
                 href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(displayTitle)}&url=${encodeURIComponent(shareUrl)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+                className="px-2.5 py-1 rounded-md text-xs font-medium bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
               >
-                X / Twitter
+                X
               </a>
               <a
                 href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+                className="px-2.5 py-1 rounded-md text-xs font-medium bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/70 dark:border-blue-800/60 text-blue-800 dark:text-blue-300 hover:bg-blue-100 transition-colors"
               >
                 LinkedIn
+              </a>
+              <a
+                href={`https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(displayTitle)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1 rounded-md text-xs font-medium bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200/80 dark:border-cyan-800/70 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 transition-colors"
+              >
+                Telegram
               </a>
               <button
                 type="button"
                 onClick={handleCopyLink}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-[#B91C1C] text-white hover:bg-[#991B1B] transition-colors"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
               >
-                {copiedLink ? <Check className="w-3 h-3" /> : <Link2 className="w-3 h-3" />}
+                {copiedLink ? <Check className="w-3 h-3 text-emerald-600" /> : <Link2 className="w-3 h-3" />}
                 <span>{copiedLink ? t(lang, 'copied') : t(lang, 'copyLink')}</span>
               </button>
             </div>
@@ -1739,6 +1764,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
         {/* Headline */}
         <h1 className="font-serif text-[23px] sm:text-[31px] lg:text-[34px] font-semibold tracking-[-0.02em] leading-[1.16] text-stone-950 dark:text-stone-50 text-balance">
+          <AutoAiBadgeIcon article={article} lang={lang} />
           {renderTappableText(displayTitle, displayTitle, lang === 'en')}
         </h1>
 
@@ -1854,6 +1880,15 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             currentArticleId={article.id}
             lang={lang}
             onSelectArticle={onSelectArticle}
+          />
+        )}
+
+        {/* Live Editorial Pin Updates (Newsroom Desk) */}
+        {!zenMode && (
+          <LiveEditorialPinCard
+            articleId={article.id}
+            user={user}
+            lang={lang}
           />
         )}
 
@@ -2385,6 +2420,92 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             );
           })}
         </div>
+
+        {/* Compact Social Share Icon Bar at End of Article */}
+        {!zenMode && (
+          <div className="mt-5 pt-3.5 border-t border-stone-200/80 dark:border-stone-800/80 flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-600 dark:text-stone-400">
+              <Share2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+              <span>{lang === 'vi' ? 'Chia sẻ:' : 'Share:'}</span>
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <a
+                href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Facebook"
+                aria-label="Share on Facebook"
+                className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-blue-50 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/70 text-[#1877F2] dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors"
+              >
+                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current" aria-hidden="true">
+                  <path d="M14 13.5h2.5l1-4H14v-2c0-1.03 0-2 2-2h1.5V2.14c-.326-.043-1.557-.14-2.857-.14C11.928 2 10 3.657 10 6.7v2.8H7v4h3V22h4v-8.5z" />
+                </svg>
+              </a>
+              <a
+                href={`https://zalo.me/share?url=${encodeURIComponent(shareUrl)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Zalo"
+                aria-label="Share on Zalo"
+                className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-sky-50 dark:bg-sky-950/40 border border-sky-200/80 dark:border-sky-800/70 text-[#0068FF] dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 transition-colors text-[10px] font-extrabold leading-none tracking-tight"
+              >
+                Zalo
+              </a>
+              <a
+                href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(displayTitle)}&url=${encodeURIComponent(shareUrl)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="X (Twitter)"
+                aria-label="Share on X"
+                className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-900 dark:text-stone-100 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors"
+              >
+                <svg viewBox="0 0 24 24" className="w-3 h-3 fill-current" aria-hidden="true">
+                  <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                </svg>
+              </a>
+              <a
+                href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="LinkedIn"
+                aria-label="Share on LinkedIn"
+                className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/70 dark:border-blue-800/60 text-[#0A66C2] dark:text-blue-300 hover:bg-blue-100 transition-colors text-[11px] font-bold leading-none"
+              >
+                in
+              </a>
+              <a
+                href={`https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(displayTitle)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Telegram"
+                aria-label="Share on Telegram"
+                className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200/80 dark:border-cyan-800/70 text-[#0088CC] dark:text-cyan-300 hover:bg-cyan-100 transition-colors"
+              >
+                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current" aria-hidden="true">
+                  <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
+                </svg>
+              </a>
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                title={lang === 'vi' ? 'Sao chép liên kết' : 'Copy link'}
+                aria-label={lang === 'vi' ? 'Sao chép liên kết' : 'Copy link'}
+                className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+              >
+                {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Link2 className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={handleShare}
+                title={lang === 'vi' ? 'Chia sẻ nhanh' : 'Quick share'}
+                aria-label={lang === 'vi' ? 'Chia sẻ nhanh' : 'Quick share'}
+                className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-[#064E3B] dark:bg-emerald-700 text-white hover:opacity-90 transition-opacity"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Previous / Next Article Editorial Switcher */}
         {!zenMode && (prevArticle || nextArticle) && (

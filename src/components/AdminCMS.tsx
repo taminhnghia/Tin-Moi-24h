@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banknote,
   CheckCircle2,
+  Clock,
   DollarSign,
   Edit3,
   FileText,
+  Image as ImageIcon,
   Loader2,
   Plus,
   RefreshCw,
@@ -45,6 +47,14 @@ import {
 import { t } from '../lib/i18n';
 import { AdSenseSlot } from './AdSenseSlot';
 import { ContributorRoyaltyPanel } from './ContributorRoyaltyPanel';
+import { AutoEditorialPanel } from './AutoEditorialPanel';
+import { AutoAiBadgeIcon } from './AutoAiBadgeIcon';
+import {
+  buildEditorialCoverUrl,
+  evaluateArticleQuality,
+  evaluateSeoDraft,
+  formatPendingCountdown,
+} from '../lib/editorialQuality';
 
 interface AdminCMSProps {
   lang: Lang;
@@ -58,7 +68,7 @@ interface AdminCMSProps {
   onSyncLiveRss: () => Promise<void>;
 }
 
-type CmsTab = 'posts' | 'royalties' | 'sources' | 'users' | 'adsense';
+type CmsTab = 'posts' | 'auto_editorial' | 'royalties' | 'sources' | 'users' | 'adsense';
 
 const ALL_ROLES: UserRole[] = ['super_admin', 'administrator', 'editor', 'author', 'contributor', 'subscriber'];
 
@@ -194,6 +204,19 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
   const [formBreaking, setFormBreaking] = useState(false);
   const [formFeatured, setFormFeatured] = useState(false);
 
+  // Auto-approve after 3 hours & SEO A/B Title Generator
+  const [autoApprove3h, setAutoApprove3h] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tm24_auto_approve_3h') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const autoApprovedIdsRef = useRef<Set<string>>(new Set());
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [seoSuggestions, setSeoSuggestions] = useState<string[]>([]);
+  const [loadingSeoTitles, setLoadingSeoTitles] = useState(false);
+
   // RSS Sources State
   const [sources, setSources] = useState<NewsSourceConfig[]>([]);
   const [loadingSources, setLoadingSources] = useState(false);
@@ -219,6 +242,113 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
     setErrorMessage(null);
     setStatusMessage(msg);
     setTimeout(() => setStatusMessage(null), 4000);
+  };
+
+  const toggleAutoApprove3h = (enabled: boolean) => {
+    setAutoApprove3h(enabled);
+    try {
+      localStorage.setItem('tm24_auto_approve_3h', enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage error
+    }
+  };
+
+  // Refresh countdown clock every 60s
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Auto-approve pending articles older than 3 hours
+  useEffect(() => {
+    if (!autoApprove3h || !user || !roleMeta?.canModerateAll || cmsArticles.length === 0) return;
+    const dueArticles = cmsArticles.filter((art) => {
+      if (art.status !== 'pending') return false;
+      if (autoApprovedIdsRef.current.has(art.id)) return false;
+      return formatPendingCountdown(art.publishedAt).isDue;
+    });
+    if (dueArticles.length === 0) return;
+
+    let cancelled = false;
+    const runAutoApprove = async () => {
+      let approved = 0;
+      for (const art of dueArticles) {
+        if (cancelled) break;
+        autoApprovedIdsRef.current.add(art.id);
+        try {
+          await updateDoc(doc(db, 'articles', art.id), {
+            status: 'published',
+            updatedAt: serverTimestamp(),
+          });
+          approved += 1;
+        } catch (err) {
+          console.warn('Auto-approve skipped:', art.id, err);
+        }
+      }
+      if (approved > 0 && !cancelled) {
+        await onRefreshCmsArticles();
+        notify(
+          lang === 'vi'
+            ? `Đã tự động duyệt đăng ${approved} bài chờ quá 3 giờ.`
+            : `Auto-approved ${approved} pending article(s) past 3 hours.`
+        );
+      }
+    };
+    void runAutoApprove();
+    return () => {
+      cancelled = true;
+    };
+  }, [autoApprove3h, cmsArticles, lang, nowTick, onRefreshCmsArticles, roleMeta?.canModerateAll, user]);
+
+  const seoReport = useMemo(
+    () =>
+      evaluateSeoDraft({
+        titleVi: formTitleVi,
+        summaryVi: formSummaryVi,
+        titleEn: formTitleEn,
+        tags: formTags,
+        imageUrl: formImageUrl,
+      }),
+    [formTitleVi, formSummaryVi, formTitleEn, formTags, formImageUrl]
+  );
+
+  const handleSuggestSeoTitles = async () => {
+    if (!formTitleVi.trim() || loadingSeoTitles) return;
+    setLoadingSeoTitles(true);
+    setSeoSuggestions([]);
+    try {
+      const res = await fetch('/api/cms/seo-titles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          titleVi: formTitleVi.trim(),
+          summaryVi: formSummaryVi.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Không thể gợi ý tiêu đề.');
+      if (Array.isArray(data.titles)) {
+        setSeoSuggestions(data.titles.map(String));
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Lỗi gợi ý tiêu đề A/B.');
+    } finally {
+      setLoadingSeoTitles(false);
+    }
+  };
+
+  const handleGenerateEditorialCover = () => {
+    const url = buildEditorialCoverUrl({
+      titleVi: formTitleVi.trim() || 'TinMới24 · Bản tin tổng hợp',
+      category: formCategory,
+      sourceName: formSourceName.trim() || 'TinMới24',
+    });
+    setFormImageUrl(url);
+    notify(
+      lang === 'vi'
+        ? 'Đã tạo ảnh bìa chuẩn tòa soạn tự động (miễn phí).'
+        : 'Generated editorial SVG cover.'
+    );
   };
 
   // Load RSS Sources when tab opens
@@ -770,6 +900,19 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
 
             <button
               type="button"
+              onClick={() => setActiveTab('auto_editorial')}
+              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'auto_editorial'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                  : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 shrink-0 text-[#B91C1C] dark:text-[#F87171]" />
+              <span>{lang === 'vi' ? 'Biên tập tự động' : 'Auto-Editorial'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('royalties')}
               className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                 activeTab === 'royalties'
@@ -930,7 +1073,19 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                   ))}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {roleMeta.canModerateAll && (
+                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-[#FAF8F4] dark:bg-stone-950/60 text-[11px] font-medium text-stone-700 dark:text-stone-300 cursor-pointer whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={autoApprove3h}
+                        onChange={(e) => toggleAutoApprove3h(e.target.checked)}
+                        className="accent-red-700"
+                      />
+                      <Clock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
+                      <span>{lang === 'vi' ? 'Tự duyệt sau 3 giờ' : 'Auto-approve 3h'}</span>
+                    </label>
+                  )}
                   {roleMeta.canPublish && (
                     <button
                       type="button"
@@ -974,15 +1129,34 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                         </td>
                       </tr>
                     ) : (
-                      filteredPosts.map((art) => (
+                      filteredPosts.map((art) => {
+                        const q = evaluateArticleQuality(art, cmsArticles);
+                        const pendingInfo =
+                          art.status === 'pending' ? formatPendingCountdown(art.publishedAt) : null;
+                        return (
                         <tr key={art.id} className="hover:bg-stone-50 dark:hover:bg-stone-800/40">
                           <td className="py-3 px-4 max-w-md">
                             <p className="font-medium text-stone-900 dark:text-stone-100 line-clamp-1">
+                              <AutoAiBadgeIcon article={art} lang={lang} />
                               {art.titleVi}
                             </p>
-                            <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                            <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 font-mono tabular-nums">
                               {art.sourceName} · {art.authorName}
                               {art.aiClassified ? ' · AI VI/EN' : ''}
+                              {' · '}
+                              <span
+                                className={
+                                  q.isDuplicate
+                                    ? 'text-red-700 dark:text-red-400 font-semibold'
+                                    : q.grade === 'good'
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : q.grade === 'fair'
+                                        ? 'text-amber-700 dark:text-amber-400'
+                                        : 'text-red-700 dark:text-red-400'
+                                }
+                              >
+                                {q.isDuplicate ? 'Nghi trùng bài' : `${q.score}/100`}
+                              </span>
                             </p>
                           </td>
                           <td className="py-3 px-4 text-xs text-stone-600 dark:text-stone-300 whitespace-nowrap">
@@ -1014,6 +1188,11 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                                       ? 'Lưu trữ'
                                       : 'Archived'}
                             </span>
+                            {pendingInfo && pendingInfo.label && (
+                              <div className="font-mono text-[10.5px] text-stone-500 dark:text-stone-400 tabular-nums mt-0.5">
+                                {pendingInfo.label}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-right font-mono text-xs text-stone-600 dark:text-stone-300 tabular-nums">
                             {art.viewsCount.toLocaleString()}
@@ -1051,12 +1230,27 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                             </div>
                           </td>
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
               </div>
             </div>
+          )}
+
+          {/* TAB 1.2: AUTO-EDITORIAL SYNTHESIS (2-3 articles/category/day) */}
+          {activeTab === 'auto_editorial' && (
+            <AutoEditorialPanel
+              lang={lang}
+              user={user}
+              cmsArticles={cmsArticles}
+              canPublish={roleMeta.canPublish}
+              onRefreshCmsArticles={onRefreshCmsArticles}
+              onJumpToPosts={() => setActiveTab('posts')}
+              onNotify={notify}
+              onError={(msg) => setErrorMessage(msg)}
+            />
           )}
 
           {/* TAB 1.5: PAID EDITORIAL CONTRIBUTORS & ROYALTIES */}
@@ -1450,6 +1644,80 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                 </div>
               </div>
 
+              {/* SEO Score Checklist & 3 A/B Title Suggestions */}
+              <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-[#FAF8F4] dark:bg-stone-950/60 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-semibold text-stone-900 dark:text-stone-100">
+                      {lang === 'vi' ? 'Điểm SEO bài viết' : 'SEO Score'}
+                    </span>
+                    <span
+                      className={`font-mono font-bold tabular-nums ${
+                        seoReport.score >= 80
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : seoReport.score >= 60
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-red-700 dark:text-red-400'
+                      }`}
+                    >
+                      {seoReport.score}/100
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loadingSeoTitles || !formTitleVi.trim()}
+                    onClick={() => void handleSuggestSeoTitles()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-[11px] font-semibold text-stone-800 dark:text-stone-200 hover:border-[#B91C1C] disabled:opacity-50"
+                  >
+                    {loadingSeoTitles ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3 h-3 text-[#B91C1C] dark:text-[#F87171]" />
+                    )}
+                    <span>{lang === 'vi' ? 'Gợi ý 3 tiêu đề A/B' : 'Suggest 3 A/B titles'}</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+                  {seoReport.checks.map((c) => (
+                    <span
+                      key={c.label}
+                      className={
+                        c.ok
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-stone-500 dark:text-stone-400'
+                      }
+                    >
+                      {c.ok ? '✓ ' : '○ '}
+                      {c.label} ({c.hint})
+                    </span>
+                  ))}
+                </div>
+
+                {seoSuggestions.length > 0 && (
+                  <div className="pt-2 border-t border-stone-200 dark:border-stone-800 space-y-1.5">
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                      {lang === 'vi'
+                        ? 'Bấm chọn 1 phương án để thay tiêu đề tiếng Việt:'
+                        : 'Click to apply as Vietnamese headline:'}
+                    </p>
+                    {seoSuggestions.map((s, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setFormTitleVi(s.slice(0, 240))}
+                        className="w-full text-left px-2.5 py-1.5 rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 hover:border-[#B91C1C] text-xs text-stone-900 dark:text-stone-100"
+                      >
+                        <span className="font-mono text-[10px] text-stone-400 mr-1.5">
+                          #{idx + 1}
+                        </span>
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
@@ -1543,9 +1811,19 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
-                    URL Ảnh bìa
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-medium text-stone-600 dark:text-stone-300">
+                      URL Ảnh bìa
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleGenerateEditorialCover}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline"
+                    >
+                      <ImageIcon className="w-3 h-3" />
+                      <span>{lang === 'vi' ? 'Tạo ảnh bìa tự động' : 'Auto cover'}</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={formImageUrl}

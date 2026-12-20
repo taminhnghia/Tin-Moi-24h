@@ -11,9 +11,12 @@ import {
   ChevronDown,
   CloudDownload,
   CloudOff,
+  Coffee,
   Compass,
   Flame,
   GitCommitHorizontal,
+  HelpCircle,
+  Smile,
   Headphones,
   Home,
   Languages,
@@ -102,6 +105,7 @@ import {
 } from './lib/marketAlerts';
 import type { DailyUtilitiesPayload } from './components/DailyLifeHubModal';
 import { prefetchArticleContent } from './lib/articlePrefetch';
+import { AutoAiBadgeIcon } from './components/AutoAiBadgeIcon';
 import { applyDynamicSeo, buildArticleSeoPath, buildCategorySeoPath, parseSeoLocation } from './lib/seo';
 import {
   loadSavedQuotes,
@@ -172,6 +176,9 @@ const ExecutiveScanView = lazy(() =>
 );
 const DailyDigestModal = lazy(() =>
   import('./components/DailyDigestModal').then((m) => ({ default: m.DailyDigestModal }))
+);
+const LifeRelaxHubModal = lazy(() =>
+  import('./components/LifeRelaxHubModal').then((m) => ({ default: m.LifeRelaxHubModal }))
 );
 const MarketAlertsModal = lazy(() =>
   import('./components/MarketAlertsModal').then((m) => ({ default: m.MarketAlertsModal }))
@@ -380,6 +387,8 @@ export default function App() {
   const [showMarketAlertsModal, setShowMarketAlertsModal] = useState(false);
   const [showNewsMapModal, setShowNewsMapModal] = useState(false);
   const [showMediaLensModal, setShowMediaLensModal] = useState(false);
+  const [showLifeRelaxModal, setShowLifeRelaxModal] = useState(false);
+  const [lifeRelaxTab, setLifeRelaxTab] = useState<'guides' | 'relax' | 'jokes' | 'quiz'>('guides');
   const [showStoryWatchModal, setShowStoryWatchModal] = useState(false);
   const [showWeekendModal, setShowWeekendModal] = useState(false);
   const [showWrappedModal, setShowWrappedModal] = useState(false);
@@ -821,9 +830,41 @@ export default function App() {
     [sendNotification, showToast]
   );
 
+  const lastHomeRefreshRef = useRef<number>(Date.now());
+
   useEffect(() => {
+    lastHomeRefreshRef.current = Date.now();
     void fetchLiveFeeds(false);
   }, [fetchLiveFeeds]);
+
+  // Auto-refresh homepage news & CMS feed every 5 minutes (and on tab focus after 2+ mins)
+  useEffect(() => {
+    const AUTO_REFRESH_MS = 5 * 60 * 1000;
+    const FOCUS_STALE_MS = 2 * 60 * 1000;
+
+    const triggerRefresh = () => {
+      if (activeView !== 'home' || selectedArticle) return;
+      if (document.visibilityState !== 'visible') return;
+      lastHomeRefreshRef.current = Date.now();
+      void fetchLiveFeeds(false);
+      void fetchCmsArticles(userProfile);
+    };
+
+    const intervalId = window.setInterval(triggerRefresh, AUTO_REFRESH_MS);
+
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastHomeRefreshRef.current >= FOCUS_STALE_MS) {
+        triggerRefresh();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [activeView, selectedArticle, fetchLiveFeeds, fetchCmsArticles, userProfile]);
 
   // Combine published CMS articles + live RSS articles (deduplicated)
   const mergedArticles = useMemo(() => {
@@ -896,7 +937,13 @@ export default function App() {
 
   // Smooth sliding crimson indicator tracking active tab in the sticky Main Category Menu
   const activeMenuTabKey =
-    activeView !== 'home' ? '' : feedMode === 'myfeed' ? 'myfeed' : selectedCategory;
+    activeView !== 'home'
+      ? ''
+      : selectedArticle
+        ? selectedArticle.category
+        : feedMode === 'myfeed'
+          ? 'myfeed'
+          : selectedCategory;
 
   const updateCategoryIndicator = useCallback(() => {
     const strip = categoryStripRef.current;
@@ -1836,9 +1883,17 @@ export default function App() {
   }, []);
 
   const leadStory = feedArticles[0] || null;
-  const secondaryStories = feedArticles.slice(1, 4);
-  const streamStories = feedArticles.slice(4);
+  const heroSubStories = feedArticles.slice(1, 3);
+  const secondaryStories = feedArticles.slice(3, 6);
+  const streamStories = feedArticles.slice(6);
   const [showBackToTop, setShowBackToTop] = useState(false);
+  const [isNavStuck, setIsNavStuck] = useState(false);
+
+  // Realign active crimson underline when sticky menu swaps Home icon <-> compact brand icon
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(updateCategoryIndicator);
+    return () => window.cancelAnimationFrame(raf);
+  }, [isNavStuck, updateCategoryIndicator]);
 
   // Silently warm-prefetch the Lead Story full content so opening #1 headline is 0ms instant
   useEffect(() => {
@@ -1850,11 +1905,14 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [leadStory, selectedArticle]);
 
-  // Show smooth Back-to-Top floating action when scrolling down the Home feed
+  // Show smooth Back-to-Top floating action & sticky menu compact logo when scrolled past header
   useEffect(() => {
     const onScroll = () => {
-      setShowBackToTop(window.scrollY > 460);
+      const y = window.scrollY;
+      setShowBackToTop(y > 460);
+      setIsNavStuck(y > 110);
     };
+    onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
@@ -2100,34 +2158,36 @@ export default function App() {
         />
       )}
 
-      {/* Curated Vietnamese Press Main Category Menu — Sticky at top-0 with Smooth Sliding Crimson Indicator */}
-      {!selectedArticle && activeView !== 'cms' && (
+      {/* Curated Vietnamese Press Main Category Menu — Sticky at top-0 on Home & Article Detail */}
+      {activeView !== 'cms' && !readerZenMode && (
         <nav
           aria-label={lang === 'vi' ? 'Chuyên mục tin tức' : 'News categories'}
           className="sticky top-0 z-30 border-b border-stone-200/90 dark:border-stone-800/80 bg-[#FDFCFA]/95 dark:bg-[#141210]/95 backdrop-blur-md shadow-[0_2px_10px_-6px_rgba(20,18,16,0.14)]"
         >
-          <div className="max-w-7xl mx-auto px-3 sm:px-6 flex items-center gap-2.5 md:gap-4">
-            {/* Compact brand icon pinned at the start of the sticky menu row (Mobile & Desktop) */}
-            <a
-              href="/"
-              aria-label="TinMới24"
-              title="TinMới24"
-              onClick={(e) =>
-                handleSeoHrefClick(e, () => {
-                  handleSelectCategoryNav('all');
-                  if (typeof window !== 'undefined') {
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }
-                })
-              }
-              className="shrink-0 pr-2.5 mr-0.5 border-r border-stone-200 dark:border-stone-800 py-1.5 flex items-center hover:opacity-85 transition-opacity"
-            >
-              <BrandLogo size="xs" showWordmark={false} showVersion={false} />
-            </a>
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 flex items-center gap-1.5 md:gap-2">
+            {/* Compact brand icon appears only when scrolled past homepage header or on Article Detail */}
+            {(Boolean(selectedArticle) || isNavStuck) && (
+              <a
+                href="/"
+                aria-label="TinMới24"
+                title="TinMới24"
+                onClick={(e) =>
+                  handleSeoHrefClick(e, () => {
+                    handleSelectCategoryNav('all');
+                    if (typeof window !== 'undefined') {
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                  })
+                }
+                className="shrink-0 py-1.5 flex items-center hover:opacity-85 transition-opacity tm24-fade-in"
+              >
+                <BrandLogo size="xs" showWordmark={false} showVersion={false} />
+              </a>
+            )}
 
             <div
               ref={categoryStripRef}
-              className="relative flex-1 min-w-0 flex items-center gap-3 md:gap-3.5 overflow-x-auto no-scrollbar"
+              className="relative flex-1 min-w-0 flex items-center gap-1 md:gap-1.5 overflow-x-auto no-scrollbar py-0.5"
             >
               {/* Smooth Compositor-Only Sliding Crimson Active Indicator */}
               <span
@@ -2141,27 +2201,54 @@ export default function App() {
                 }}
               />
 
-              <button
-                type="button"
-                ref={(el) => {
-                  if (el) categoryTabRefs.current.set('myfeed', el);
-                  else categoryTabRefs.current.delete('myfeed');
-                }}
-                onClick={() => {
-                  setActiveView('home');
-                  setFeedMode('myfeed');
-                  if (typeof window !== 'undefined' && window.scrollY > 120) {
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }
-                }}
-                className={`py-2 md:py-1.5 text-xs sm:text-[12.5px] whitespace-nowrap shrink-0 transition-colors ${
-                  feedMode === 'myfeed' && activeView === 'home'
-                    ? 'text-[#B91C1C] dark:text-[#F87171] font-semibold'
-                    : 'font-medium text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
-                }`}
-              >
-                {lang === 'vi' ? 'Theo dõi' : 'My Feed'}
-              </button>
+              {/* Home icon sits tightly beside Theo dõi on homepage top, hidden when scrolled or on article detail */}
+              <div className="flex items-center gap-1 shrink-0">
+                {!selectedArticle && !isNavStuck && (
+                  <a
+                    href="/"
+                    aria-label={lang === 'vi' ? 'Trang chủ' : 'Home'}
+                    title={lang === 'vi' ? 'Trang chủ' : 'Home'}
+                    onClick={(e) =>
+                      handleSeoHrefClick(e, () => {
+                        handleSelectCategoryNav('all');
+                        setFeedMode('all');
+                        if (typeof window !== 'undefined') {
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }
+                      })
+                    }
+                    className={`inline-flex items-center justify-center shrink-0 p-1.5 rounded-md transition-colors ${
+                      activeView === 'home' && !selectedArticle && feedMode === 'all' && selectedCategory === 'all'
+                        ? 'text-[#B91C1C] dark:text-[#F87171] bg-[#B91C1C]/[0.08] dark:bg-[#F87171]/15'
+                        : 'text-stone-700 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171] hover:bg-[#B91C1C]/[0.08] dark:hover:bg-[#F87171]/15'
+                    }`}
+                  >
+                    <Home className="w-4 h-4" />
+                  </a>
+                )}
+
+                <button
+                  type="button"
+                  ref={(el) => {
+                    if (el) categoryTabRefs.current.set('myfeed', el);
+                    else categoryTabRefs.current.delete('myfeed');
+                  }}
+                  onClick={() => {
+                    setActiveView('home');
+                    setFeedMode('myfeed');
+                    if (typeof window !== 'undefined' && window.scrollY > 120) {
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                  }}
+                  className={`px-2 py-1.5 rounded-md text-xs sm:text-[12.5px] whitespace-nowrap shrink-0 transition-colors ${
+                    feedMode === 'myfeed' && activeView === 'home'
+                      ? 'text-[#B91C1C] dark:text-[#F87171] font-semibold bg-[#B91C1C]/[0.07] dark:bg-[#F87171]/12'
+                      : 'font-medium text-stone-700 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171] hover:bg-[#B91C1C]/[0.08] dark:hover:bg-[#F87171]/15'
+                  }`}
+                >
+                  {lang === 'vi' ? 'Theo dõi' : 'My Feed'}
+                </button>
+              </div>
               {CATEGORIES.map((cat) => {
                 const active = feedMode === 'all' && selectedCategory === cat.id && activeView === 'home';
                 return (
@@ -2173,10 +2260,10 @@ export default function App() {
                       else categoryTabRefs.current.delete(cat.id);
                     }}
                     onClick={(e) => handleSeoHrefClick(e, () => handleSelectCategoryNav(cat.id))}
-                    className={`py-2 md:py-1.5 text-xs sm:text-[12.5px] whitespace-nowrap shrink-0 transition-colors ${
+                    className={`px-2 py-1.5 rounded-md text-xs sm:text-[12.5px] whitespace-nowrap shrink-0 transition-colors ${
                       active
-                        ? 'text-[#B91C1C] dark:text-[#F87171] font-semibold'
-                        : 'font-medium text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100'
+                        ? 'text-[#B91C1C] dark:text-[#F87171] font-semibold bg-[#B91C1C]/[0.07] dark:bg-[#F87171]/12'
+                        : 'font-medium text-stone-700 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171] hover:bg-[#B91C1C]/[0.08] dark:hover:bg-[#F87171]/15'
                     }`}
                   >
                     {lang === 'vi' ? cat.labelVi : cat.labelEn}
@@ -3138,6 +3225,7 @@ export default function App() {
                           className="mt-2 text-left group block"
                         >
                           <h1 className="font-serif text-xl sm:text-2xl lg:text-[31px] font-semibold tracking-[-0.015em] leading-[1.18] text-[#141210] dark:text-[#F6F4EF] group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] transition-colors">
+                            <AutoAiBadgeIcon article={leadStory} lang={lang} />
                             {lang === 'en' ? leadStory.titleEn || leadStory.titleVi : leadStory.titleVi}
                           </h1>
                         </a>
@@ -3173,9 +3261,53 @@ export default function App() {
                             </ul>
                           </div>
                         )}
+
+                        {/* 2 Compact Companion Headlines Filling Hero Right Column */}
+                        {heroSubStories.length > 0 && (
+                          <div className="mt-3.5 pt-1 border-t border-stone-200/85 dark:border-stone-800/80 divide-y divide-stone-200/75 dark:divide-stone-800/75">
+                            {heroSubStories.map((sub) => (
+                              <a
+                                key={sub.id}
+                                href={buildArticleSeoPath(sub)}
+                                onMouseEnter={() => {
+                                  prefetchArticleReader();
+                                  void prefetchArticleContent(sub.id, sub.sourceUrl);
+                                }}
+                                onClick={(e) => handleSeoHrefClick(e, () => handleOpenArticle(sub))}
+                                className="group py-2.5 flex items-start gap-3 text-left"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 text-[10.5px] text-stone-500 dark:text-stone-400">
+                                    <span className="font-semibold text-[#B91C1C] dark:text-[#F87171]">
+                                      {getCategoryLabel(sub.category)}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="truncate">{sub.sourceName}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="tabular-nums shrink-0">
+                                      {formatRelativeTime(sub.publishedAt, lang)}
+                                    </span>
+                                  </div>
+                                  <h2 className="mt-0.5 font-serif text-[14.5px] font-semibold leading-snug text-[#141210] dark:text-[#F6F4EF] group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2 transition-colors">
+                                    <AutoAiBadgeIcon article={sub} lang={lang} />
+                                    {lang === 'en' ? sub.titleEn || sub.titleVi : sub.titleVi}
+                                  </h2>
+                                </div>
+                                <div className="w-[88px] aspect-[16/10] shrink-0 overflow-hidden rounded-lg bg-stone-200/80 dark:bg-stone-800/80 ring-1 ring-inset ring-black/5 dark:ring-white/10">
+                                  <EditorialImage
+                                    src={sub.imageUrl}
+                                    alt={sub.titleVi}
+                                    category={sub.category}
+                                    className="w-full h-full object-cover tm24-img-zoom"
+                                  />
+                                </div>
+                              </a>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
-                      <div className="mt-3.5 pt-3 border-t border-stone-200/90 dark:border-stone-800/80 flex items-center justify-between gap-2">
+                      <div className="mt-3 pt-3 border-t border-stone-200/90 dark:border-stone-800/80 flex items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <a
                             href={buildArticleSeoPath(leadStory)}
@@ -3349,6 +3481,7 @@ export default function App() {
                           className="mt-1 px-0.5 text-left block"
                         >
                           <h2 className="font-serif text-base sm:text-lg font-semibold leading-snug text-[#141210] dark:text-[#F6F4EF] group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] transition-colors line-clamp-2">
+                            <AutoAiBadgeIcon article={art} lang={lang} />
                             {lang === 'en' ? art.titleEn || art.titleVi : art.titleVi}
                           </h2>
                         </a>
@@ -3493,6 +3626,7 @@ export default function App() {
                                 className="mt-1.5 text-left block"
                               >
                                 <h3 className="font-serif text-base sm:text-xl font-semibold text-stone-950 dark:text-stone-50 leading-snug group-hover:text-red-700 dark:group-hover:text-red-400 transition-colors line-clamp-2">
+                                  <AutoAiBadgeIcon article={art} lang={lang} />
                                   {lang === 'en' ? art.titleEn || art.titleVi : art.titleVi}
                                 </h3>
                               </a>
@@ -3748,6 +3882,76 @@ export default function App() {
                         </button>
                       </div>
                     </div>
+
+                    {/* Secondary Corner: Cẩm nang, Mẹo vặt, Thư giãn, Cười & Đố vui (kept out of main news menu) */}
+                    <div className="border border-stone-200 dark:border-stone-800 bg-[#FAF8F4] dark:bg-[#171412] rounded-xl p-4 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-serif text-sm font-semibold text-stone-950 dark:text-stone-50">
+                          {lang === 'vi' ? 'Góc Cẩm nang & Thư giãn' : 'Guides, Humor & Quiz'}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLifeRelaxTab('guides');
+                            setShowLifeRelaxModal(true);
+                          }}
+                          className="text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline"
+                        >
+                          {lang === 'vi' ? 'Mở tất cả →' : 'Open all →'}
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-stone-600 dark:text-stone-400 leading-relaxed">
+                        {lang === 'vi'
+                          ? 'Chuyên mục phụ tách riêng khỏi thanh tin chính: mẹo hay đời sống, đọc nhẹ nhàng, truyện cười và đố vui.'
+                          : 'Tucked neatly outside the main news menu for life tips, humor, and daily trivia.'}
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLifeRelaxTab('guides');
+                            setShowLifeRelaxModal(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-200 hover:border-[#B91C1C] hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
+                        >
+                          <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{lang === 'vi' ? 'Cẩm nang · Mẹo' : 'Tips'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLifeRelaxTab('relax');
+                            setShowLifeRelaxModal(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-200 hover:border-[#B91C1C] hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
+                        >
+                          <Coffee className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{lang === 'vi' ? 'Thư giãn' : 'Relax'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLifeRelaxTab('jokes');
+                            setShowLifeRelaxModal(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-200 hover:border-[#B91C1C] hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
+                        >
+                          <Smile className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{lang === 'vi' ? 'Truyện cười' : 'Humor'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLifeRelaxTab('quiz');
+                            setShowLifeRelaxModal(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-200 hover:border-[#B91C1C] hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
+                        >
+                          <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{lang === 'vi' ? 'Đố vui' : 'Quiz'}</span>
+                        </button>
+                      </div>
+                    </div>
                   </aside>
                 </section>
               </>
@@ -3786,6 +3990,16 @@ export default function App() {
             </button>
             <button type="button" onClick={() => setShowFlashcardsModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
               Flashcards EN
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLifeRelaxTab('guides');
+                setShowLifeRelaxModal(true);
+              }}
+              className="hover:text-stone-900 dark:hover:text-stone-100"
+            >
+              {lang === 'vi' ? 'Cẩm nang & Thư giãn' : 'Guides & Relax'}
             </button>
             <button type="button" onClick={() => setActiveView('cms')} className="hover:text-stone-900 dark:hover:text-stone-100">
               {t(lang, 'navCMS')}
@@ -3965,6 +4179,16 @@ export default function App() {
             articles={mergedArticles}
             lang={lang}
             onSelectArticle={handleOpenArticle}
+          />
+        )}
+
+        {showLifeRelaxModal && (
+          <LifeRelaxHubModal
+            open={showLifeRelaxModal}
+            initialTab={lifeRelaxTab}
+            lang={lang}
+            onClose={() => setShowLifeRelaxModal(false)}
+            onOpenArticle={handleOpenArticle}
           />
         )}
 
