@@ -1,0 +1,140 @@
+import React, { useState } from 'react';
+import { AlertCircle, BookmarkPlus, Loader2, Sparkles } from 'lucide-react';
+import { Lang, NewsArticle } from '../types';
+import { addNoteToWorkspace } from '../lib/vistaPlatform';
+
+interface IntelligenceResponse {
+  engine: string;
+  explainStory: string;
+  whyItMatters: string;
+  businessImpact: string;
+  entities: string[];
+  evidenceLevel: 'high' | 'medium' | 'low';
+  uncertaintyNote: string;
+}
+
+export const VistaIntelligenceBriefCard: React.FC<{ article: NewsArticle; lang: Lang }> = ({
+  article,
+  lang,
+}) => {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [data, setData] = useState<IntelligenceResponse | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const runBrief = async () => {
+    setLoading(true);
+    setError('');
+    setSaved(false);
+    try {
+      const resp = await fetch('/api/ai/intelligence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          titleVi: article.titleVi,
+          summaryVi: article.summaryVi,
+          contentVi: article.contentVi,
+          sourceName: article.sourceName,
+          sourceUrl: article.sourceUrl,
+          category: article.category,
+          lang,
+        }),
+      });
+      const json = await resp.json();
+      if (!resp.ok) throw new Error(json?.error || `HTTP ${resp.status}`);
+      setData(json as IntelligenceResponse);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to generate analysis');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="my-5 border border-stone-200 dark:border-stone-800 bg-[#FAF9F6] dark:bg-[#191614] rounded-xl overflow-hidden">
+      <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Sparkles className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+          <span className="text-xs font-bold uppercase tracking-wider text-stone-800 dark:text-stone-200">
+            {lang === 'vi' ? 'VISTA AI · Giải thích & Tác động' : 'VISTA AI · Context & Impact'}
+          </span>
+          {data && (
+            <span className="font-mono text-[10px] text-stone-500">
+              evidence:{data.evidenceLevel}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {data && (
+            <button
+              type="button"
+              onClick={() => {
+                addNoteToWorkspace({
+                  folderId: 'default-macro',
+                  title: article.titleVi.slice(0, 90),
+                  body: `Explain:\n${data.explainStory}\n\nWhy it matters:\n${data.whyItMatters}\n\nBusiness impact:\n${data.businessImpact}`,
+                  sourceName: article.sourceName,
+                  sourceUrl: article.sourceUrl,
+                  provenance: 'ai_summary',
+                });
+                setSaved(true);
+              }}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B91C1C] hover:underline"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5" />
+              {saved ? (lang === 'vi' ? 'Đã lưu' : 'Saved') : lang === 'vi' ? 'Lưu ghi chú' : 'Save note'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={runBrief}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D4ED8] text-white text-[11px] font-semibold hover:bg-blue-800 disabled:opacity-60 transition-colors"
+          >
+            {loading && <Loader2 className="w-3 h-3 animate-spin" />}
+            {data
+              ? lang === 'vi'
+                ? 'Phân tích lại'
+                : 'Refresh brief'
+              : lang === 'vi'
+                ? 'Tạo phân tích 3 tầng'
+                : 'Analyze story'}
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="px-4 pb-3 text-xs text-red-700 dark:text-red-400">{error}</div>
+      )}
+
+      {data && (
+        <div className="border-t border-stone-200 dark:border-stone-800 px-4 py-3.5 space-y-3 text-xs leading-relaxed">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            <div>
+              <p className="font-bold uppercase tracking-wider text-[10px] text-stone-500 mb-1">
+                {lang === 'vi' ? 'Giải thích bối cảnh' : 'Explain this story'}
+              </p>
+              <p className="text-stone-800 dark:text-stone-200">{data.explainStory}</p>
+            </div>
+            <div>
+              <p className="font-bold uppercase tracking-wider text-[10px] text-stone-500 mb-1">
+                {lang === 'vi' ? 'Vì sao quan trọng' : 'Why it matters'}
+              </p>
+              <p className="text-stone-800 dark:text-stone-200">{data.whyItMatters}</p>
+            </div>
+            <div>
+              <p className="font-bold uppercase tracking-wider text-[10px] text-stone-500 mb-1">
+                {lang === 'vi' ? 'Tác động tiềm ẩn' : 'Potential business impact'}
+              </p>
+              <p className="text-stone-800 dark:text-stone-200">{data.businessImpact}</p>
+            </div>
+          </div>
+          <div className="flex items-start gap-1.5 text-[11px] text-amber-800 dark:text-amber-300 bg-amber-500/5 px-3 py-2 rounded-md">
+            <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+            <span>{data.uncertaintyNote}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

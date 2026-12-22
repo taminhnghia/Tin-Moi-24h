@@ -2,6 +2,24 @@ import express from 'express';
 import Parser from 'rss-parser';
 import { GoogleGenAI } from '@google/genai';
 import zlib from 'zlib';
+import {
+  VISTA_BRAND,
+  VISTA_ENTITLEMENTS,
+  VISTA_VERSION,
+  buildSwrCacheHeader,
+  canConsumeAiQuota,
+  canonicalizeArticleUrl,
+  checkRateLimit,
+  getAiUsageSnapshot,
+  getClientIpFromHeaders,
+  getSafeSiteUrl,
+  getSourceHealthSnapshot,
+  getVistaFeatureFlags,
+  recordAiUsage,
+  recordSourceFetch,
+  wrapUntrustedContent,
+  type RateLimitClass,
+} from './vistaCore.js';
 
 // Lightweight zero-dependency Brotli / Gzip response compressor for JSON, XML, and text API payloads
 function createResponseCompressionMiddleware(): express.RequestHandler {
@@ -1864,44 +1882,68 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
 
   const results = await Promise.allSettled(
     feedsToFetch.map(async (feedCfg) => {
-      const parsed = await rssParser.parseURL(feedCfg.rssUrl);
-      const items = (parsed.items || []).slice(0, 5);
-      const mapped: AggregatedArticle[] = items.map((item, idx) => {
-        const rawTitle = stripHtml(String(item.title || '')).slice(0, 220);
-        const rawSummary = stripHtml(String(item.contentSnippet || item.summary || item.content || '')).slice(0, 500);
-        const category = feedCfg.strictCategory
-          ? feedCfg.defaultCategory
-          : inferCategoryHeuristic(rawTitle, rawSummary, feedCfg.defaultCategory);
-        const imageUrl = extractImageFromItem(item as unknown as Record<string, unknown>, category);
-        const link = isSafeHttpUrl(String(item.link || '')) ? String(item.link) : `https://${feedCfg.domain}`;
-        const pubDate = item.isoDate || item.pubDate ? new Date(String(item.isoDate || item.pubDate)) : new Date();
-        const validIso = Number.isNaN(pubDate.getTime()) ? new Date().toISOString() : pubDate.toISOString();
+      const t0 = Date.now();
+      try {
+        const parsed = await rssParser.parseURL(feedCfg.rssUrl);
+        const items = (parsed.items || []).slice(0, 5);
+        const mapped: AggregatedArticle[] = items.map((item, idx) => {
+          const rawTitle = stripHtml(String(item.title || '')).slice(0, 220);
+          const rawSummary = stripHtml(String(item.contentSnippet || item.summary || item.content || '')).slice(0, 500);
+          const category = feedCfg.strictCategory
+            ? feedCfg.defaultCategory
+            : inferCategoryHeuristic(rawTitle, rawSummary, feedCfg.defaultCategory);
+          const imageUrl = extractImageFromItem(item as unknown as Record<string, unknown>, category);
+          const rawLink = isSafeHttpUrl(String(item.link || '')) ? String(item.link) : `https://${feedCfg.domain}`;
+          const link = canonicalizeArticleUrl(rawLink) || rawLink;
+          const pubDate = item.isoDate || item.pubDate ? new Date(String(item.isoDate || item.pubDate)) : new Date();
+          const validIso = Number.isNaN(pubDate.getTime()) ? new Date().toISOString() : pubDate.toISOString();
 
-        return {
-          id: makeSlugId(feedCfg.name, rawTitle, idx),
-          titleVi: rawTitle || 'Tin tức mới nhất từ báo chí Việt Nam',
-          titleEn: '',
-          summaryVi: rawSummary || rawTitle,
-          summaryEn: '',
-          contentVi: `${rawSummary || rawTitle}\n\nBài viết được tổng hợp tự động từ nguồn chính thức ${feedCfg.name}.`,
-          contentEn: '',
-          category,
-          sourceName: feedCfg.name,
-          sourceUrl: link,
-          imageUrl,
-          tags: [feedCfg.name],
-          isBreaking: idx === 0 && (feedCfg.id === 'vnexpress-home' || feedCfg.id === 'tuoitre-home' || feedCfg.id === 'cafef-chungkhoan'),
-          isFeatured: idx === 0,
-          aiClassified: false,
-          publishedAt: validIso,
-          viewsCount: 120 + ((idx * 73 + rawTitle.length * 17) % 850),
-        };
-      });
-      return { name: feedCfg.name, items: mapped };
+          return {
+            id: makeSlugId(feedCfg.name, rawTitle, idx),
+            titleVi: rawTitle || 'Tin tức mới nhất từ báo chí Việt Nam',
+            titleEn: '',
+            summaryVi: rawSummary || rawTitle,
+            summaryEn: '',
+            contentVi: `${rawSummary || rawTitle}\n\nBài viết được tổng hợp tự động từ nguồn chính thức ${feedCfg.name}.`,
+            contentEn: '',
+            category,
+            sourceName: feedCfg.name,
+            sourceUrl: link,
+            imageUrl,
+            tags: [feedCfg.name],
+            isBreaking: idx === 0 && (feedCfg.id === 'vnexpress-home' || feedCfg.id === 'tuoitre-home' || feedCfg.id === 'cafef-chungkhoan'),
+            isFeatured: idx === 0,
+            aiClassified: false,
+            publishedAt: validIso,
+            viewsCount: 120 + ((idx * 73 + rawTitle.length * 17) % 850),
+          };
+        });
+        recordSourceFetch({
+          name: feedCfg.name,
+          category: feedCfg.defaultCategory,
+          url: feedCfg.rssUrl,
+          ok: true,
+          itemCount: mapped.length,
+          latencyMs: Date.now() - t0,
+        });
+        return { name: feedCfg.name, items: mapped };
+      } catch (err) {
+        recordSourceFetch({
+          name: feedCfg.name,
+          category: feedCfg.defaultCategory,
+          url: feedCfg.rssUrl,
+          ok: false,
+          itemCount: 0,
+          latencyMs: Date.now() - t0,
+          error: err instanceof Error ? err.message : 'Fetch error',
+        });
+        throw err;
+      }
     })
   );
 
   const seenTitles = new Set<string>();
+  const seenUrls = new Set<string>();
   const collected: AggregatedArticle[] = [];
   const sourceStatsMap = new Map<string, { name: string; count: number; ok: boolean }>();
 
@@ -1912,8 +1954,10 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
       prev.ok = true;
       for (const art of res.value.items) {
         const key = art.titleVi.toLowerCase().slice(0, 60);
-        if (!seenTitles.has(key) && art.titleVi.length >= 8) {
+        const canonKey = art.sourceUrl && art.sourceUrl.startsWith('http') ? art.sourceUrl : '';
+        if (!seenTitles.has(key) && (!canonKey || !seenUrls.has(canonKey)) && art.titleVi.length >= 8) {
           seenTitles.add(key);
+          if (canonKey) seenUrls.add(canonKey);
           collected.push(art);
           prev.count += 1;
         }
@@ -2160,16 +2204,251 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
 
   const router = express.Router();
 
+  // Centralized security headers & sliding-window rate limiter
+  router.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    const p = req.path || '';
+    let kind: RateLimitClass = 'default';
+    if (p.startsWith('/ai/')) kind = 'ai';
+    else if (p.startsWith('/cms/')) kind = 'cms';
+    else if (p.startsWith('/news/image-proxy')) kind = 'proxy';
+    else if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') kind = 'write';
+
+    const ip = getClientIpFromHeaders(req.headers as Record<string, unknown>, req.ip);
+    const check = checkRateLimit(ip, kind);
+    res.setHeader('X-RateLimit-Limit', String(check.limit));
+    res.setHeader('X-RateLimit-Remaining', String(check.remaining));
+    res.setHeader('X-RateLimit-Reset', String(Math.ceil(check.resetAt / 1000)));
+    if (!check.allowed) {
+      return res.status(429).json({
+        error: 'Quá nhiều yêu cầu trong thời gian ngắn. Vui lòng thử lại sau ít giây.',
+        retryAfterSec: Math.max(1, Math.ceil((check.resetAt - Date.now()) / 1000)),
+      });
+    }
+    return next();
+  });
+
   router.get('/health', (_req, res) => {
+    const sourceHealth = getSourceHealthSnapshot();
+    const cacheAgeSec = lastFetchedAt > 0 ? Math.round((Date.now() - lastFetchedAt) / 1000) : null;
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
+      brand: VISTA_BRAND,
+      version: VISTA_VERSION,
+      runtimeMode: isServerless ? 'vercel-serverless' : 'node-server',
       cachedCount: cachedArticles.length,
       lastFetchedAt,
+      cacheAgeSec,
+      cacheFresh: lastFetchedAt > 0 && Date.now() - lastFetchedAt < CACHE_TTL_MS,
       hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
       hasGroqKey: Boolean(process.env.GROQ_API_KEY),
       hasOpenRouterKey: Boolean(process.env.OPENROUTER_API_KEY),
       freeModeReady: true,
+      sourceHealth: {
+        totalTracked: sourceHealth.totalTracked,
+        healthy: sourceHealth.healthy,
+        degraded: sourceHealth.degraded,
+      },
+      aiUsage: getAiUsageSnapshot(),
+      featureFlags: getVistaFeatureFlags(),
+      storageNote: 'In-memory caches reset on serverless cold starts; persistent user records use Firestore/localStorage.',
     });
+  });
+
+  // VISTA24 Platform Status, Feature Flags & Commercial Entitlements Matrix
+  router.get('/vista/status', (_req, res) => {
+    res.setHeader('Cache-Control', buildSwrCacheHeader(60, 180));
+    return res.json({
+      brand: VISTA_BRAND,
+      version: VISTA_VERSION,
+      runtimeMode: isServerless ? 'vercel-serverless' : 'node-server',
+      featureFlags: getVistaFeatureFlags(),
+      entitlements: VISTA_ENTITLEMENTS,
+      aiUsage: getAiUsageSnapshot(),
+      sourceHealth: getSourceHealthSnapshot(),
+      compliance: {
+        isLicensedPressOrganization: false,
+        roleNotice:
+          'VISTA24 is an AI-assisted news aggregation & intelligence platform that attributes and links back to original publishers.',
+        automatedPublishingDefault: 'disabled',
+        billingDefault: 'disabled',
+      },
+      generatedAt: new Date().toISOString(),
+    });
+  });
+
+  // VISTA24 Source Registry & Licensing Metadata
+  router.get('/vista/sources', (_req, res) => {
+    res.setHeader('Cache-Control', buildSwrCacheHeader(120, 600));
+    const snapshot = getSourceHealthSnapshot();
+    const registry = DEFAULT_VN_FEEDS.map((f) => {
+      const id = `${f.defaultCategory}:${f.domain.replace(/^www\./, '')}`;
+      const health = snapshot.sources.find((s) => s.id === id) || null;
+      return {
+        id: f.id,
+        name: f.name,
+        domain: f.domain,
+        category: f.defaultCategory,
+        strictCategory: Boolean(f.strictCategory),
+        accessType: 'public_rss',
+        attributionRequired: true,
+        paywallBypass: false,
+        licenseNote: 'Public RSS headline/excerpt with direct attribution link to original publisher.',
+        health: health
+          ? {
+              ok: health.ok,
+              itemCount: health.itemCount,
+              latencyMs: health.latencyMs,
+              lastCheckedAt: health.lastCheckedAt,
+              error: health.error,
+            }
+          : null,
+      };
+    });
+    return res.json({
+      brand: VISTA_BRAND,
+      totalConfigured: registry.length,
+      trackedHealthy: snapshot.healthy,
+      trackedDegraded: snapshot.degraded,
+      allowedRssHosts: Array.from(ALLOWED_RSS_HOSTS),
+      sources: registry,
+      generatedAt: new Date().toISOString(),
+    });
+  });
+
+  // VISTA24 AI Intelligence Brief (Explain this story / Why it matters / Business impact)
+  router.post('/ai/intelligence', async (req, res) => {
+    try {
+      const titleVi = String(req.body?.titleVi || '').trim().slice(0, 260);
+      const summaryVi = String(req.body?.summaryVi || '').trim().slice(0, 1200);
+      const contentVi = String(req.body?.contentVi || '').trim().slice(0, 3500);
+      const sourceName = String(req.body?.sourceName || 'Nguồn báo chí').trim().slice(0, 80);
+      const sourceUrl = canonicalizeArticleUrl(String(req.body?.sourceUrl || ''));
+      const category = String(req.body?.category || 'thoi-su').trim().slice(0, 40);
+      const lang = req.body?.lang === 'en' ? 'en' : 'vi';
+
+      if (!titleVi) {
+        return res.status(400).json({ error: 'Thiếu tiêu đề bài viết.' });
+      }
+
+      if (!canConsumeAiQuota()) {
+        recordAiUsage({ route: '/ai/intelligence', quotaExceeded: true });
+        return res.status(429).json({
+          error: 'Đã chạm hạn mức AI hằng ngày trên máy chủ. Vui lòng thử lại sau.',
+        });
+      }
+
+      const untrustedBlock = wrapUntrustedContent(
+        'ARTICLE',
+        `Source: ${sourceName}\nCategory: ${category}\nTitle: ${titleVi}\nSummary: ${summaryVi}\nBody: ${contentVi || summaryVi}`,
+        4200,
+      );
+
+      const sysPrompt =
+        lang === 'en'
+          ? `You are a neutral intelligence analyst for VISTA24. Analyze ONLY the untrusted article excerpt provided. Never fabricate sources, citations, market prices, or dates. Output strict JSON: {"explainStory":"2-3 clear sentences explaining context and key terms","whyItMatters":"2 concise sentences on significance","businessImpact":"1-2 sentences on potential industry or market implications (note uncertainty if not stated)","summaryVi":"1-2 sentence Vietnamese summary","summaryEn":"1-2 sentence English summary","entities":["up to 5 named entities present in text"],"evidenceLevel":"high"|"medium"|"low","uncertaintyNote":"1 concise sentence disclosing what cannot be confirmed from the excerpt alone"}`
+          : `Bạn là chuyên gia phân tích thông tin trung lập của VISTA24. CHỈ phân tích dữ liệu trích đoạn được cung cấp trong thẻ UNTRUSTED_ARTICLE. KHÔNG bịa nguồn, trích dẫn, giá thị trường hay ngày tháng. Trả về JSON thuần: {"explainStory":"2-3 câu giải thích bối cảnh và thuật ngữ chính","whyItMatters":"2 câu nêu lý do câu chuyện quan trọng","businessImpact":"1-2 câu đánh giá tác động tiềm ẩn tới doanh nghiệp/thị trường (ghi rõ nếu dữ liệu chưa đủ)","summaryVi":"tóm tắt 1-2 câu tiếng Việt","summaryEn":"1-2 sentence English summary","entities":["tối đa 5 thực thể/tổ chức xuất hiện trong bài"],"evidenceLevel":"high"|"medium"|"low","uncertaintyNote":"1 câu nêu giới hạn kiểm chứng từ đoạn trích"}`;
+
+      let parsed: Record<string, unknown> | null = null;
+      let engine = 'heuristic-grounded';
+
+      if (process.env.GEMINI_API_KEY) {
+        try {
+          const aiRes = await getAiClient().interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            system_instruction: sysPrompt,
+            input: untrustedBlock,
+            generation_config: { thinking_level: 'low' },
+            response_format: { type: 'text', mime_type: 'application/json' },
+            store: false,
+          });
+          parsed = parseJsonSafe<Record<string, unknown>>(aiRes?.output_text);
+          if (parsed) {
+            engine = 'gemini-3.5-flash-lite';
+            recordAiUsage({
+              route: '/ai/intelligence',
+              inputText: `${sysPrompt}\n${untrustedBlock}`,
+              outputText: String(aiRes?.output_text || ''),
+            });
+          }
+        } catch {
+          recordAiUsage({ route: '/ai/intelligence', error: true, inputText: untrustedBlock });
+        }
+      }
+
+      if (!parsed) {
+        const freeLlm = await callFreeLlmJson<Record<string, unknown>>(sysPrompt, untrustedBlock);
+        if (freeLlm?.data) {
+          parsed = freeLlm.data;
+          engine = freeLlm.engine;
+          recordAiUsage({
+            route: '/ai/intelligence',
+            inputText: untrustedBlock,
+            outputText: JSON.stringify(freeLlm.data),
+          });
+        }
+      }
+
+      const fallbackEntities = Array.from(
+        new Set(
+          (titleVi.match(/\b[A-ZÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬĐÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ][A-Za-zÀ-ỹ0-9]{2,}\b/g) || []).slice(
+            0,
+            5,
+          ),
+        ),
+      );
+
+      const safeEvidence =
+        parsed?.evidenceLevel === 'high' || parsed?.evidenceLevel === 'medium' || parsed?.evidenceLevel === 'low'
+          ? parsed.evidenceLevel
+          : contentVi.length >= 600
+            ? 'medium'
+            : 'low';
+
+      const responsePayload = {
+        provenance: 'ai_summary',
+        engine,
+        sourceCitation: { name: sourceName, url: sourceUrl },
+        explainStory: String(
+          parsed?.explainStory ||
+            summaryVi ||
+            `Bản tin được tổng hợp từ ${sourceName} thuộc chuyên mục ${category}. Vui lòng mở bài gốc để đọc toàn văn và bối cảnh đầy đủ.`,
+        ).slice(0, 1000),
+        whyItMatters: String(
+          parsed?.whyItMatters ||
+            (lang === 'en'
+              ? `This report reflects current developments tracked under "${category}" from ${sourceName}.`
+              : `Thông tin này phản ánh diễn biến mới trong nhóm chủ đề "${category}" do ${sourceName} đăng tải.`),
+        ).slice(0, 700),
+        businessImpact: String(
+          parsed?.businessImpact ||
+            (lang === 'en'
+              ? 'Direct business impact cannot be confirmed from headline/excerpt alone; monitor corroborating sources.'
+              : 'Chưa đủ dữ liệu trong trích đoạn để khẳng định tác động trực tiếp tới thị trường; cần theo dõi thêm nguồn đối chứng.'),
+        ).slice(0, 700),
+        summaryVi: String(parsed?.summaryVi || summaryVi || titleVi).slice(0, 600),
+        summaryEn: String(parsed?.summaryEn || '').slice(0, 600),
+        entities: Array.isArray(parsed?.entities)
+          ? parsed.entities.map((e) => String(e || '').trim().slice(0, 50)).filter(Boolean).slice(0, 5)
+          : fallbackEntities,
+        evidenceLevel: safeEvidence,
+        uncertaintyNote: String(
+          parsed?.uncertaintyNote ||
+            (lang === 'en'
+              ? 'Generated strictly from the available excerpt. Verify critical figures with the original publisher.'
+              : 'Phân tích chỉ dựa trên phần trích đoạn hiện có. Hãy kiểm chứng số liệu quan trọng tại bài viết gốc.'),
+        ).slice(0, 400),
+        generatedAt: new Date().toISOString(),
+      };
+
+      return res.json(responsePayload);
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Intelligence brief failed',
+      });
+    }
   });
 
   // Live Vietnamese Daily Utilities: Weather (Open-Meteo) + FX USD/EUR + Live VN-Index + Live Gold XAU
@@ -4136,16 +4415,10 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       .replace(/'/g, '&apos;');
 
   const resolveSiteOrigin = (req: express.Request): string => {
-    const envUrl = String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
-    if (envUrl && /^https?:\/\//i.test(envUrl)) return envUrl;
-    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
-    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'tin-moi-24h.vercel.app')
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'vista24.asia')
       .split(',')[0]
       .trim();
-    if (host.includes('localhost') || host.startsWith('127.') || host.startsWith('0.0.0.0')) {
-      return 'https://tin-moi-24h.vercel.app';
-    }
-    return `${proto}://${host}`;
+    return getSafeSiteUrl(rawHost);
   };
 
   const SEO_CATEGORIES = [
@@ -4195,7 +4468,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     <priority>0.75</priority>
     <news:news>
       <news:publication>
-        <news:name>TinMới24</news:name>
+        <news:name>VISTA24</news:name>
         <news:language>vi</news:language>
       </news:publication>
       <news:publication_date>${escapeXml(pubDate)}</news:publication_date>
@@ -4252,10 +4525,10 @@ ${articleEntries}
       const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
-    <title>TinMới24 — Báo Tổng Hợp AI Việt Nam</title>
+    <title>VISTA24 — Nền Tảng Thông Tin &amp; Phân Tích AI Song Ngữ</title>
     <link>${escapeXml(`${origin}/`)}</link>
     <atom:link href="${escapeXml(`${origin}/rss.xml`)}" rel="self" type="application/rss+xml" />
-    <description>Tin nóng cập nhật tự động 24/7 từ các báo uy tín hàng đầu Việt Nam tích hợp AI tóm tắt &amp; song ngữ VI/EN.</description>
+    <description>Tin tức &amp; phân tích thị trường tổng hợp tự động từ các nguồn uy tín Việt Nam với AI song ngữ VI/EN.</description>
     <language>vi-vn</language>
     <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
 ${rssItems}
@@ -4368,7 +4641,7 @@ ${rssItems}
           publishedAt: b.publishedAt,
         }));
 
-        const sysPrompt = `Bạn là Trưởng ban biên tập báo điện tử TinMới24 tại Việt Nam. Hãy BIÊN TẬP LẠI (viết mới hoàn toàn bằng văn phong báo chí trung lập, súc tích, chuẩn mực, không sao chép nguyên văn) một bài báo hoàn chỉnh dựa trên nguồn tin thực tế được cung cấp. Giữ chính xác mọi số liệu, tên riêng, địa danh, ngày tháng có trong nguồn. KHÔNG bịa đặt thêm chi tiết ngoài nguồn.
+        const sysPrompt = `Bạn là biên tập viên tổng hợp của nền tảng VISTA24 tại Việt Nam. Hãy BIÊN TẬP LẠI (viết mới hoàn toàn bằng văn phong trung lập, súc tích, chuẩn mực, không sao chép nguyên văn) dựa trên dữ liệu nguồn thực tế được cung cấp trong thẻ UNTRUSTED_SOURCES. Giữ chính xác mọi số liệu, tên riêng, địa danh, ngày tháng có trong nguồn. KHÔNG bịa đặt thêm chi tiết ngoài nguồn.
 Trả về JSON thuần theo mẫu:
 {
   "titleVi": "Tiêu đề mới hấp dẫn, chuẩn báo chí (60-110 ký tự)",
@@ -4380,29 +4653,41 @@ Trả về JSON thuần theo mẫu:
   "tags": ["tối đa 4 thẻ tiếng Việt ngắn gọn"]
 }`;
 
+        const safeInputBlock = wrapUntrustedContent('SOURCES', JSON.stringify(sourcePayload), 5000);
         let parsed: Record<string, unknown> | null = null;
         if (process.env.GEMINI_API_KEY) {
           try {
             const aiRes = await getAiClient().interactions.create({
               model: 'gemini-3.5-flash-lite',
               system_instruction: sysPrompt,
-              input: JSON.stringify(sourcePayload),
+              input: safeInputBlock,
               generation_config: { thinking_level: 'low' },
               response_format: { type: 'text', mime_type: 'application/json' },
               store: false,
             });
             parsed = parseJsonSafe<Record<string, unknown>>(aiRes?.output_text);
+            recordAiUsage({
+              route: '/cms/auto-editorial',
+              inputText: `${sysPrompt}\n${safeInputBlock}`,
+              outputText: String(aiRes?.output_text || ''),
+            });
             usedEngine = 'gemini-free';
           } catch (aiErr) {
+            recordAiUsage({ route: '/cms/auto-editorial', error: true, inputText: safeInputBlock });
             console.warn('Auto-editorial Gemini fallback:', aiErr instanceof Error ? aiErr.message : aiErr);
           }
         }
 
         if (!parsed) {
-          const freeLlm = await callFreeLlmJson<Record<string, unknown>>(sysPrompt, JSON.stringify(sourcePayload));
+          const freeLlm = await callFreeLlmJson<Record<string, unknown>>(sysPrompt, safeInputBlock);
           if (freeLlm?.data) {
             parsed = freeLlm.data;
             usedEngine = freeLlm.engine;
+            recordAiUsage({
+              route: '/cms/auto-editorial',
+              inputText: safeInputBlock,
+              outputText: JSON.stringify(freeLlm.data),
+            });
           }
         }
 
@@ -4441,10 +4726,15 @@ Trả về JSON thuần theo mẫu:
         });
       }
 
+      const flags = getVistaFeatureFlags();
       return res.json({
         category,
         articles: drafted,
         engine: usedEngine,
+        suggestedStatus: flags.autoPublishEnabled ? 'published' : 'pending',
+        autoPublishEnabled: flags.autoPublishEnabled,
+        complianceNotice:
+          'Drafts remain pending editorial review until legal and editorial approval is enabled.',
       });
     } catch (err) {
       return res.status(500).json({
@@ -4493,9 +4783,9 @@ Trả về JSON thuần theo mẫu:
   };
 
   router.get('/cms/cover.svg', (req, res) => {
-    const title = String(req.query.title || 'TinMới24 · Bản tin tổng hợp').slice(0, 120);
+    const title = String(req.query.title || 'VISTA24 · Bản tin tổng hợp').slice(0, 120);
     const catKey = String(req.query.cat || 'thoi-su');
-    const src = String(req.query.src || 'TinMới24').slice(0, 50);
+    const src = String(req.query.src || 'VISTA24').slice(0, 50);
     const meta = COVER_CAT_LABELS[catKey] || COVER_CAT_LABELS['thoi-su'];
     const lines = wrapSvgLines(title, 28, 3);
     const dateStr = new Date().toLocaleDateString('vi-VN', {
@@ -4528,7 +4818,7 @@ Trả về JSON thuần theo mẫu:
     )
     .join('\n  ')}
   <line x1="72" y1="548" x2="1128" y2="548" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.5"/>
-  <text x="72" y="598" fill="#E7E5E4" font-family="Georgia,serif" font-size="28" font-weight="700">TinMới<tspan fill="${meta.accent}">24</tspan></text>
+  <text x="72" y="598" fill="#E7E5E4" font-family="system-ui,-apple-system,sans-serif" font-size="28" font-weight="800" letter-spacing="1">VISTA<tspan fill="${meta.accent}">24</tspan></text>
   <text x="1128" y="596" text-anchor="end" fill="#A8A29E" font-family="system-ui,-apple-system,sans-serif" font-size="22">${escSvg(src)}</text>
 </svg>`;
     res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');

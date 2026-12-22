@@ -78,11 +78,11 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`TinMới24 server listening on http://0.0.0.0:${PORT}`);
+    console.log(`VISTA24 server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start TinMới24 server:', err);
+  console.error('Failed to start VISTA24 server:', err);
   process.exit(1);
 });

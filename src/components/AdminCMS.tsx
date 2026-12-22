@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   Banknote,
   CheckCircle2,
   Clock,
@@ -49,6 +50,8 @@ import { AdSenseSlot } from './AdSenseSlot';
 import { ContributorRoyaltyPanel } from './ContributorRoyaltyPanel';
 import { AutoEditorialPanel } from './AutoEditorialPanel';
 import { AutoAiBadgeIcon } from './AutoAiBadgeIcon';
+import { VistaControlCenterPanel } from './VistaControlCenterPanel';
+import { appendAuditLog } from '../lib/vistaPlatform';
 import {
   buildEditorialCoverUrl,
   evaluateArticleQuality,
@@ -68,7 +71,7 @@ interface AdminCMSProps {
   onSyncLiveRss: () => Promise<void>;
 }
 
-type CmsTab = 'posts' | 'auto_editorial' | 'royalties' | 'sources' | 'users' | 'adsense';
+type CmsTab = 'posts' | 'auto_editorial' | 'royalties' | 'sources' | 'users' | 'adsense' | 'system';
 
 const ALL_ROLES: UserRole[] = ['super_admin', 'administrator', 'editor', 'author', 'contributor', 'subscriber'];
 
@@ -196,7 +199,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
   const [formContentVi, setFormContentVi] = useState('');
   const [formContentEn, setFormContentEn] = useState('');
   const [formCategory, setFormCategory] = useState<CategoryId>('thoi-su');
-  const [formSourceName, setFormSourceName] = useState('TinMới24');
+  const [formSourceName, setFormSourceName] = useState('VISTA24');
   const [formSourceUrl, setFormSourceUrl] = useState('');
   const [formImageUrl, setFormImageUrl] = useState('/src/assets/images/hero_hcmc_skyline_1797437850604.jpg');
   const [formTags, setFormTags] = useState('Việt Nam, Thời sự');
@@ -204,12 +207,12 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
   const [formBreaking, setFormBreaking] = useState(false);
   const [formFeatured, setFormFeatured] = useState(false);
 
-  // Auto-approve after 3 hours & SEO A/B Title Generator
+  // Auto-approve stays OFF by default until explicit editorial & legal approval
   const [autoApprove3h, setAutoApprove3h] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('tm24_auto_approve_3h') !== 'false';
+      return localStorage.getItem('tm24_auto_approve_3h') === 'true';
     } catch {
-      return true;
+      return false;
     }
   });
   const autoApprovedIdsRef = useRef<Set<string>>(new Set());
@@ -251,6 +254,11 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
     } catch {
       // ignore storage error
     }
+    appendAuditLog(
+      'AUTO_APPROVE_TOGGLE',
+      user?.email || user?.displayName || 'editor',
+      `Set 3h auto-approve to ${enabled ? 'ENABLED' : 'DISABLED'}`,
+    );
   };
 
   // Refresh countdown clock every 60s
@@ -968,6 +976,19 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                 </button>
               </>
             )}
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('system')}
+              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'system'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                  : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+              }`}
+            >
+              <Activity className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>{lang === 'vi' ? 'Hệ thống & V3' : 'System & V3'}</span>
+            </button>
           </nav>
 
           {/* Role capability overview */}
@@ -1263,6 +1284,9 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
               onError={(msg) => setErrorMessage(msg)}
             />
           )}
+
+          {/* TAB 1.8: VISTA CONTROL CENTER V3 SYSTEM HEALTH, FLAGS, SOURCES & AUDIT LOG */}
+          {activeTab === 'system' && <VistaControlCenterPanel lang={lang} />}
 
           {/* TAB 2: RSS SOURCES MANAGER */}
           {activeTab === 'sources' && roleMeta.canModerateAll && (

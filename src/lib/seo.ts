@@ -1,7 +1,7 @@
 import { CATEGORIES, CategoryId, Lang, NewsArticle } from '../types';
 
-const SITE_NAME = 'TinMới24';
-const DEFAULT_ORIGIN = 'https://tin-moi-24h.vercel.app';
+const SITE_NAME = 'VISTA24';
+const DEFAULT_ORIGIN = 'https://vista24.asia';
 const DYNAMIC_JSONLD_ID = 'tm24-dynamic-jsonld';
 
 /**

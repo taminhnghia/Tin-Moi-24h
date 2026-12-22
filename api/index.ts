@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createApiApp } from '../server/apiApp.js';
+import { sanitizeInternalRoutePath } from '../server/vistaCore.js';
 
 const app = createApiApp({ isServerless: true });
 
@@ -9,7 +10,7 @@ export default function handler(req: IncomingMessage, res: ServerResponse) {
     const route = parsed.searchParams.get('__route');
     if (route) {
       parsed.searchParams.delete('__route');
-      const normalizedRoute = route.startsWith('/') ? route : `/${route}`;
+      const normalizedRoute = sanitizeInternalRoutePath(route);
       const remainingQs = parsed.searchParams.toString();
       req.url = remainingQs ? `${normalizedRoute}?${remainingQs}` : normalizedRoute;
     }

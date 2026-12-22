@@ -8,4 +8,4 @@ Allow: /api/rss.xml
 User-agent: Googlebot-News
 Allow: /
 
-Sitemap: https://tin-moi-24h.vercel.app/sitemap.xml
+Sitemap: https://vista24.asia/sitemap.xml

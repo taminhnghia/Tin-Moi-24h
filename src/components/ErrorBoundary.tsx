@@ -30,7 +30,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
   }
 
   componentDidCatch(error: Error) {
-    console.error('TinMới24 ErrorBoundary caught:', error);
+    console.error('VISTA24 ErrorBoundary caught:', error);
   }
 
   render() {

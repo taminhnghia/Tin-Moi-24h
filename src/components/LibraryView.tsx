@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bookmark, BookOpen, Check, Clock, CloudOff, Copy, Flame, FolderPlus, Quote, Trash2 } from 'lucide-react';
+import { Bookmark, BookOpen, Check, Clock, CloudOff, Copy, Download, Flame, FolderPlus, Quote, ShieldCheck, Trash2 } from 'lucide-react';
 import { CATEGORIES, CategoryId, Lang, NewsArticle, ReadingHistoryRecord } from '../types';
 import { formatRelativeTime, t } from '../lib/i18n';
 import { ReadingStreakState, SavedCollectionsState } from '../lib/readerPreferences';
@@ -8,6 +8,7 @@ import {
   HighlightColor,
   SavedQuoteItem,
 } from '../lib/savedQuotes';
+import { clearLocalUserData, exportLocalUserDataJson } from '../lib/vistaPlatform';
 import { EditorialImage } from './EditorialImage';
 
 interface LibraryViewProps {
@@ -625,6 +626,55 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             );
           })()
         )}
+      </div>
+
+      {/* Privacy & Data Controls */}
+      <div className="mt-10 pt-6 border-t border-stone-200 dark:border-stone-800 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-[#047857] mt-0.5 shrink-0" />
+            <div>
+              <h2 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                {lang === 'vi' ? 'Quyền riêng tư & Kiểm soát dữ liệu cục bộ' : 'Privacy & Local Data Controls'}
+              </h2>
+              <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed max-w-2xl">
+                {lang === 'vi'
+                  ? 'Dữ liệu cá nhân ở chế độ khách được lưu trực tiếp trên trình duyệt (tương thích khóa tm24_*). Lưu ý: thông báo điểm tin hiện hoạt động khi tab ứng dụng đang mở; chưa kích hoạt máy chủ push nền.'
+                  : 'Guest reading preferences and workspace data stay locally in your browser (backward-compatible tm24_* keys). Digest alerts currently trigger while the app tab is open; background server push is not enabled.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const json = exportLocalUserDataJson();
+                const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `vista24-my-data-${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {lang === 'vi' ? 'Tải dữ liệu JSON' : 'Export My Data'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearLocalUserData();
+                onClearLocalHistory();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {lang === 'vi' ? 'Xóa dữ liệu cục bộ' : 'Clear Local Data'}
+            </button>
+          </div>
+        </div>
       </div>
     </section>
   );

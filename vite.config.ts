@@ -20,9 +20,9 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'TinMới24 — Báo Tổng Hợp AI Việt Nam',
-          short_name: 'TinMới24',
-          description: 'Cổng tin tức tự động tổng hợp từ các báo lớn tại Việt Nam, phân loại & gợi ý bằng AI, hỗ trợ song ngữ VI/EN và đọc ngoại tuyến.',
+          name: 'VISTA24 — AI Information & Intelligence Platform',
+          short_name: 'VISTA24',
+          description: 'Nền tảng tổng hợp thông tin & phân tích AI song ngữ VI/EN từ các nguồn uy tín Việt Nam, hỗ trợ đọc ngoại tuyến.',
           theme_color: '#B91C1C',
           background_color: '#F9F8F6',
           display: 'standalone',
@@ -50,12 +50,22 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           // Precache only the tiny critical shell so first visit never downloads 2MB+ of unused chunks/images
           globPatterns: ['index.html', 'assets/index-*.{js,css}', 'assets/react-vendor-*.js', 'assets/icons-vendor-*.js', 'assets/rolldown-runtime-*.js'],
           globIgnores: ['**/src/assets/**', '**/firebase-vendor-*.js', '**/AdminCMS-*.js', '**/*.jpg', '**/logo-512.png', '**/pwa-512*.png'],
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
           runtimeCaching: [
+            {
+              // Never cache private, authenticated, CMS, AI, or mutable endpoints
+              urlPattern: /\/api\/(?:cms|editorial-pins|ai|polls|debate|vista|health).*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /^https:\/\/firestore\.googleapis\.com\/.*/i,
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -88,7 +98,7 @@ export default defineConfig(() => {
               urlPattern: /\/api\/news\/image-proxy.*/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'tinmoi24-press-images-cache',
+                cacheName: 'vista24-press-images-cache',
                 expiration: {
                   maxEntries: 90,
                   maxAgeSeconds: 60 * 60 * 24 * 3,
@@ -102,7 +112,7 @@ export default defineConfig(() => {
               urlPattern: /\/assets\/.*\.(?:js|css|jpg|png|webp|svg)$/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'tinmoi24-static-assets-cache',
+                cacheName: 'vista24-static-assets-cache',
                 expiration: {
                   maxEntries: 60,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
@@ -116,7 +126,7 @@ export default defineConfig(() => {
               urlPattern: /\/api\/news\/live.*/i,
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'tinmoi24-news-feed-cache',
+                cacheName: 'vista24-news-feed-cache',
                 expiration: {
                   maxEntries: 20,
                   maxAgeSeconds: 60 * 60 * 24 * 3,
@@ -130,7 +140,7 @@ export default defineConfig(() => {
               urlPattern: /\/api\/utilities.*/i,
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'tinmoi24-utilities-cache',
+                cacheName: 'vista24-utilities-cache',
                 expiration: {
                   maxEntries: 12,
                   maxAgeSeconds: 60 * 60 * 12,

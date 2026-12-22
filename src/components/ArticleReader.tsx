@@ -103,6 +103,7 @@ import { AskArticlePanel } from './AskArticlePanel';
 import { TwoSidedDebateCard } from './TwoSidedDebateCard';
 import { ArticleChangelogBar } from './ArticleChangelogBar';
 import { LiveEditorialPinCard } from './LiveEditorialPinCard';
+import { VistaIntelligenceBriefCard } from './VistaIntelligenceBriefCard';
 import { AutoAiBadgeIcon } from './AutoAiBadgeIcon';
 import { ArticleMetricContextStrip } from './ArticleMetricContextStrip';
 import { WalletImpactCalculator } from './WalletImpactCalculator';
@@ -1891,6 +1892,9 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             lang={lang}
           />
         )}
+
+        {/* VISTA24 V3.0 On-Demand 3-Tier AI Intelligence Brief */}
+        {!zenMode && <VistaIntelligenceBriefCard article={article} lang={lang} />}
 
         {/* Sleek Single-Row AI Executive Digest, Ask-Article & Bilingual VI/EN Ribbon */}
         {!zenMode && (

@@ -20,6 +20,7 @@ import {
   Headphones,
   Home,
   Languages,
+  LayoutGrid,
   Loader2,
   LogOut,
   MapPin,
@@ -180,6 +181,18 @@ const DailyDigestModal = lazy(() =>
 const LifeRelaxHubModal = lazy(() =>
   import('./components/LifeRelaxHubModal').then((m) => ({ default: m.LifeRelaxHubModal }))
 );
+const VistaModulesNav = lazy(() =>
+  import('./components/VistaModulesNav').then((m) => ({ default: m.VistaModulesNav }))
+);
+const BusinessRadarView = lazy(() =>
+  import('./components/BusinessRadarView').then((m) => ({ default: m.BusinessRadarView }))
+);
+const ResearchWorkspaceView = lazy(() =>
+  import('./components/ResearchWorkspaceView').then((m) => ({ default: m.ResearchWorkspaceView }))
+);
+const VistaAssistantView = lazy(() =>
+  import('./components/VistaAssistantView').then((m) => ({ default: m.VistaAssistantView }))
+);
 const MarketAlertsModal = lazy(() =>
   import('./components/MarketAlertsModal').then((m) => ({ default: m.MarketAlertsModal }))
 );
@@ -270,7 +283,7 @@ function buildInstantLocalSummaryBullets(article: NewsArticle, lang: Lang): stri
   return bullets.slice(0, 3);
 }
 
-type AppView = 'home' | 'foryou' | 'library' | 'cms';
+type AppView = 'home' | 'foryou' | 'library' | 'cms' | 'radar' | 'workspace' | 'assistant';
 
 export default function App() {
   const [lang, setLang] = useState<Lang>(() => {
@@ -388,6 +401,7 @@ export default function App() {
   const [showNewsMapModal, setShowNewsMapModal] = useState(false);
   const [showMediaLensModal, setShowMediaLensModal] = useState(false);
   const [showLifeRelaxModal, setShowLifeRelaxModal] = useState(false);
+  const [showVistaModulesNav, setShowVistaModulesNav] = useState(false);
   const [lifeRelaxTab, setLifeRelaxTab] = useState<'guides' | 'relax' | 'jokes' | 'quiz'>('guides');
   const [showStoryWatchModal, setShowStoryWatchModal] = useState(false);
   const [showWeekendModal, setShowWeekendModal] = useState(false);
@@ -2169,8 +2183,8 @@ export default function App() {
             {(Boolean(selectedArticle) || isNavStuck) && (
               <a
                 href="/"
-                aria-label="TinMới24"
-                title="TinMới24"
+                aria-label="VISTA24"
+                title="VISTA24"
                 onClick={(e) =>
                   handleSeoHrefClick(e, () => {
                     handleSelectCategoryNav('all');
@@ -2303,6 +2317,16 @@ export default function App() {
               >
                 <MapPin className={`w-3.5 h-3.5 ${localOnly ? 'text-white' : 'text-[#B91C1C] dark:text-[#F87171]'}`} />
                 <span>{VN_LOCAL_REGIONS[selectedCityId]?.nameVi || 'TP.HCM'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowVistaModulesNav(true)}
+                title={lang === 'vi' ? 'Mở 9 phân hệ VISTA24' : 'Open 9 VISTA24 Modules'}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-stone-700 dark:text-stone-200 hover:border-[#B91C1C]/45 hover:text-[#B91C1C] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                <span className="hidden sm:inline">{lang === 'vi' ? 'Phân hệ' : 'Modules'}</span>
               </button>
 
               {activeView === 'home' && (() => {
@@ -2960,6 +2984,27 @@ export default function App() {
                 setOfflineVault(saveArticleOffline(enriched));
               }
             }}
+          />
+        ) : activeView === 'radar' ? (
+          <BusinessRadarView
+            lang={lang}
+            articles={mergedArticles}
+            onBack={() => setActiveView('home')}
+            onSelectArticle={handleOpenArticle}
+            onOpenWorkspace={() => setActiveView('workspace')}
+          />
+        ) : activeView === 'workspace' ? (
+          <ResearchWorkspaceView
+            lang={lang}
+            onBack={() => setActiveView('home')}
+          />
+        ) : activeView === 'assistant' ? (
+          <VistaAssistantView
+            lang={lang}
+            articles={mergedArticles}
+            onBack={() => setActiveView('home')}
+            onSelectArticle={handleOpenArticle}
+            onOpenWorkspace={() => setActiveView('workspace')}
           />
         ) : activeView === 'cms' ? (
           <AdminCMS
@@ -4189,6 +4234,50 @@ export default function App() {
             lang={lang}
             onClose={() => setShowLifeRelaxModal(false)}
             onOpenArticle={handleOpenArticle}
+          />
+        )}
+
+        {showVistaModulesNav && (
+          <VistaModulesNav
+            lang={lang}
+            open={showVistaModulesNav}
+            activeModule={
+              activeView === 'radar'
+                ? 'markets'
+                : activeView === 'workspace'
+                  ? 'workspace'
+                  : activeView === 'assistant'
+                    ? 'assistant'
+                    : scanMode === 'scan'
+                      ? 'intelligence'
+                      : 'discover'
+            }
+            onClose={() => setShowVistaModulesNav(false)}
+            onSelectModule={(mod) => {
+              setSelectedArticle(null);
+              if (mod.actionKey === 'home') {
+                setScanMode('broadsheet');
+                setActiveView('home');
+              } else if (mod.actionKey === 'executive') {
+                setScanMode('scan');
+                setActiveView('home');
+              } else if (mod.actionKey === 'radar') {
+                setActiveView('radar');
+              } else if (mod.actionKey === 'watchlist') {
+                setShowStoryWatchModal(true);
+              } else if (mod.actionKey === 'podcast') {
+                setPodcastMode('expanded');
+              } else if (mod.actionKey === 'flashcards') {
+                setShowFlashcardsModal(true);
+              } else if (mod.actionKey === 'lifestyle') {
+                setLifeRelaxTab('guides');
+                setShowLifeRelaxModal(true);
+              } else if (mod.actionKey === 'workspace') {
+                setActiveView('workspace');
+              } else if (mod.actionKey === 'assistant') {
+                setActiveView('assistant');
+              }
+            }}
           />
         )}
 

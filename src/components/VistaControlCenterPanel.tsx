@@ -1,0 +1,329 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  Database,
+  RefreshCw,
+  ShieldAlert,
+  Sparkles,
+  CheckCircle2,
+  XCircle,
+} from 'lucide-react';
+import { Lang } from '../types';
+import { loadAuditLogs, type AuditLogEntry } from '../lib/vistaPlatform';
+
+interface VistaStatusResponse {
+  brand: string;
+  version: string;
+  runtimeMode: string;
+  featureFlags: Record<string, boolean>;
+  entitlements: Record<
+    string,
+    {
+      tier: string;
+      labelVi: string;
+      labelEn: string;
+      monthlyPriceLabel: string;
+      billingActive: boolean;
+      dailyAiRequests: number;
+      maxWatchKeywords: number;
+      maxResearchFolders: number;
+      apiAccess: boolean;
+    }
+  >;
+  aiUsage: {
+    dayKey: string;
+    dailyQuota: number;
+    requests: number;
+    cacheHits: number;
+    errors: number;
+    quotaExceeded: number;
+    estimatedInputTokens: number;
+    estimatedOutputTokens: number;
+    ephemeralNote: string;
+  };
+  sourceHealth: {
+    totalTracked: number;
+    healthy: number;
+    degraded: number;
+  };
+  compliance: {
+    isLicensedPressOrganization: boolean;
+    roleNotice: string;
+    automatedPublishingDefault: string;
+    billingDefault: string;
+  };
+}
+
+interface SourceRegistryResponse {
+  totalConfigured: number;
+  trackedHealthy: number;
+  trackedDegraded: number;
+  sources: {
+    id: string;
+    name: string;
+    domain: string;
+    category: string;
+    accessType: string;
+    attributionRequired: boolean;
+    paywallBypass: boolean;
+    health: {
+      ok: boolean;
+      itemCount: number;
+      latencyMs: number;
+      lastCheckedAt: string;
+      error?: string;
+    } | null;
+  }[];
+}
+
+export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
+  const [status, setStatus] = useState<VistaStatusResponse | null>(null);
+  const [sources, setSources] = useState<SourceRegistryResponse | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => loadAuditLogs());
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+
+  const loadAll = async () => {
+    setLoading(true);
+    setErr('');
+    try {
+      const [stRes, srcRes] = await Promise.all([fetch('/api/vista/status'), fetch('/api/vista/sources')]);
+      if (!stRes.ok || !srcRes.ok) throw new Error('Failed to load platform status');
+      setStatus((await stRes.json()) as VistaStatusResponse);
+      setSources((await srcRes.json()) as SourceRegistryResponse);
+      setAuditLogs(loadAuditLogs());
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Unable to reach /api/vista/status');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAll();
+  }, []);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800 pb-3">
+        <div>
+          <h3 className="font-serif text-lg font-bold text-[#141210] dark:text-[#F4F2ED]">
+            {lang === 'vi'
+              ? 'VISTA Control Center — Trạng thái Hệ thống & Quy chuẩn V3.0'
+              : 'VISTA Control Center — System Health & V3.0 Governance'}
+          </h3>
+          <p className="text-xs text-stone-500 dark:text-stone-400">
+            {status
+              ? `${status.brand} v${status.version} · ${status.runtimeMode}`
+              : lang === 'vi'
+                ? 'Đang tải thông tin vận hành...'
+                : 'Loading runtime diagnostics...'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={loadAll}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-md hover:bg-stone-100 dark:hover:bg-stone-800"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          {lang === 'vi' ? 'Làm mới' : 'Refresh'}
+        </button>
+      </div>
+
+      {err && (
+        <div className="p-3 rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
+          {err}
+        </div>
+      )}
+
+      {status && (
+        <>
+          {/* KPIs */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-4 border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614]">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                <Activity className="w-3.5 h-3.5 text-emerald-600" />
+                {lang === 'vi' ? 'Nguồn khỏe mạnh' : 'Healthy Sources'}
+              </div>
+              <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
+                {status.sourceHealth.healthy}
+                <span className="text-sm text-stone-400 font-normal">
+                  /{status.sourceHealth.totalTracked || sources?.totalConfigured || 0}
+                </span>
+              </div>
+            </div>
+            <div className="p-4 border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614]">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                {lang === 'vi' ? 'AI hôm nay' : 'AI Usage Today'}
+              </div>
+              <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
+                {status.aiUsage.requests}
+                <span className="text-sm text-stone-400 font-normal">/{status.aiUsage.dailyQuota}</span>
+              </div>
+            </div>
+            <div className="p-4 border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614]">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                {lang === 'vi' ? 'Token ước tính' : 'Est. Tokens'}
+              </div>
+              <div className="mt-1 font-mono text-xl font-bold tabular-nums">
+                {(status.aiUsage.estimatedInputTokens + status.aiUsage.estimatedOutputTokens).toLocaleString()}
+              </div>
+            </div>
+            <div className="p-4 border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614]">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                {lang === 'vi' ? 'Lỗi / Vượt hạn mức' : 'Errors / Cap Hits'}
+              </div>
+              <div className="mt-1 font-mono text-xl font-bold tabular-nums">
+                {status.aiUsage.errors} / {status.aiUsage.quotaExceeded}
+              </div>
+            </div>
+          </div>
+
+          {/* Compliance & Feature Flags */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="p-4 border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-stone-500">
+                <ShieldAlert className="w-4 h-4 text-[#B91C1C]" />
+                {lang === 'vi' ? 'Cờ tính năng & An toàn xuất bản' : 'Feature Flags & Safety Gates'}
+              </div>
+              <div className="divide-y divide-stone-100 dark:divide-stone-800 text-xs">
+                {Object.entries(status.featureFlags).map(([flag, val]) => (
+                  <div key={flag} className="py-2 flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] text-stone-700 dark:text-stone-300">{flag}</span>
+                    <span
+                      className={`inline-flex items-center gap-1 font-semibold ${
+                        val ? 'text-emerald-700 dark:text-emerald-400' : 'text-stone-500'
+                      }`}
+                    >
+                      {val ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
+                      {val ? 'ON' : 'OFF'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[11px] text-stone-500 dark:text-stone-400 leading-relaxed pt-1">
+                {status.compliance.roleNotice}
+              </p>
+            </div>
+
+            <div className="p-4 border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-stone-500">
+                <Database className="w-4 h-4 text-stone-600" />
+                {lang === 'vi' ? 'Ma trận Gói thương mại (Chưa kích hoạt thu phí)' : 'Entitlements Matrix (Billing Off)'}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="text-stone-500 border-b border-stone-200 dark:border-stone-800">
+                    <tr>
+                      <th className="py-1.5 pr-2">Tier</th>
+                      <th className="py-1.5 px-2">AI/day</th>
+                      <th className="py-1.5 px-2">Folders</th>
+                      <th className="py-1.5 pl-2">API</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100 dark:divide-stone-800 font-mono tabular-nums">
+                    {Object.values(status.entitlements).map((tier) => (
+                      <tr key={tier.tier}>
+                        <td className="py-1.5 pr-2 font-sans font-semibold">{tier.labelEn}</td>
+                        <td className="py-1.5 px-2">{tier.dailyAiRequests}</td>
+                        <td className="py-1.5 px-2">{tier.maxResearchFolders}</td>
+                        <td className="py-1.5 pl-2">{tier.apiAccess ? 'Yes' : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                {lang === 'vi'
+                  ? 'Thanh toán thực tế đang tắt (VISTA_ENABLE_BILLING=false).'
+                  : 'Real billing remains disabled (VISTA_ENABLE_BILLING=false).'}
+              </p>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Source Registry Table */}
+      {sources && (
+        <div className="border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] overflow-hidden">
+          <div className="px-4 py-3 border-b border-stone-200 dark:border-stone-800 flex items-center justify-between">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300">
+              {lang === 'vi'
+                ? `Sổ đăng ký Nguồn dữ liệu (${sources.totalConfigured})`
+                : `Source Registry & Licensing (${sources.totalConfigured})`}
+            </h4>
+            <span className="text-[11px] text-stone-500">
+              {lang === 'vi' ? 'Không vượt tường phí · Luôn dẫn nguồn' : 'No paywall bypass · Attribution enforced'}
+            </span>
+          </div>
+          <div className="max-h-72 overflow-y-auto overflow-x-auto">
+            <table className="w-full text-left text-[11px]">
+              <thead className="sticky top-0 bg-stone-50 dark:bg-stone-900 text-stone-500 border-b border-stone-200 dark:border-stone-800">
+                <tr>
+                  <th className="py-2 px-3">Source</th>
+                  <th className="py-2 px-3">Domain</th>
+                  <th className="py-2 px-3">Category</th>
+                  <th className="py-2 px-3">Status</th>
+                  <th className="py-2 px-3 text-right">Latency</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+                {sources.sources.map((s) => (
+                  <tr key={s.id}>
+                    <td className="py-1.5 px-3 font-medium">{s.name}</td>
+                    <td className="py-1.5 px-3 font-mono text-stone-500">{s.domain}</td>
+                    <td className="py-1.5 px-3 text-stone-500">{s.category}</td>
+                    <td className="py-1.5 px-3">
+                      {s.health ? (
+                        <span
+                          className={`font-semibold ${
+                            s.health.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
+                          }`}
+                        >
+                          {s.health.ok ? `OK (${s.health.itemCount})` : 'Degraded'}
+                        </span>
+                      ) : (
+                        <span className="text-stone-400">Pending</span>
+                      )}
+                    </td>
+                    <td className="py-1.5 px-3 text-right font-mono tabular-nums text-stone-500">
+                      {s.health ? `${s.health.latencyMs}ms` : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Session Audit Log */}
+      <div className="border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] overflow-hidden">
+        <div className="px-4 py-3 border-b border-stone-200 dark:border-stone-800 text-xs font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300">
+          {lang === 'vi' ? 'Nhật ký Thao tác gần đây (Audit Log cục bộ)' : 'Recent Audit Log (local session)'}
+        </div>
+        {auditLogs.length === 0 ? (
+          <div className="p-4 text-xs text-stone-500">
+            {lang === 'vi' ? 'Chưa có thao tác quản trị nào được ghi nhận.' : 'No administrative actions recorded yet.'}
+          </div>
+        ) : (
+          <div className="divide-y divide-stone-100 dark:divide-stone-800 max-h-48 overflow-y-auto text-xs">
+            {auditLogs.map((log) => (
+              <div key={log.id} className="px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-[#B91C1C] mr-2">{log.action}</span>
+                  <span className="text-stone-700 dark:text-stone-300">{log.detail}</span>
+                </div>
+                <span className="font-mono text-[10px] text-stone-400">
+                  {log.actor} · {new Date(log.timestamp).toLocaleString('vi-VN')}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

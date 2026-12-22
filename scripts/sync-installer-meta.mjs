@@ -1,9 +1,9 @@
 import fs from 'fs';
 
 const rootPkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-const version = String(rootPkg.version || '2.10.0').trim();
-const rawUrl = String(process.env.INSTALLER_APP_URL || 'https://tin-moi-24h.vercel.app').trim();
-const appUrl = /^https:\/\//i.test(rawUrl) ? rawUrl.replace(/\/+$/, '') : 'https://tin-moi-24h.vercel.app';
+const version = String(rootPkg.version || '3.0.0').trim();
+const rawUrl = String(process.env.INSTALLER_APP_URL || 'https://vista24.asia').trim();
+const appUrl = /^https:\/\//i.test(rawUrl) ? rawUrl.replace(/\/+$/, '') : 'https://vista24.asia';
 const appHost = new URL(appUrl).hostname;
 
 // 1. Sync desktop/package.json

@@ -23,28 +23,25 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap shrink-0">
       <span
-        className={`${boxSize} overflow-hidden bg-red-700 shrink-0 inline-flex items-center justify-center shadow-xs ring-1 ring-red-900/15`}
+        className={`${boxSize} overflow-hidden bg-[#B91C1C] shrink-0 inline-flex items-center justify-center shadow-xs ring-1 ring-red-900/20`}
+        aria-hidden="true"
       >
         {!imgFailed ? (
-          <img
-            src="/logo-512.png"
-            alt="TinMới24"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover"
-          />
+          <span className="font-sans font-extrabold tracking-tighter text-white text-[11px] leading-none">
+            V<span className="text-red-100">24</span>
+          </span>
         ) : (
-          <span className="font-serif text-xs font-bold text-stone-50 tracking-tight">24</span>
+          <span className="font-sans text-[11px] font-extrabold text-white tracking-tight">V</span>
         )}
       </span>
       {showWordmark && (
         <span className="flex flex-col items-start leading-none">
           <span
-            className={`font-serif font-bold tracking-tight leading-none text-red-700 dark:text-red-500 ${
-              size === 'sm' ? 'text-base sm:text-lg' : 'text-lg sm:text-2xl'
+            className={`font-sans font-extrabold tracking-tight leading-none text-[#141210] dark:text-[#F4F2ED] ${
+              size === 'sm' ? 'text-base sm:text-lg' : 'text-lg sm:text-[22px]'
             }`}
           >
-            TinMới24
+            VISTA<span className="text-[#B91C1C] dark:text-red-500">24</span>
           </span>
           {showVersion && (
             <span className="mt-0.5 font-mono text-[10px] leading-none font-medium tracking-tight text-stone-500 dark:text-stone-400">
