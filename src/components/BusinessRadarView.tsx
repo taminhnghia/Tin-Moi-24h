@@ -9,6 +9,9 @@ import {
   ExternalLink,
   Plus,
   RefreshCw,
+  Save,
+  Search,
+  Trash2,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -30,6 +33,39 @@ interface UtilitiesSnapshot {
   vnIndex?: { value?: number; changePct?: number; source?: string };
   gold?: { usdPerOz?: number; changePct?: number; source?: string };
   crypto?: { btcUsd?: number; ethUsd?: number; source?: string };
+}
+
+interface SavedRadarReport {
+  id: string;
+  createdAt: string;
+  cadence: 'daily' | 'weekly';
+  title: string;
+  keyword: string;
+  lens: 'all' | 'risk' | 'opportunity' | 'policy';
+  templateLabel: string;
+  signalCount: number;
+  markdown: string;
+}
+
+const RADAR_REPORTS_KEY = 'tm24_radar_reports_v1';
+
+function loadSavedRadarReports(): SavedRadarReport[] {
+  try {
+    const raw = window.localStorage.getItem(RADAR_REPORTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as SavedRadarReport[]).slice(0, 30) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRadarReports(list: SavedRadarReport[]) {
+  try {
+    window.localStorage.setItem(RADAR_REPORTS_KEY, JSON.stringify(list.slice(0, 30)));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 const RISK_KEYWORDS = /(rủi ro|cảnh báo|sụt giảm|thua lỗ|phạt|thuế|lạm phát|suy thoái|biến động|điều tra|nợ xấu|đình trệ|khó khăn)/i;
@@ -59,6 +95,9 @@ export const BusinessRadarView: React.FC<BusinessRadarViewProps> = ({
   const [newCompany, setNewCompany] = useState('');
   const [newIndustry, setNewIndustry] = useState('');
   const [activeLens, setActiveLens] = useState<'all' | 'risk' | 'opportunity' | 'policy'>('all');
+  const [cadenceMode, setCadenceMode] = useState<'daily' | 'weekly'>('daily');
+  const [keywordFilter, setKeywordFilter] = useState('');
+  const [savedReports, setSavedReports] = useState<SavedRadarReport[]>(() => loadSavedRadarReports());
   const [activeTemplateId, setActiveTemplateId] = useState<string>('');
   const [savedNotice, setSavedNotice] = useState('');
 
@@ -126,30 +165,49 @@ export const BusinessRadarView: React.FC<BusinessRadarViewProps> = ({
     return articles.filter((a) => relevantCats.has(a.category));
   }, [articles]);
 
+  const filteredByCadence = useMemo(() => {
+    const windowMs = cadenceMode === 'daily' ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000;
+    const cutoff = Date.now() - windowMs;
+    const inWindow = bizArticles.filter((a) => {
+      const ts = new Date(a.publishedAt).getTime();
+      return Number.isFinite(ts) ? ts >= cutoff : true;
+    });
+    return inWindow.length >= 4 ? inWindow : bizArticles;
+  }, [bizArticles, cadenceMode]);
+
   const watchMatches = useMemo(() => {
     const terms = [...companies, ...industries].map(foldText).filter((t) => t.length >= 2);
-    if (terms.length === 0) return bizArticles.slice(0, 12);
-    return bizArticles.filter((a) => {
+    const kw = foldText(keywordFilter.trim());
+    const pool = filteredByCadence.filter((a) => {
+      if (!kw) return true;
+      return foldText(`${a.titleVi} ${a.summaryVi} ${a.sourceName}`).includes(kw);
+    });
+    if (terms.length === 0) return pool;
+    const matched = pool.filter((a) => {
       const hay = foldText(`${a.titleVi} ${a.summaryVi} ${a.sourceName}`);
       return terms.some((t) => hay.includes(t));
     });
-  }, [bizArticles, companies, industries]);
+    return kw ? matched : matched.length >= 4 ? matched : pool;
+  }, [filteredByCadence, companies, industries, keywordFilter]);
 
   const signals = useMemo(() => {
-    const sourcePool = watchMatches.length >= 4 ? watchMatches : bizArticles;
+    const sourcePool = watchMatches;
     const risk = sourcePool.filter((a) => RISK_KEYWORDS.test(`${a.titleVi} ${a.summaryVi}`));
     const opportunity = sourcePool.filter((a) => OPPORTUNITY_KEYWORDS.test(`${a.titleVi} ${a.summaryVi}`));
     const policy = sourcePool.filter((a) => POLICY_KEYWORDS.test(`${a.titleVi} ${a.summaryVi}`));
     return { risk, opportunity, policy, all: sourcePool };
-  }, [watchMatches, bizArticles]);
+  }, [watchMatches]);
 
   const displayed = signals[activeLens].slice(0, 16);
 
-  const exportExecutiveBrief = () => {
+  const buildBriefMarkdown = () => {
     const ts = new Date().toISOString();
-    const lines = [
-      `# VISTA24 Business Radar — Executive Brief`,
+    const tpl = BUSINESS_RADAR_TEMPLATES.find((t) => t.id === activeTemplateId);
+    return [
+      `# VISTA24 Business Radar 2.0 — ${cadenceMode === 'daily' ? 'Daily' : 'Weekly'} Brief`,
       `Generated: ${ts}`,
+      `Template: ${tpl ? (lang === 'vi' ? tpl.labelVi : tpl.labelEn) : 'Custom Watchlist'}`,
+      `Lens: ${activeLens}${keywordFilter.trim() ? ` · Filter: "${keywordFilter.trim()}"` : ''}`,
       `Data note: Market indicators are delayed public feeds; verify before trading.`,
       ``,
       `## Market Snapshot`,
@@ -166,14 +224,53 @@ export const BusinessRadarView: React.FC<BusinessRadarViewProps> = ({
         (a, i) => `${i + 1}. **${a.titleVi}** — _${a.sourceName}_ (${a.publishedAt.slice(0, 10)})\n   ${a.sourceUrl}`,
       ),
     ].join('\n');
+  };
 
-    const blob = new Blob([lines], { type: 'text/markdown;charset=utf-8' });
+  const downloadMarkdown = (filename: string, content: string) => {
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `vista24-business-brief-${new Date().toISOString().slice(0, 10)}.md`;
+    link.download = filename;
     link.click();
     URL.revokeObjectURL(url);
+  };
+
+  const exportExecutiveBrief = () => {
+    downloadMarkdown(
+      `vista24-business-brief-${cadenceMode}-${new Date().toISOString().slice(0, 10)}.md`,
+      buildBriefMarkdown(),
+    );
+  };
+
+  const saveReportToArchive = () => {
+    const tpl = BUSINESS_RADAR_TEMPLATES.find((t) => t.id === activeTemplateId);
+    const report: SavedRadarReport = {
+      id: `radar-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+      cadence: cadenceMode,
+      title: `${cadenceMode === 'daily' ? (lang === 'vi' ? 'Bản tin ngày' : 'Daily Brief') : lang === 'vi' ? 'Tổng hợp tuần' : 'Weekly Brief'} · ${tpl ? (lang === 'vi' ? tpl.labelVi : tpl.labelEn) : lang === 'vi' ? 'Tùy chỉnh' : 'Custom'}`,
+      keyword: keywordFilter.trim(),
+      lens: activeLens,
+      templateLabel: tpl ? (lang === 'vi' ? tpl.labelVi : tpl.labelEn) : 'Custom',
+      signalCount: displayed.length,
+      markdown: buildBriefMarkdown(),
+    };
+    const next = [report, ...savedReports].slice(0, 30);
+    setSavedReports(next);
+    saveRadarReports(next);
+    setSavedNotice(
+      lang === 'vi'
+        ? `Đã lưu báo cáo vào kho lưu trữ cục bộ (${next.length}).`
+        : `Saved report to local archive (${next.length}).`,
+    );
+    window.setTimeout(() => setSavedNotice(''), 3000);
+  };
+
+  const deleteSavedReport = (id: string) => {
+    const next = savedReports.filter((r) => r.id !== id);
+    setSavedReports(next);
+    saveRadarReports(next);
   };
 
   const saveBriefToWorkspace = () => {
@@ -223,6 +320,28 @@ export const BusinessRadarView: React.FC<BusinessRadarViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex border border-stone-300 dark:border-stone-700 rounded-lg overflow-hidden text-xs font-semibold">
+            {(['daily', 'weekly'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setCadenceMode(mode)}
+                className={`px-2.5 py-1.5 transition-colors ${
+                  cadenceMode === mode
+                    ? 'bg-[#B91C1C] text-white'
+                    : 'bg-white dark:bg-[#191614] text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                }`}
+              >
+                {mode === 'daily'
+                  ? lang === 'vi'
+                    ? 'Ngày (24h)'
+                    : 'Daily (24h)'
+                  : lang === 'vi'
+                    ? 'Tuần (7d)'
+                    : 'Weekly (7d)'}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             onClick={fetchMarkets}
@@ -234,11 +353,19 @@ export const BusinessRadarView: React.FC<BusinessRadarViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={saveReportToArchive}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {lang === 'vi' ? 'Lưu báo cáo' : 'Archive Report'}
+          </button>
+          <button
+            type="button"
             onClick={saveBriefToWorkspace}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
           >
             <BookmarkPlus className="w-3.5 h-3.5" />
-            {lang === 'vi' ? 'Lưu vào Workspace' : 'Save Brief'}
+            {lang === 'vi' ? 'Lưu Workspace' : 'Save Brief'}
           </button>
           <button
             type="button"
@@ -473,36 +600,113 @@ export const BusinessRadarView: React.FC<BusinessRadarViewProps> = ({
                 : 'Signals are derived heuristically from public headlines and do not constitute financial or investment advice.'}
             </p>
           </div>
+
+          <div className="p-4 bg-white dark:bg-[#191614] border border-stone-200 dark:border-stone-800 rounded-lg space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300">
+              <span>{lang === 'vi' ? `Báo cáo đã lưu (${savedReports.length})` : `Saved Reports (${savedReports.length})`}</span>
+              <span className="font-mono text-[10px] font-normal text-stone-400">local</span>
+            </div>
+            {savedReports.length === 0 ? (
+              <p className="text-[11px] text-stone-500">
+                {lang === 'vi'
+                  ? 'Nhấn "Lưu báo cáo" để lưu bản tin ngày/tuần vào kho cục bộ.'
+                  : 'Click "Archive Report" to save daily/weekly snapshots locally.'}
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {savedReports.map((rep) => (
+                  <div
+                    key={rep.id}
+                    className="p-2.5 border border-stone-200 dark:border-stone-800 rounded-md bg-stone-50 dark:bg-stone-900/60 space-y-1 text-[11px]"
+                  >
+                    <div className="font-semibold text-[#141210] dark:text-[#F4F2ED] leading-snug">
+                      {rep.title}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-stone-500 font-mono tabular-nums">
+                      <span>
+                        {new Date(rep.createdAt).toLocaleDateString('vi-VN')} · {rep.signalCount} sig.
+                      </span>
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadMarkdown(
+                              `vista24-radar-${rep.cadence}-${rep.createdAt.slice(0, 10)}.md`,
+                              rep.markdown,
+                            )
+                          }
+                          className="text-stone-600 dark:text-stone-300 hover:text-[#B91C1C]"
+                          aria-label="Export saved report"
+                        >
+                          <Download className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteSavedReport(rep.id)}
+                          className="text-stone-400 hover:text-[#B91C1C]"
+                          aria-label="Delete saved report"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </aside>
 
         {/* Right: Signals Feed */}
         <section className="lg:col-span-8 space-y-4">
-          <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 dark:border-stone-800 pb-2">
-            {(
-              [
-                { id: 'all', vi: `Tất cả (${signals.all.length})`, en: `All (${signals.all.length})` },
-                { id: 'risk', vi: `Rủi ro (${signals.risk.length})`, en: `Risk (${signals.risk.length})` },
-                {
-                  id: 'opportunity',
-                  vi: `Cơ hội (${signals.opportunity.length})`,
-                  en: `Opportunity (${signals.opportunity.length})`,
-                },
-                { id: 'policy', vi: `Chính sách (${signals.policy.length})`, en: `Policy (${signals.policy.length})` },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveLens(tab.id)}
-                className={`px-3 py-1.5 text-xs font-semibold border-b-2 transition-colors ${
-                  activeLens === tab.id
-                    ? 'border-[#B91C1C] text-[#B91C1C]'
-                    : 'border-transparent text-stone-500 hover:text-[#141210] dark:hover:text-stone-200'
-                }`}
-              >
-                {lang === 'vi' ? tab.vi : tab.en}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800 pb-2">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { id: 'all', vi: `Tất cả (${signals.all.length})`, en: `All (${signals.all.length})` },
+                  { id: 'risk', vi: `Rủi ro (${signals.risk.length})`, en: `Risk (${signals.risk.length})` },
+                  {
+                    id: 'opportunity',
+                    vi: `Cơ hội (${signals.opportunity.length})`,
+                    en: `Opportunity (${signals.opportunity.length})`,
+                  },
+                  { id: 'policy', vi: `Chính sách (${signals.policy.length})`, en: `Policy (${signals.policy.length})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveLens(tab.id)}
+                  className={`px-3 py-1.5 text-xs font-semibold border-b-2 transition-colors ${
+                    activeLens === tab.id
+                      ? 'border-[#B91C1C] text-[#B91C1C]'
+                      : 'border-transparent text-stone-500 hover:text-[#141210] dark:hover:text-stone-200'
+                  }`}
+                >
+                  {lang === 'vi' ? tab.vi : tab.en}
+                </button>
+              ))}
+            </div>
+            <div className="relative w-full sm:w-56">
+              <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={keywordFilter}
+                onChange={(e) => setKeywordFilter(e.target.value)}
+                placeholder={lang === 'vi' ? 'Lọc từ khóa...' : 'Filter keyword...'}
+                className="w-full pl-8 pr-7 py-1 text-xs bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:ring-1 focus:ring-[#B91C1C]"
+              />
+              {keywordFilter && (
+                <button
+                  type="button"
+                  onClick={() => setKeywordFilter('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
+                  aria-label="Clear filter"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
           </div>
 
           {displayed.length === 0 ? (

@@ -103,7 +103,11 @@ import { AskArticlePanel } from './AskArticlePanel';
 import { TwoSidedDebateCard } from './TwoSidedDebateCard';
 import { ArticleChangelogBar } from './ArticleChangelogBar';
 import { LiveEditorialPinCard } from './LiveEditorialPinCard';
-import { VistaIntelligenceBriefCard } from './VistaIntelligenceBriefCard';
+import {
+  useVistaIntelligenceBrief,
+  VistaIntelligenceBriefPanel,
+} from './VistaIntelligenceBriefCard';
+import { useVistaImpact, VistaImpactPanel } from './VistaImpactCard';
 import { AutoAiBadgeIcon } from './AutoAiBadgeIcon';
 import { ArticleMetricContextStrip } from './ArticleMetricContextStrip';
 import { WalletImpactCalculator } from './WalletImpactCalculator';
@@ -243,6 +247,8 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const touchStartRef = useRef<{ x: number; y: number; ignore: boolean } | null>(null);
   const lightboxTouchStartXRef = useRef<number | null>(null);
   const voicePlayerRef = useRef<GoogleNewsVoicePlayer | null>(null);
+  const vistaBrief = useVistaIntelligenceBrief(article, lang);
+  const vistaImpact = useVistaImpact(article, lang);
   const isSpeaking = voiceState === 'playing' || voiceState === 'loading';
   const [selectedReaction, setSelectedReaction] = useState<'useful' | 'insightful' | 'hot' | null>(() => {
     try {
@@ -1801,186 +1807,244 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           )}
         </div>
 
-        {/* Multi-Source Coverage & Transparency Strip */}
+        {/* Compact Editorial Context & AI Toolbar (Corroboration, Changelog, Pin, 3-Tier, Bilingual, Ask, Digest) */}
         {!zenMode && (
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-stone-600 dark:text-stone-400">
-            <div className="inline-flex items-center gap-1.5 min-w-0">
-              <ShieldCheck
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  coverageMeta.level === 'high'
-                    ? 'text-emerald-700 dark:text-emerald-400'
-                    : coverageMeta.level === 'medium'
-                      ? 'text-amber-700 dark:text-amber-400'
-                      : 'text-stone-400'
-                }`}
-              />
-              <span className="truncate">
-                {coverageMeta.sourceList.length >= 2 ? (
-                  <>
-                    <strong className="text-stone-800 dark:text-stone-200 tabular-nums">
-                      {coverageMeta.sourceList.length} {lang === 'vi' ? 'báo lớn cùng đưa tin' : 'outlets reporting'}
-                    </strong>
-                    {' · '}
-                    <span>{coverageMeta.sourceList.slice(0, 4).join(', ')}</span>
-                    {' · '}
-                    <span className={coverageMeta.level === 'high' ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-amber-700 dark:text-amber-400 font-medium'}>
-                      {coverageMeta.level === 'high'
+          <div className="mt-2 rounded-xl border border-stone-200/80 dark:border-stone-800/80 bg-[#FAF9F7]/85 dark:bg-[#161412] px-2.5 py-1.5 space-y-1">
+            {/* Line 1: Multi-source corroboration + watch/compare */}
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] leading-tight text-stone-600 dark:text-stone-400">
+              <div
+                className="inline-flex items-center gap-1.5 min-w-0"
+                title={coverageMeta.sourceList.join(', ')}
+              >
+                <ShieldCheck
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    coverageMeta.level === 'high'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : coverageMeta.level === 'medium'
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-stone-400'
+                  }`}
+                />
+                <span className="truncate">
+                  {coverageMeta.sourceList.length >= 2 ? (
+                    <>
+                      <strong className="text-stone-800 dark:text-stone-200 tabular-nums">
+                        {coverageMeta.sourceList.length} {lang === 'vi' ? 'báo đưa tin' : 'outlets'}
+                      </strong>
+                      {' · '}
+                      <span>{coverageMeta.sourceList.slice(0, 3).join(', ')}</span>
+                      {coverageMeta.sourceList.length > 3 && (
+                        <span> +{coverageMeta.sourceList.length - 3}</span>
+                      )}
+                      {' · '}
+                      <span
+                        className={
+                          coverageMeta.level === 'high'
+                            ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                            : 'text-amber-700 dark:text-amber-400 font-medium'
+                        }
+                      >
+                        {coverageMeta.level === 'high'
+                          ? lang === 'vi'
+                            ? 'Tin cậy cao'
+                            : 'High'
+                          : lang === 'vi'
+                            ? 'Đa góc nhìn'
+                            : 'Multi-angle'}
+                      </span>
+                    </>
+                  ) : lang === 'vi' ? (
+                    `Nguồn ${article.sourceName} · Kiểm chứng AI`
+                  ) : (
+                    `Single-outlet report · ${article.sourceName}`
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5 shrink-0">
+                {onToggleWatchStory && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleWatchStory(article)}
+                    className={`inline-flex items-center gap-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                      isWatchedStory
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-stone-600 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171]'
+                    }`}
+                  >
+                    <Bell className="w-3 h-3" />
+                    <span>
+                      {isWatchedStory
                         ? lang === 'vi'
-                          ? 'Độ tin cậy cao'
-                          : 'High corroboration'
+                          ? 'Đang bám sát'
+                          : 'Watching'
                         : lang === 'vi'
-                          ? 'Đang mở rộng góc nhìn'
-                          : 'Multi-angle coverage'}
+                          ? 'Bám sát'
+                          : 'Watch'}
                     </span>
-                  </>
-                ) : lang === 'vi' ? (
-                  `Tin độc lập từ ${article.sourceName} · Kiểm chứng đa chiều bằng AI`
-                ) : (
-                  `Single-outlet report from ${article.sourceName}`
+                  </button>
                 )}
-              </span>
-            </div>
-            <div className="flex items-center gap-3 shrink-0">
-              {onToggleWatchStory && (
                 <button
                   type="button"
-                  onClick={() => onToggleWatchStory(article)}
-                  className={`inline-flex items-center gap-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                    isWatchedStory
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-stone-600 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171]'
+                  onClick={() => setShowCompareModal(true)}
+                  className="text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline whitespace-nowrap shrink-0"
+                >
+                  {lang === 'vi' ? 'So sánh →' : 'Compare →'}
+                </button>
+              </div>
+            </div>
+
+            {/* Line 2: Compact Article Update Changelog (renders only if >= 2 entries) */}
+            <ArticleChangelogBar
+              entries={changelogEntries}
+              currentArticleId={article.id}
+              lang={lang}
+              onSelectArticle={onSelectArticle}
+            />
+
+            {/* Line 3: Compact Live Editorial Pin Updates (slim single row when empty) */}
+            <LiveEditorialPinCard
+              articleId={article.id}
+              user={user}
+              lang={lang}
+            />
+
+            {/* Line 4: Unified Single-Row AI Tools Strip */}
+            <div className="border-t border-stone-200/70 dark:border-stone-800/70 pt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+              <div className="min-w-0 inline-flex items-center gap-1.5 text-[11px]">
+                <Sparkles className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171] shrink-0" />
+                <span className="font-semibold text-stone-900 dark:text-stone-100 whitespace-nowrap">
+                  VISTA AI
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void vistaBrief.runBrief()}
+                  disabled={vistaBrief.loading}
+                  className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap disabled:opacity-60 ${
+                    vistaBrief.data
+                      ? 'border-blue-600/50 bg-blue-50 dark:bg-blue-950/40 text-[#1D4ED8] dark:text-blue-300'
+                      : 'border-blue-200 dark:border-blue-900/60 bg-white dark:bg-stone-900 text-[#1D4ED8] dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/30'
                   }`}
                 >
-                  <Bell className="w-3 h-3" />
+                  {vistaBrief.loading && <Loader2 className="w-3 h-3 animate-spin" />}
                   <span>
-                    {isWatchedStory
+                    {vistaBrief.data
                       ? lang === 'vi'
-                        ? 'Đang bám sát'
-                        : 'Watching'
+                        ? 'Phân tích lại'
+                        : 'Refresh 3-tier'
                       : lang === 'vi'
-                        ? 'Bám sát vụ việc'
-                        : 'Watch story'}
+                        ? 'Phân tích 3 tầng'
+                        : '3-tier brief'}
                   </span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowCompareModal(true)}
-                className="text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline whitespace-nowrap shrink-0"
-              >
-                {lang === 'vi' ? 'So sánh góc nhìn →' : 'Compare coverage →'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* #1 Article Update Changelog */}
-        {!zenMode && (
-          <ArticleChangelogBar
-            entries={changelogEntries}
-            currentArticleId={article.id}
-            lang={lang}
-            onSelectArticle={onSelectArticle}
-          />
-        )}
-
-        {/* Live Editorial Pin Updates (Newsroom Desk) */}
-        {!zenMode && (
-          <LiveEditorialPinCard
-            articleId={article.id}
-            user={user}
-            lang={lang}
-          />
-        )}
-
-        {/* VISTA24 V3.0 On-Demand 3-Tier AI Intelligence Brief */}
-        {!zenMode && <VistaIntelligenceBriefCard article={article} lang={lang} />}
-
-        {/* Sleek Single-Row AI Executive Digest, Ask-Article & Bilingual VI/EN Ribbon */}
-        {!zenMode && (
-        <div className="mt-2.5 border border-stone-200/85 dark:border-stone-800/85 rounded-xl bg-white/90 dark:bg-[#161412] px-3 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0 flex items-center gap-2">
-              <Sparkles className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171] shrink-0" />
-              <p className="text-xs text-stone-700 dark:text-stone-200 truncate">
-                <span className="font-semibold text-stone-900 dark:text-stone-50">{t(lang, 'aiDigest')}</span>
-                <span className="hidden md:inline text-stone-500 dark:text-stone-400">
-                  {' · '}
-                  {lang === 'vi' ? 'Tóm tắt, Hỏi AI & Song ngữ VI/EN' : 'Digest, Ask AI & Bilingual'}
-                </span>
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleToggleBilingualInline}
-                className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                  bilingualInline
-                    ? 'border-[#B91C1C] bg-red-50 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
-                    : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:border-stone-300'
-                }`}
-              >
-                <Languages className="w-3 h-3" />
-                <span>{lang === 'vi' ? 'Song ngữ' : 'Bilingual'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAskTerm(null);
-                  setShowAskPanel((v) => !v);
-                }}
-                className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                  showAskPanel
-                    ? 'border-[#B91C1C] bg-red-50 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
-                    : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:border-stone-300'
-                }`}
-              >
-                <HelpCircle className="w-3 h-3" />
-                <span>{lang === 'vi' ? 'Hỏi bài báo' : 'Ask AI'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleGenerateDigest}
-                disabled={loadingDigest}
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
-              >
-                {loadingDigest ? (
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                ) : (
-                  <Sparkles className="w-3 h-3" />
-                )}
-                <span>
-                  {loadingDigest
-                    ? t(lang, 'generatingDigest')
-                    : digest
+                <button
+                  type="button"
+                  onClick={() => void vistaImpact.runImpact()}
+                  disabled={vistaImpact.loading}
+                  className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap disabled:opacity-60 ${
+                    vistaImpact.data
+                      ? 'border-emerald-600/50 bg-emerald-50 dark:bg-emerald-950/40 text-[#047857] dark:text-emerald-300'
+                      : 'border-emerald-200 dark:border-emerald-900/60 bg-white dark:bg-stone-900 text-[#047857] dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
+                  }`}
+                >
+                  {vistaImpact.loading && <Loader2 className="w-3 h-3 animate-spin" />}
+                  <span>
+                    {vistaImpact.data
                       ? lang === 'vi'
-                        ? 'Làm mới'
-                        : 'Refresh'
+                        ? 'Làm mới tác động'
+                        : 'Refresh impact'
                       : lang === 'vi'
-                        ? 'Tóm tắt'
-                        : 'Summary'}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {digestError && (
-            <p className="mt-1.5 text-xs text-red-700 dark:text-red-400">{digestError}</p>
-          )}
-
-          {digest && (
-            <ul className="mt-2 pt-2 border-t border-stone-200/75 dark:border-stone-800/75 space-y-1.5 text-[13.5px] text-stone-700 dark:text-stone-200 leading-snug">
-              {(lang === 'en' ? digest.bulletsEn : digest.bulletsVi).map((point, idx) => (
-                <li key={idx} className="flex items-start gap-2">
-                  <span className="font-mono text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] mt-0.5 shrink-0 tabular-nums">
-                    0{idx + 1}.
+                        ? 'Tác động'
+                        : 'Impact'}
                   </span>
-                  <span>{point}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleBilingualInline}
+                  className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    bilingualInline
+                      ? 'border-[#B91C1C] bg-red-50 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
+                      : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:border-stone-300'
+                  }`}
+                >
+                  <Languages className="w-3 h-3" />
+                  <span>{lang === 'vi' ? 'Song ngữ' : 'Bilingual'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAskTerm(null);
+                    setShowAskPanel((v) => !v);
+                  }}
+                  className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    showAskPanel
+                      ? 'border-[#B91C1C] bg-red-50 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171]'
+                      : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:border-stone-300'
+                  }`}
+                >
+                  <HelpCircle className="w-3 h-3" />
+                  <span>{lang === 'vi' ? 'Hỏi AI' : 'Ask AI'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGenerateDigest}
+                  disabled={loadingDigest}
+                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
+                >
+                  {loadingDigest ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3 h-3" />
+                  )}
+                  <span>
+                    {loadingDigest
+                      ? t(lang, 'generatingDigest')
+                      : digest
+                        ? lang === 'vi'
+                          ? 'Làm mới'
+                          : 'Refresh'
+                        : lang === 'vi'
+                          ? 'Tóm tắt'
+                          : 'Summary'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {digestError && (
+              <p className="pt-1 text-xs text-red-700 dark:text-red-400">{digestError}</p>
+            )}
+
+            {digest && (
+              <ul className="mt-1.5 pt-1.5 border-t border-stone-200/75 dark:border-stone-800/75 space-y-1 text-[13px] text-stone-700 dark:text-stone-200 leading-snug">
+                {(lang === 'en' ? digest.bulletsEn : digest.bulletsVi).map((point, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <span className="font-mono text-[10.5px] font-semibold text-[#B91C1C] dark:text-[#F87171] mt-0.5 shrink-0 tabular-nums">
+                      0{idx + 1}.
+                    </span>
+                    <span>{point}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <VistaIntelligenceBriefPanel
+              lang={lang}
+              data={vistaBrief.data}
+              error={vistaBrief.error}
+              saved={vistaBrief.saved}
+              onSave={vistaBrief.saveBrief}
+            />
+            <VistaImpactPanel
+              lang={lang}
+              data={vistaImpact.data}
+              error={vistaImpact.error}
+              errorCode={vistaImpact.errorCode}
+              saved={vistaImpact.saved}
+              onSave={vistaImpact.saveImpact}
+            />
+          </div>
         )}
 
         {/* Ask This Article AI Panel (Q&A + Highlighted Term Explainer) */}

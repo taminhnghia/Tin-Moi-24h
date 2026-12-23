@@ -60,6 +60,32 @@ export interface ClusteredEvent {
   citations: InfoCitation[];
   entities: InfoEntityRef[];
   edges: InfoEventEdge[];
+  industries?: string[];
+  epistemicNote?: string;
+}
+
+export interface PulseTopic {
+  id: string;
+  label: string;
+  category: string;
+  articleCount: number;
+  sourceCount: number;
+  recentCount6h: number;
+  momentumLabel: 'rising' | 'steady' | 'emerging';
+  momentumScore: number;
+  scoringExplanation: string;
+  regions: string[];
+  industries: string[];
+  topEntities: string[];
+  sampleCitations: InfoCitation[];
+}
+
+export interface PulseSnapshot {
+  generatedAt: string;
+  articlePoolCount: number;
+  methodologyNote: string;
+  topics: PulseTopic[];
+  topEntities: InfoEntityRef[];
 }
 
 export interface CorrectionRecord {
@@ -188,6 +214,30 @@ export function extractEntitiesFromText(text: string): {
   };
 }
 
+const KNOWN_INDUSTRIES: { pattern: RegExp; canonical: string }[] = [
+  { pattern: /\b(ca phe|robusta|arabica|nong san|gao|sau rieng|ho tieu|xuat khau nong)\b/i, canonical: 'Nông sản & Cà phê' },
+  { pattern: /\b(ban le|tieu dung|sieu thi|fmcg|suc mua|chuoi cua hang)\b/i, canonical: 'FMCG & Bán lẻ' },
+  { pattern: /\b(thuong mai dien tu|shopee|tiktok shop|lazada|livestream|tmdt)\b/i, canonical: 'Thương mại điện tử' },
+  { pattern: /\b(erp|saas|chuyen doi so|cloud|dien toan dam may|phan mem doanh nghiep)\b/i, canonical: 'ERP & SaaS' },
+  { pattern: /\b(bat dong san|chung cu|nha o|bang gia dat|khu cong nghiep|can ho)\b/i, canonical: 'Bất động sản' },
+  { pattern: /\b(du lich|khach san|visa|hang khong|nghi duong|luu tru)\b/i, canonical: 'Du lịch & Lưu trú' },
+  { pattern: /\b(ngan hang|lai suat|ty gia|tin dung|chung khoan|trai phieu|vn index|vn-index)\b/i, canonical: 'Tài chính & Ngân hàng' },
+  { pattern: /\b(ban dan|chip|tri tue nhan tao|5g|data center|an ninh mang|cong nghe)\b/i, canonical: 'Công nghệ & Bán dẫn' },
+  { pattern: /\b(logistics|cang bien|container|van tai|chuoi cung ung|kho bai)\b/i, canonical: 'Logistics & Chuỗi cung ứng' },
+  { pattern: /\b(giao duc|tuyen dung|viec lam|dai hoc|dao tao|nhan su)\b/i, canonical: 'Giáo dục & Nhân lực' },
+  { pattern: /\b(truyen thong|mang xa hoi|quang cao so|youtube|facebook|tiktok)\b/i, canonical: 'Truyền thông số' },
+  { pattern: /\b(san xuat|nha may|che tao|xuat nhap khau|cong nghiep|det may)\b/i, canonical: 'Sản xuất' },
+];
+
+export function inferIndustriesFromText(text: string): string[] {
+  const folded = foldVietnameseText(text);
+  const found: string[] = [];
+  for (const ind of KNOWN_INDUSTRIES) {
+    if (ind.pattern.test(folded)) found.push(ind.canonical);
+  }
+  return Array.from(new Set(found)).slice(0, 4);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Event Clustering & Evidence-Backed Event Graph Builder                     */
 /* -------------------------------------------------------------------------- */
@@ -304,6 +354,8 @@ export function buildEventGraph(articles: InfoArticleInput[], maxEvents = 18): {
     }
 
     const timestamps = group.map((g) => new Date(g.publishedAt).getTime()).sort((a, b) => a - b);
+    const combinedText = group.map((g) => `${g.titleVi} ${g.summaryVi}`).join(' ');
+    const industries = inferIndustriesFromText(combinedText);
 
     return {
       id: eventId,
@@ -319,6 +371,11 @@ export function buildEventGraph(articles: InfoArticleInput[], maxEvents = 18): {
       citations,
       entities: eventEntities,
       edges,
+      industries,
+      epistemicNote:
+        sourceCountMap.size >= 2
+          ? `Reported across ${sourceCountMap.size} outlets; cross-check linked originals for exact wording.`
+          : 'Single-outlet report; treat details as reported claims until independently corroborated.',
     };
   });
 
@@ -331,6 +388,63 @@ export function buildEventGraph(articles: InfoArticleInput[], maxEvents = 18): {
     topEntities,
     generatedAt: new Date().toISOString(),
     articlePoolCount: cleaned.length,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* VISTA Pulse — Transparent Trending-Topic Intelligence Engine               */
+/* -------------------------------------------------------------------------- */
+
+export function buildPulseSnapshot(articles: InfoArticleInput[], maxTopics = 12): PulseSnapshot {
+  const graph = buildEventGraph(articles, 28);
+  const nowMs = Date.now();
+  const sixHoursMs = 6 * 60 * 60 * 1000;
+
+  const topics: PulseTopic[] = graph.events.slice(0, maxTopics).map((evt) => {
+    const recentCount6h = evt.citations.filter((c) => {
+      const ts = new Date(c.publishedAt).getTime();
+      return !Number.isNaN(ts) && nowMs - ts <= sixHoursMs;
+    }).length;
+
+    // Transparent additive coverage metric (NOT a claim of real-world importance or truth)
+    const momentumScore = evt.sourceCount * 3 + evt.articleCount * 2 + recentCount6h * 2;
+    const momentumLabel: PulseTopic['momentumLabel'] =
+      evt.sourceCount >= 3 || recentCount6h >= 3
+        ? 'rising'
+        : evt.sourceCount >= 2 || recentCount6h >= 1
+          ? 'emerging'
+          : 'steady';
+
+    const regions = evt.entities.filter((en) => en.type === 'location').map((en) => en.name).slice(0, 3);
+    const industries = evt.industries && evt.industries.length > 0 ? evt.industries : [evt.category];
+    const topEntities = evt.entities.slice(0, 4).map((en) => en.name);
+
+    return {
+      id: evt.id,
+      label: evt.title.slice(0, 96),
+      category: evt.category,
+      articleCount: evt.articleCount,
+      sourceCount: evt.sourceCount,
+      recentCount6h,
+      momentumLabel,
+      momentumScore,
+      scoringExplanation: `Coverage frequency index = ${evt.sourceCount} outlets × 3 + ${evt.articleCount} articles × 2 + ${recentCount6h} recent (6h) × 2. Reflects media volume only, not verified importance.`,
+      regions,
+      industries,
+      topEntities,
+      sampleCitations: evt.citations.slice(0, 4),
+    };
+  });
+
+  topics.sort((a, b) => b.momentumScore - a.momentumScore || b.sourceCount - a.sourceCount);
+
+  return {
+    generatedAt: new Date().toISOString(),
+    articlePoolCount: graph.articlePoolCount,
+    methodologyNote:
+      'VISTA Pulse ranks clusters solely by source count, article count, and recency (6h window). High coverage volume does not guarantee factual importance or truth.',
+    topics,
+    topEntities: graph.topEntities,
   };
 }
 

@@ -35,6 +35,7 @@ import {
 import {
   getStorageStatusSnapshot,
   rssCircuitBreakers,
+  runWithConcurrencyLimit,
   vistaMemoryCache,
   withExponentialBackoff,
 } from './vistaCache.js';
@@ -42,6 +43,7 @@ import { getAiGatewayStatus, runAiGatewayJson } from './vistaAiGateway.js';
 import {
   addCorrectionRecord,
   buildEventGraph,
+  buildPulseSnapshot,
   listCorrectionRecords,
   updateCorrectionStatus,
 } from './vistaInfoEngine.js';
@@ -1905,8 +1907,10 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
     isAllowedRssUrl(f.rssUrl)
   );
 
-  const results = await Promise.allSettled(
-    feedsToFetch.map(async (feedCfg) => {
+  const results = await runWithConcurrencyLimit(
+    feedsToFetch,
+    8,
+    async (feedCfg) => {
       const t0 = Date.now();
       const breakerKey = `${feedCfg.defaultCategory}:${feedCfg.domain.replace(/^www\./, '')}`;
       if (!rssCircuitBreakers.canRequest(breakerKey)) {
@@ -1915,7 +1919,7 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
       try {
         const parsed = await withExponentialBackoff(
           () => rssParser.parseURL(feedCfg.rssUrl),
-          { maxRetries: 1, baseDelayMs: 180, maxDelayMs: 450 },
+          { maxRetries: 1, baseDelayMs: 180, maxDelayMs: 450, jitter: true },
         );
         const items = (parsed.items || []).slice(0, 5);
         const mapped: AggregatedArticle[] = items.map((item, idx) => {
@@ -1973,7 +1977,7 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
         });
         throw err;
       }
-    })
+    },
   );
 
   const seenTitles = new Set<string>();
@@ -2344,6 +2348,21 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     const storageStatus = getStorageStatusSnapshot();
     const aiGateway = getAiGatewayStatus();
     const isFresh = lastFetchedAt > 0 && Date.now() - lastFetchedAt < CACHE_TTL_MS;
+    const flags = getVistaFeatureFlags();
+    const integrations = {
+      rssAggregation: cachedArticles.length > 0 ? 'ACTIVE' : 'DEGRADED',
+      memoryCache: 'ACTIVE',
+      firestorePersistentCache: 'NOT_CONFIGURED',
+      redisCache: process.env.REDIS_URL ? 'OPTIONAL' : 'NOT_CONFIGURED',
+      firebaseTokenVerifier: authStatus.enforcing ? 'ACTIVE' : 'NOT_CONFIGURED',
+      tokenRevocationCheck: authStatus.revocationCheckActive ? 'ACTIVE' : 'NOT_CONFIGURED',
+      aiGemini: aiGateway.providersConfigured.gemini ? 'ACTIVE' : 'NOT_CONFIGURED',
+      aiGroq: aiGateway.providersConfigured.groq ? 'OPTIONAL' : 'NOT_CONFIGURED',
+      aiOpenRouter: aiGateway.providersConfigured.openrouter ? 'OPTIONAL' : 'NOT_CONFIGURED',
+      billing: flags.billingEnabled ? 'ACTIVE' : 'DISABLED',
+      autoPublish: flags.autoPublishEnabled ? 'ACTIVE' : 'DISABLED',
+      backgroundPush: flags.backgroundPushVerified ? 'ACTIVE' : 'DISABLED',
+    };
     return res.json({
       brand: VISTA_BRAND,
       version: VISTA_VERSION,
@@ -2353,7 +2372,8 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       auth: authStatus,
       storage: storageStatus,
       aiGateway,
-      featureFlags: getVistaFeatureFlags(),
+      integrations,
+      featureFlags: flags,
       entitlements: VISTA_ENTITLEMENTS,
       aiUsage: getAiUsageSnapshot(),
       sourceHealth: getSourceHealthSnapshot(),
@@ -2366,6 +2386,112 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       },
       generatedAt: new Date().toISOString(),
     });
+  });
+
+  // VISTA24 V4.5 — VISTA Pulse (Transparent Trending-Topic Intelligence Engine)
+  router.get('/vista/pulse', async (_req, res) => {
+    try {
+      res.setHeader('Cache-Control', buildSwrCacheHeader(90, 300));
+      let pool = cachedArticles;
+      if (pool.length === 0) {
+        const fetched = await fetchLiveVietnameseFeeds();
+        pool = fetched.articles || [];
+      }
+      const pulse = buildPulseSnapshot(pool, 12);
+      return res.json({
+        brand: VISTA_BRAND,
+        version: VISTA_VERSION,
+        stale: lastFetchedAt > 0 && Date.now() - lastFetchedAt >= CACHE_TTL_MS,
+        lastFetchedAt: lastFetchedAt > 0 ? new Date(lastFetchedAt).toISOString() : null,
+        ...pulse,
+      });
+    } catch (err) {
+      return res.status(500).json({ error: redactSecrets(err) });
+    }
+  });
+
+  // VISTA24 V4.5 — Evidence-Based Event Impact & Opportunities Analysis
+  router.post('/vista/impact', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        titleVi?: string;
+        summaryVi?: string;
+        sourceName?: string;
+        sourceUrl?: string;
+        category?: string;
+        lang?: string;
+      };
+      const title = String(body.titleVi || '').trim().slice(0, 260);
+      if (title.length < 6) {
+        return res.status(400).json({ error: 'Valid article title is required.' });
+      }
+      const summary = String(body.summaryVi || '').trim().slice(0, 900);
+      const sourceName = String(body.sourceName || 'Source').trim().slice(0, 120);
+      const sourceUrl = String(body.sourceUrl || '').trim().slice(0, 500);
+      const lang = body.lang === 'en' ? 'en' : 'vi';
+      const user = getAuthenticatedUser(req);
+
+      const sysPrompt =
+        lang === 'en'
+          ? 'You are VISTA24 Impact Analyst. Separate verified facts strictly stated in the input from cautious hypotheses. Never invent prices, returns, citations, or dates. Return JSON: {whatHappened, whyItMatters, implications:{consumers,businesses,supplyChain,costs,regulation,strategy}, uncertainties, suggestedActions:string[]}. Keep concise.'
+          : 'Bạn là chuyên viên phân tích tác động VISTA24. Tách bạch rõ dữ kiện có trong tin gốc và giả thuyết thận trọng. Tuyệt đối không bịa số liệu giá, lợi nhuận, nguồn trích dẫn hay ngày tháng. Trả về JSON: {whatHappened, whyItMatters, implications:{consumers,businesses,supplyChain,costs,regulation,strategy}, uncertainties, suggestedActions:string[]}. Viết ngắn gọn tiếng Việt.';
+
+      const gwRes = await runAiGatewayJson<{
+        whatHappened: string;
+        whyItMatters: string;
+        implications: {
+          consumers: string;
+          businesses: string;
+          supplyChain: string;
+          costs: string;
+          regulation: string;
+          strategy: string;
+        };
+        uncertainties: string;
+        suggestedActions: string[];
+      }>({
+        route: 'vista_impact',
+        userId: user?.uid || getClientIpFromHeaders(req.headers),
+        systemInstruction: sysPrompt,
+        untrustedLabel: 'ARTICLE_CONTEXT',
+        untrustedData: `Source: ${sourceName}\nTitle: ${title}\nSummary: ${summary}`,
+        modelTier: 'fast',
+        maxInputChars: 1800,
+        cacheTtlMs: 30 * 60 * 1000,
+      });
+
+      if (!gwRes.ok || !gwRes.data) {
+        return res.status(gwRes.errorCode === 'QUOTA_EXCEEDED' ? 429 : 503).json({
+          errorCode: gwRes.errorCode || 'NO_PROVIDER',
+          quotaScope: gwRes.quotaScope,
+          error:
+            gwRes.errorCode === 'QUOTA_EXCEEDED'
+              ? lang === 'vi'
+                ? 'Đã đạt hạn mức phân tích AI tạm thời trên instance này.'
+                : 'Temporary per-instance AI quota reached.'
+              : lang === 'vi'
+                ? 'Chưa có nhà cung cấp AI khả dụng trên máy chủ để tạo phân tích tác động.'
+                : 'No server-side AI provider is currently available for impact analysis.',
+        });
+      }
+
+      return res.json({
+        brand: VISTA_BRAND,
+        version: VISTA_VERSION,
+        provider: gwRes.provider,
+        engine: gwRes.engine,
+        cached: gwRes.cached,
+        quotaScope: gwRes.quotaScope,
+        supportingSources: [{ sourceName, sourceUrl, title }],
+        epistemicNotice:
+          lang === 'vi'
+            ? 'Phân tích AI chỉ mang tính tham khảo, tách biệt giữa dữ kiện bài báo và nhận định giả thuyết. Không phải khuyến nghị đầu tư.'
+            : 'AI-generated analysis separates source facts from cautious hypotheses. Not financial advice.',
+        ...gwRes.data,
+      });
+    } catch (err) {
+      return res.status(500).json({ error: redactSecrets(err) });
+    }
   });
 
   // VISTA24 V4 — Live Event Graph (Clustered Stories, Entities & Supporting Citations)

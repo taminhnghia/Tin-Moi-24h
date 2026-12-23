@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
   Bookmark,
   BookmarkCheck,
+  Clock,
   Download,
   ExternalLink,
   GitBranch,
@@ -10,7 +12,11 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { Lang } from '../types';
-import type { ClusteredEventClient, InfoEntityRefClient } from '../lib/vistaEntities';
+import type {
+  ClusteredEventClient,
+  InfoEntityRefClient,
+  PulseSnapshotClient,
+} from '../lib/vistaEntities';
 
 interface VistaEventGraphViewProps {
   lang: Lang;
@@ -23,12 +29,14 @@ const EVENT_NOTES_KEY = 'tm24_event_notes_v1';
 export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, onBack }) => {
   const [events, setEvents] = useState<ClusteredEventClient[]>([]);
   const [topEntities, setTopEntities] = useState<InfoEntityRefClient[]>([]);
+  const [pulse, setPulse] = useState<PulseSnapshotClient | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'graph' | 'list'>('graph');
+  const [viewMode, setViewMode] = useState<'graph' | 'timeline' | 'list'>('graph');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [lastFetchedAt, setLastFetchedAt] = useState<string | null>(null);
+  const [showPulseMethodology, setShowPulseMethodology] = useState(false);
 
   const [followedIds, setFollowedIds] = useState<string[]>(() => {
     try {
@@ -52,9 +60,12 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
     setLoading(true);
     setError(null);
     try {
-      const resp = await fetch('/api/vista/events');
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = (await resp.json()) as {
+      const [evtResp, pulseResp] = await Promise.all([
+        fetch('/api/vista/events'),
+        fetch('/api/vista/pulse'),
+      ]);
+      if (!evtResp.ok) throw new Error(`HTTP ${evtResp.status}`);
+      const data = (await evtResp.json()) as {
         events?: ClusteredEventClient[];
         topEntities?: InfoEntityRefClient[];
         stale?: boolean;
@@ -67,6 +78,9 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
       setLastFetchedAt(data.lastFetchedAt || null);
       if (nextEvents.length > 0 && !selectedId) {
         setSelectedId(nextEvents[0].id);
+      }
+      if (pulseResp.ok) {
+        setPulse((await pulseResp.json()) as PulseSnapshotClient);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load Event Graph');
@@ -113,9 +127,11 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
       `# ${evt.title}`,
       ``,
       `- Category: ${evt.category}`,
+      `- Industries: ${(evt.industries || []).join(', ') || 'General'}`,
       `- Sources: ${evt.sourceCount} (${evt.articleCount} articles)`,
       `- Timeline: ${evt.firstSeenAt} → ${evt.latestAt}`,
       `- Permission mode: ${evt.permissionMode}`,
+      `- Epistemic note: ${evt.epistemicNote || 'Cross-check cited original sources.'}`,
       ``,
       `## Summary`,
       evt.summary,
@@ -129,7 +145,7 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
       `## Personal Notes`,
       notes[evt.id] || '_None_',
       ``,
-      `_Exported from VISTA24 V4.0 Event Graph_`,
+      `_Exported from VISTA24 V4.5.0 Event Graph 2.0_`,
     ].join('\n');
 
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
@@ -141,26 +157,30 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
     URL.revokeObjectURL(url);
   };
 
-  // Compute deterministic radial SVG nodes around the selected event
   const graphNodes = useMemo(() => {
     if (!selectedEvent) return [];
-    const targets: { id: string; label: string; kind: 'source' | 'entity'; x: number; y: number }[] = [];
+    const targets: { id: string; label: string; kind: 'source' | 'entity' | 'industry'; x: number; y: number }[] = [];
     const rawItems = [
-      ...selectedEvent.sources.slice(0, 5).map((s) => ({
+      ...selectedEvent.sources.slice(0, 4).map((s) => ({
         id: `src:${s.name}`,
         label: s.name,
         kind: 'source' as const,
       })),
-      ...selectedEvent.entities.slice(0, 6).map((en) => ({
+      ...selectedEvent.entities.slice(0, 5).map((en) => ({
         id: en.id,
         label: en.name,
         kind: 'entity' as const,
       })),
+      ...(selectedEvent.industries || []).slice(0, 2).map((ind) => ({
+        id: `ind:${ind}`,
+        label: ind,
+        kind: 'industry' as const,
+      })),
     ];
     const cx = 240;
     const cy = 150;
-    const rx = 165;
-    const ry = 105;
+    const rx = 168;
+    const ry = 108;
     rawItems.forEach((item, idx) => {
       const angle = (Math.PI * 2 * idx) / Math.max(1, rawItems.length) - Math.PI / 2;
       targets.push({
@@ -172,8 +192,16 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
     return targets;
   }, [selectedEvent]);
 
+  const sortedTimelineCitations = useMemo(() => {
+    if (!selectedEvent) return [];
+    return [...selectedEvent.citations].sort(
+      (a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime(),
+    );
+  }, [selectedEvent]);
+
   return (
-    <section className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 tm24-fade-in">
+    <section className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 tm24-fade-in space-y-6">
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-stone-200 dark:border-stone-800">
         <div>
           <button
@@ -184,45 +212,42 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
             <ArrowLeft className="w-3.5 h-3.5" />
             {lang === 'en' ? 'Back to Discover' : 'Quay lại Trang chủ'}
           </button>
-          <p className="text-[11px] uppercase tracking-[0.16em] text-[#B91C1C] dark:text-red-400 font-semibold">
-            VISTA24 · {lang === 'en' ? 'Source-Cited Event Graph' : 'Đồ thị sự kiện có trích dẫn nguồn'}
+          <p className="text-[11px] font-semibold text-[#B91C1C] dark:text-red-400 tracking-wide">
+            VISTA24 · {lang === 'en' ? 'Pulse & Event Graph 2.0' : 'VISTA Pulse & Đồ thị sự kiện 2.0'}
           </p>
           <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-stone-900 dark:text-stone-100 mt-1">
             {lang === 'en' ? 'Event Intelligence Graph' : 'Liên kết sự kiện & thực thể'}
           </h1>
           <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">
             {lang === 'en'
-              ? 'Every relationship links directly to source articles and publication timestamps.'
-              : 'Mọi mối liên kết đều bám sát nguồn bài báo gốc và mốc thời gian xuất bản.'}
+              ? 'Every relationship links directly to source articles and timestamps. Coverage volume is distinct from verified importance.'
+              : 'Mọi liên kết đều gắn dẫn chứng bài gốc và mốc thời gian. Tần suất đưa tin được tách bạch khỏi mức độ quan trọng đã kiểm chứng.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex border border-stone-200 dark:border-stone-700 rounded-md overflow-hidden bg-white dark:bg-stone-900">
-            <button
-              type="button"
-              onClick={() => setViewMode('graph')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium cursor-pointer ${
-                viewMode === 'graph'
-                  ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900'
-                  : 'text-stone-600 dark:text-stone-300'
-              }`}
-            >
-              <GitBranch className="w-3.5 h-3.5" />
-              {lang === 'en' ? 'Graph' : 'Đồ thị'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium cursor-pointer ${
-                viewMode === 'list'
-                  ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900'
-                  : 'text-stone-600 dark:text-stone-300'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-              {lang === 'en' ? 'List view' : 'Danh sách'}
-            </button>
+            {(
+              [
+                { id: 'graph', icon: <GitBranch className="w-3.5 h-3.5" />, vi: 'Đồ thị', en: 'Graph' },
+                { id: 'timeline', icon: <Clock className="w-3.5 h-3.5" />, vi: 'Dòng thời gian', en: 'Timeline' },
+                { id: 'list', icon: <List className="w-3.5 h-3.5" />, vi: 'Bảng', en: 'Table' },
+              ] as const
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => setViewMode(mode.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  viewMode === mode.id
+                    ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900'
+                    : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                }`}
+              >
+                {mode.icon}
+                {lang === 'en' ? mode.en : mode.vi}
+              </button>
+            ))}
           </div>
           <button
             type="button"
@@ -236,8 +261,73 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
         </div>
       </div>
 
+      {/* VISTA Pulse Trending Topics Strip */}
+      {pulse && pulse.topics.length > 0 && (
+        <section className="border-b border-stone-200 dark:border-stone-800 pb-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-2 text-sm font-semibold text-stone-900 dark:text-stone-100">
+              <Activity className="w-4 h-4 text-[#B91C1C] dark:text-red-400" />
+              <span>{lang === 'en' ? 'VISTA Pulse — Emerging Coverage' : 'VISTA Pulse — Chủ đề nổi lên'}</span>
+              <span className="text-xs font-normal text-stone-500 dark:text-stone-400 tabular-nums">
+                · {pulse.articlePoolCount} {lang === 'en' ? 'articles scanned' : 'bài đã quét'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPulseMethodology((v) => !v)}
+              className="text-xs font-medium text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 underline cursor-pointer"
+            >
+              {showPulseMethodology
+                ? lang === 'en' ? 'Hide formula' : 'Ẩn cách tính'
+                : lang === 'en' ? 'How Pulse scores' : 'Cách tính điểm Pulse'}
+            </button>
+          </div>
+          {showPulseMethodology && (
+            <p className="text-xs text-stone-600 dark:text-stone-400 bg-stone-50 dark:bg-stone-900/70 border border-stone-200 dark:border-stone-800 rounded-md px-3 py-2 leading-relaxed">
+              {pulse.methodologyNote}
+            </p>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {pulse.topics.slice(0, 4).map((topic) => (
+              <button
+                key={topic.id}
+                type="button"
+                onClick={() => setSelectedId(topic.id)}
+                title={topic.scoringExplanation}
+                className={`text-left p-3 border rounded-md transition-colors cursor-pointer ${
+                  selectedEvent?.id === topic.id
+                    ? 'border-[#B91C1C] bg-red-50/40 dark:bg-red-950/20'
+                    : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60 hover:border-stone-400 dark:hover:border-stone-600'
+                }`}
+              >
+                <div className="text-[11px] text-stone-500 dark:text-stone-400 tabular-nums flex items-center justify-between gap-2">
+                  <span>
+                    {topic.momentumLabel === 'rising'
+                      ? lang === 'en' ? 'Rising coverage' : 'Tăng nhanh'
+                      : topic.momentumLabel === 'emerging'
+                        ? lang === 'en' ? 'Emerging' : 'Mới nổi'
+                        : lang === 'en' ? 'Steady' : 'Ổn định'}
+                  </span>
+                  <span className="font-mono">
+                    {topic.sourceCount} src · idx {topic.momentumScore}
+                  </span>
+                </div>
+                <div className="text-sm font-medium text-stone-900 dark:text-stone-100 mt-1 line-clamp-2 leading-snug">
+                  {topic.label}
+                </div>
+                {(topic.regions.length > 0 || topic.industries.length > 0) && (
+                  <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-1.5 truncate">
+                    {[...topic.industries.slice(0, 1), ...topic.regions.slice(0, 2)].join(' · ')}
+                  </div>
+                )}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {lastFetchedAt && (
-        <div className="py-2.5 text-xs text-stone-500 dark:text-stone-400 border-b border-stone-200/80 dark:border-stone-800 tabular-nums">
+        <div className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
           {lang === 'en' ? 'Clustered from live snapshot at' : 'Phân cụm từ dữ liệu lúc'}{' '}
           {new Date(lastFetchedAt).toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN')}
           {stale ? (lang === 'en' ? ' · Stale snapshot' : ' · Dữ liệu tạm cũ') : ''}
@@ -245,13 +335,13 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
       )}
 
       {error && (
-        <div className="my-4 p-4 border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-sm text-red-800 dark:text-red-300">
+        <div className="p-4 border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-sm text-red-800 dark:text-red-300">
           {error}
         </div>
       )}
 
       {loading && events.length === 0 ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-4 space-y-3">
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="h-20 tm24-shimmer border border-stone-200 dark:border-stone-800" />
@@ -260,10 +350,10 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
           <div className="lg:col-span-8 h-80 tm24-shimmer border border-stone-200 dark:border-stone-800" />
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* Left Event Cluster Selector */}
           <div className="lg:col-span-4 space-y-2">
-            <h2 className="text-xs uppercase tracking-[0.14em] font-semibold text-stone-500 dark:text-stone-400 mb-3">
+            <h2 className="text-xs font-semibold text-stone-500 dark:text-stone-400 mb-3">
               {lang === 'en' ? `Active Event Clusters (${events.length})` : `Cụm sự kiện (${events.length})`}
             </h2>
             <div className="divide-y divide-stone-200 dark:divide-stone-800 border-t border-b border-stone-200 dark:border-stone-800 max-h-[600px] overflow-y-auto">
@@ -298,8 +388,8 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
 
             {topEntities.length > 0 && (
               <div className="pt-4">
-                <h3 className="text-xs uppercase tracking-[0.14em] font-semibold text-stone-500 dark:text-stone-400 mb-2">
-                  {lang === 'en' ? 'Top Entities in Feed' : 'Thực thể nổi bật'}
+                <h3 className="text-xs font-semibold text-stone-500 dark:text-stone-400 mb-2">
+                  {lang === 'en' ? 'Frequently Mentioned Entities' : 'Thực thể xuất hiện nhiều'}
                 </h3>
                 <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed tabular-nums">
                   {topEntities
@@ -311,15 +401,19 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
             )}
           </div>
 
-          {/* Right Event Detail & Graph/List Visualization */}
+          {/* Right Event Detail & Graph/Timeline/Table Visualization */}
           <div className="lg:col-span-8 space-y-6">
             {selectedEvent && (
               <>
                 <div className="border-b border-stone-200 dark:border-stone-800 pb-4">
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
                     <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
-                      {selectedEvent.category} · {selectedEvent.sourceCount}{' '}
-                      {lang === 'en' ? 'sources' : 'nguồn'} · {selectedEvent.permissionMode}
+                      {[
+                        selectedEvent.category,
+                        ...(selectedEvent.industries || []).slice(0, 2),
+                        `${selectedEvent.sourceCount} ${lang === 'en' ? 'sources' : 'nguồn'}`,
+                        selectedEvent.permissionMode,
+                      ].join(' · ')}
                     </span>
                     <div className="flex items-center gap-2">
                       <button
@@ -333,12 +427,8 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
                           <Bookmark className="w-3.5 h-3.5" />
                         )}
                         {followedIds.includes(selectedEvent.id)
-                          ? lang === 'en'
-                            ? 'Following'
-                            : 'Đang theo dõi'
-                          : lang === 'en'
-                            ? 'Follow event'
-                            : 'Theo dõi'}
+                          ? lang === 'en' ? 'Following' : 'Đang theo dõi'
+                          : lang === 'en' ? 'Follow' : 'Theo dõi'}
                       </button>
                       <button
                         type="button"
@@ -356,14 +446,19 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
                   <p className="text-sm text-stone-600 dark:text-stone-400 mt-2">
                     {selectedEvent.summary}
                   </p>
+                  {selectedEvent.epistemicNote && (
+                    <p className="text-xs text-stone-500 dark:text-stone-400 mt-2 italic">
+                      {selectedEvent.epistemicNote}
+                    </p>
+                  )}
                 </div>
 
-                {viewMode === 'graph' ? (
-                  <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60 p-4">
+                {viewMode === 'graph' && (
+                  <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60 p-4 rounded-md">
                     <div className="text-xs text-stone-500 dark:text-stone-400 mb-2">
                       {lang === 'en'
-                        ? 'Relationship Diagram (sources & detected entities backed by citations below)'
-                        : 'Sơ đồ liên kết (nguồn & thực thể có dẫn chứng ở danh sách bên dưới)'}
+                        ? 'Dark nodes: sources · Green nodes: organizations/locations · Blue nodes: industries'
+                        : 'Chấm tối: nguồn báo · Chấm xanh lá: tổ chức/địa điểm · Chấm xanh dương: ngành nghề'}
                     </div>
                     <svg
                       viewBox="0 0 480 300"
@@ -401,7 +496,9 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
                             className={
                               n.kind === 'source'
                                 ? 'fill-stone-800 dark:fill-stone-200'
-                                : 'fill-emerald-700 dark:fill-emerald-500'
+                                : n.kind === 'industry'
+                                  ? 'fill-blue-700 dark:fill-blue-400'
+                                  : 'fill-emerald-700 dark:fill-emerald-500'
                             }
                           />
                           <text
@@ -416,10 +513,46 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
                       ))}
                     </svg>
                   </div>
-                ) : (
-                  <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60 p-4">
-                    <h3 className="text-xs uppercase tracking-[0.14em] font-semibold text-stone-500 dark:text-stone-400 mb-3">
-                      {lang === 'en' ? 'Accessible Relationship List' : 'Bảng liên kết dạng danh sách'}
+                )}
+
+                {viewMode === 'timeline' && (
+                  <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60 p-4 rounded-md space-y-3">
+                    <h3 className="text-xs font-semibold text-stone-500 dark:text-stone-400">
+                      {lang === 'en' ? 'Chronological Development Timeline' : 'Diễn biến theo thứ tự thời gian'}
+                    </h3>
+                    <ol className="space-y-3 divide-y divide-stone-100 dark:divide-stone-800">
+                      {sortedTimelineCitations.map((cit, idx) => (
+                        <li key={cit.articleId} className={idx > 0 ? 'pt-3 flex items-start justify-between gap-3' : 'flex items-start justify-between gap-3'}>
+                          <div className="min-w-0">
+                            <div className="font-mono text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
+                              {new Date(cit.publishedAt).toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN')} · {cit.sourceName} ·{' '}
+                              {idx === 0
+                                ? lang === 'en' ? 'First detected' : 'Ghi nhận sớm nhất'
+                                : lang === 'en' ? 'Follow-up' : 'Diễn biến tiếp'}
+                            </div>
+                            <p className="text-sm font-medium text-stone-900 dark:text-stone-100 mt-0.5">
+                              {cit.titleVi}
+                            </p>
+                          </div>
+                          <a
+                            href={cit.sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-[#B91C1C] dark:text-red-400 hover:underline shrink-0 whitespace-nowrap"
+                          >
+                            {lang === 'en' ? 'Source' : 'Bài gốc'}
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
+
+                {viewMode === 'list' && (
+                  <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60 p-4 rounded-md overflow-x-auto">
+                    <h3 className="text-xs font-semibold text-stone-500 dark:text-stone-400 mb-3">
+                      {lang === 'en' ? 'Accessible Relationship Table' : 'Bảng liên kết có trích dẫn'}
                     </h3>
                     <table className="w-full text-xs text-left">
                       <thead className="border-b border-stone-200 dark:border-stone-800 text-stone-500 dark:text-stone-400">
@@ -439,7 +572,18 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
                               {edge.toId}
                             </td>
                             <td className="py-2 text-stone-600 dark:text-stone-400">
-                              {edge.evidence[0]?.sourceName || '—'}
+                              {edge.evidence[0]?.sourceUrl ? (
+                                <a
+                                  href={edge.evidence[0].sourceUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[#B91C1C] dark:text-red-400 hover:underline"
+                                >
+                                  {edge.evidence[0].sourceName}
+                                </a>
+                              ) : (
+                                edge.evidence[0]?.sourceName || '—'
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -448,12 +592,12 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
                   </div>
                 )}
 
-                {/* Supporting Citations Timeline */}
+                {/* Supporting Citations */}
                 <div>
-                  <h3 className="text-xs uppercase tracking-[0.14em] font-semibold text-stone-500 dark:text-stone-400 mb-3">
+                  <h3 className="text-xs font-semibold text-stone-500 dark:text-stone-400 mb-3">
                     {lang === 'en'
-                      ? 'Supporting Source Timeline & Citations'
-                      : 'Chuỗi bài nguồn & trích dẫn đối chứng'}
+                      ? 'Supporting Source Citations (Reported Claims)'
+                      : 'Trích dẫn bài nguồn (tuyên bố được báo chí đưa tin)'}
                   </h3>
                   <ul className="divide-y divide-stone-200 dark:divide-stone-800 border-t border-b border-stone-200 dark:border-stone-800">
                     {selectedEvent.citations.map((cit) => (
@@ -485,7 +629,7 @@ export const VistaEventGraphView: React.FC<VistaEventGraphViewProps> = ({ lang, 
                 <div>
                   <label
                     htmlFor="vista-event-note"
-                    className="block text-xs uppercase tracking-[0.14em] font-semibold text-stone-500 dark:text-stone-400 mb-2"
+                    className="block text-xs font-semibold text-stone-500 dark:text-stone-400 mb-2"
                   >
                     {lang === 'en' ? 'Personal Event Notes (Saved locally)' : 'Ghi chú sự kiện (lưu trên trình duyệt)'}
                   </label>

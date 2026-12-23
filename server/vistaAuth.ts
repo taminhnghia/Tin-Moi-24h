@@ -301,6 +301,8 @@ export async function verifyFirebaseIdToken(token: string): Promise<VerifiedVist
   const iat = typeof payload.iat === 'number' ? payload.iat : 0;
   const authTime = typeof payload.auth_time === 'number' ? payload.auth_time : 0;
 
+  const nbf = typeof payload.nbf === 'number' ? payload.nbf : 0;
+
   if (
     payload.iss !== issExpected ||
     payload.aud !== projectId ||
@@ -308,7 +310,8 @@ export async function verifyFirebaseIdToken(token: string): Promise<VerifiedVist
     sub.length > 128 ||
     exp <= nowSec ||
     iat > nowSec + 60 ||
-    authTime > nowSec + 60
+    authTime > nowSec + 60 ||
+    (nbf > 0 && nbf > nowSec + 60)
   ) {
     return null;
   }
@@ -320,10 +323,27 @@ export async function verifyFirebaseIdToken(token: string): Promise<VerifiedVist
     return null;
   }
 
-  const pem = certs[header.kid];
+  let pem = certs[header.kid];
+  // Handle Google public certificate key rotation cleanly if kid is missing from cached map
+  if (!pem && Date.now() > certExpiresAt - 3000000) {
+    certExpiresAt = 0;
+    try {
+      certs = await fetchGooglePublicCerts();
+      pem = certs[header.kid];
+    } catch {
+      return null;
+    }
+  }
   if (!pem) return null;
 
   try {
+    // Reject expired or not-yet-valid public certificates
+    const x509 = new crypto.X509Certificate(pem);
+    const nowMs = Date.now();
+    if (nowMs < new Date(x509.validFrom).getTime() || nowMs > new Date(x509.validTo).getTime()) {
+      return null;
+    }
+
     const verifier = crypto.createVerify('RSA-SHA256');
     verifier.update(`${parts[0]}.${parts[1]}`);
     verifier.end();

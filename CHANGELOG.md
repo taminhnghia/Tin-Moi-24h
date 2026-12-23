@@ -2,6 +2,29 @@
 
 All notable changes to VISTA24 are documented in this file.
 
+## [4.5.0] — 2026-12-22
+
+### Added
+- **VISTA Pulse (`GET /api/vista/pulse`)**: Transparent trending-topic clustering & scoring snapshot distinguishing coverage volume from verified importance, surfaced in Event Graph 2.0 and My Day 2.0.
+- **Event Graph 2.0**: Added live VISTA Pulse strip with expandable methodology note, 3 view modes (`graph`, `timeline`, `list`/table), blue industry nodes in SVG, `epistemicNote`, clickable citation links, and V4.5 Markdown export.
+- **Evidence-Based Impact Analysis (`POST /api/vista/impact` + `VistaImpactCard.tsx`)**: Separates source-stated facts from cautious hypotheses across 6 lenses (`consumers`, `businesses`, `supplyChain`, `costs`, `regulation`, `strategy`), uncertainties, suggested actions, and honest `NO_PROVIDER`/`QUOTA_EXCEEDED` states. Wired as a compact `Impact` / `Tác động` button inside `ArticleReader`'s unified `VISTA AI` toolbar.
+- **My Day 2.0**: Added `3m` / `5m` / `10m` modes, Morning Brief / Midday Update / Evening Recap, reorderable/hideable sidebar layout persisted in `tm24_myday_layout_v1`, live VISTA Pulse highlights, Saved Research notes, and Daily Learning Suggestion.
+- **Business Radar 2.0**: Updated all 10 editable industry monitoring templates (`coffee-agri`, `fmcg-retail`, `erp-saas`, `digital-office`, `real-estate`, `travel-local`, `b2b-marketplace`, `education-jobs`, `digital-media`, `manufacturing-supply`), added Daily (24h) / Weekly (7d) toggle, keyword filter input, and saved reports archive (`tm24_radar_reports_v1`).
+- **Control Center Integration Status Matrix**: Added real-time `integrations` status map (`ACTIVE` / `DEGRADED` / `OPTIONAL` / `NOT_CONFIGURED` / `DISABLED`) to `GET /api/vista/status` and `VistaControlCenterPanel.tsx`.
+- **Bounded RSS Concurrency & Jitter**: Added `runWithConcurrencyLimit()` (max 8 concurrent RSS fetches) and jittered `withExponentialBackoff()` inside `server/vistaCache.ts`.
+- **Docs**: Added `README.md`, `docs/VISTA24_V5_ROADMAP.md`, and `docs/KNOWN_LIMITATIONS.md`; updated core V4.5 docs.
+
+### Changed
+- Bumped version from `4.0.0` to `4.5.0` across `package.json`, `src/lib/version.ts`, and `server/vistaCore.ts`. (Version `5.0.0-beta` is intentionally deferred until Playwright E2E and public beta criteria run green in CI/browser.)
+- Hardened `server/vistaAuth.ts` with `nbf` (not-before) claim enforcement, Google certificate key-rotation refetch guard when `kid` is missing, and `X509Certificate` validity window verification.
+- Compacted `ArticleReader` utility/AI chrome into a single sleek card combining `3-tier brief`, `Impact`, `Bilingual`, `Ask AI`, and `Summary`.
+- Updated `tests/vista.test.ts` and `tests/vista.integration.test.ts` with V4.5 concurrency, jitter, VISTA Pulse, industry inference, integrations matrix, and `/api/vista/impact` coverage.
+- Added `test:e2e` script to `package.json` and Playwright Chromium CI job to `.github/workflows/ci.yml` (unexecuted inside this container).
+
+### Security & Governance
+- Kept `VISTA_ENABLE_BILLING=false`, `VISTA_ENABLE_AUTO_PUBLISH=false`, and `VISTA_PUSH_BACKEND_VERIFIED=false`.
+- Preserved existing Firebase records, accounts, `metadata.json`, and `tm24_*` localStorage keys.
+
 ## [4.0.0] — 2026-12-21
 
 ### Added

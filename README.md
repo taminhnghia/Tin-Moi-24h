@@ -1,0 +1,40 @@
+# VISTA24 (v4.5.0)
+
+**AI Information & Intelligence Platform**  
+Vietnamese: *Hiểu thế giới. Nắm cơ hội.*  
+English: *Understand the World. Seize the Opportunity.*
+
+- Website: https://vista24.asia/
+- Repository: https://github.com/taminhnghia/Tin-Moi-24h.git
+- Current release: **4.5.0** (*Intelligent Daily Companion*)
+- Next target: **5.0.0-beta** (deferred until Playwright E2E executes green and public beta gates pass — see `docs/VISTA24_V5_ROADMAP.md`)
+
+## Core Architecture
+- **Frontend**: React 19, TypeScript, Vite 8, Tailwind CSS 4, `vite-plugin-pwa`, bilingual VI/EN.
+- **Backend / Serverless**: Express app in `server/apiApp.ts`, mounted via `server.ts` locally and `api/index.ts` on Vercel.
+- **Persistence**: Firebase Firestore + Firebase Auth (preserving all existing accounts and `tm24_*` `localStorage` keys).
+- **AI Gateway**: Server-side proxy (`server/vistaAiGateway.ts`) using `@google/genai` (with optional Groq / OpenRouter fallbacks), per-instance quota enforcement, caching, and honest `NO_PROVIDER` responses when keys are unset.
+
+## Key Modules in V4.5.0
+- **Discover** & **ArticleReader** (compact single-row `VISTA AI` toolbar with `3-tier brief`, `Impact`, `Bilingual`, `Ask AI`, `Summary`)
+- **My Day 2.0** (`3m`/`5m`/`10m`, Morning/Midday/Evening, reorderable layout, VISTA Pulse, Saved Research)
+- **Event Graph 2.0 & VISTA Pulse** (`graph` / `timeline` / `table` views, industry nodes, transparent scoring methodology)
+- **Business Radar 2.0** (10 editable industry templates, Daily/Weekly toggle, keyword filter, local report archive)
+- **Research Workspace** (folders, cited notes, safe CSV/Markdown/JSON export)
+- **Control Center** (runtime health, source registry, live `integrations` matrix, corrections intake, audit logs)
+
+## Quick Verification
+```bash
+bun install --frozen-lockfile
+bun run lint
+bun run test
+bun run test:integration
+bun run build
+```
+
+## Safety Defaults
+- `VISTA_ENABLE_BILLING=false`
+- `VISTA_ENABLE_AUTO_PUBLISH=false`
+- `VISTA_PUSH_BACKEND_VERIFIED=false`
+
+See `docs/KNOWN_LIMITATIONS.md`, `docs/SECURITY_REVIEW.md`, and `docs/VERCEL_DEPLOYMENT.md` for operational details.

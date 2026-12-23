@@ -46,23 +46,23 @@ export const ArticleChangelogBar: React.FC<ArticleChangelogBarProps> = ({
   const latestDate = formatShortDate(latest.timestamp, lang);
 
   return (
-    <div className="mt-2 border-t border-b border-stone-200/80 dark:border-stone-800/80 py-1.5">
+    <div className="border-t border-stone-200/70 dark:border-stone-800/70 pt-1">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        className="w-full flex items-center justify-between gap-2 text-left text-[11.5px] text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 transition-colors"
+        className="w-full flex items-center justify-between gap-2 text-left text-[11px] leading-tight text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-50 transition-colors"
       >
         <span className="inline-flex items-center gap-1.5 min-w-0">
-          <History className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171] shrink-0" />
-          <span className="font-semibold text-stone-900 dark:text-stone-100 whitespace-nowrap">
+          <History className="w-3 h-3 text-[#B91C1C] dark:text-[#F87171] shrink-0" />
+          <span className="font-semibold text-stone-800 dark:text-stone-200 whitespace-nowrap">
             {lang === 'vi' ? 'Lịch sử cập nhật' : 'Update log'}
           </span>
           <span aria-hidden="true" className="text-stone-400">·</span>
           <span className="truncate tabular-nums">
             {lang === 'vi'
-              ? `${updateCount} diễn biến liên quan · Mới nhất ${latestClock} (${latestDate}) từ ${latest.sourceName}`
-              : `${updateCount} related updates · Latest ${latestClock} (${latestDate}) via ${latest.sourceName}`}
+              ? `${updateCount} diễn biến · ${latestClock} (${latestDate}) · ${latest.sourceName}`
+              : `${updateCount} updates · ${latestClock} (${latestDate}) · ${latest.sourceName}`}
           </span>
         </span>
         <ChevronDown

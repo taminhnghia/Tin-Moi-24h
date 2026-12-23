@@ -1,18 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Bookmark,
+  BookOpen,
   Clock,
   CloudSun,
+  Eye,
+  EyeOff,
   ExternalLink,
   RefreshCw,
+  SlidersHorizontal,
   Sun,
-  Sunset,
   Sunrise,
+  Sunset,
   TrendingUp,
 } from 'lucide-react';
 import type { Lang, NewsArticle } from '../types';
 import { loadWorkspaceState } from '../lib/vistaPlatform';
+import type { PulseSnapshotClient } from '../lib/vistaEntities';
 
 interface VistaMyDayViewProps {
   articles: NewsArticle[];
@@ -24,7 +32,8 @@ interface VistaMyDayViewProps {
 }
 
 type DayEdition = 'morning' | 'midday' | 'evening';
-type ReadMinutes = 1 | 3 | 5 | 10;
+type ReadMinutes = 3 | 5 | 10;
+type MyDaySectionId = 'pulse' | 'business' | 'followed' | 'saved' | 'research' | 'learning';
 
 interface DailyUtilitySnapshot {
   updatedAt?: string;
@@ -35,11 +44,44 @@ interface DailyUtilitySnapshot {
   gold?: { usdPerOz?: number | null; source?: string };
 }
 
+interface LayoutPref {
+  order: MyDaySectionId[];
+  hidden: MyDaySectionId[];
+}
+
+const LAYOUT_KEY = 'tm24_myday_layout_v1';
+const DEFAULT_ORDER: MyDaySectionId[] = [
+  'pulse',
+  'business',
+  'followed',
+  'saved',
+  'research',
+  'learning',
+];
+
 function detectCurrentEdition(): DayEdition {
   const hour = new Date().getHours();
   if (hour < 11) return 'morning';
   if (hour < 17) return 'midday';
   return 'evening';
+}
+
+function loadLayoutPref(): LayoutPref {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY);
+    if (!raw) return { order: DEFAULT_ORDER, hidden: [] };
+    const parsed = JSON.parse(raw) as Partial<LayoutPref>;
+    const validOrder = Array.isArray(parsed.order)
+      ? parsed.order.filter((id): id is MyDaySectionId => DEFAULT_ORDER.includes(id))
+      : [];
+    const mergedOrder = [...validOrder, ...DEFAULT_ORDER.filter((id) => !validOrder.includes(id))];
+    const hidden = Array.isArray(parsed.hidden)
+      ? parsed.hidden.filter((id): id is MyDaySectionId => DEFAULT_ORDER.includes(id))
+      : [];
+    return { order: mergedOrder, hidden };
+  } catch {
+    return { order: DEFAULT_ORDER, hidden: [] };
+  }
 }
 
 export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
@@ -51,31 +93,61 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
   onBack,
 }) => {
   const [edition, setEdition] = useState<DayEdition>(detectCurrentEdition);
-  const [minutes, setMinutes] = useState<ReadMinutes>(3);
+  const [minutes, setMinutes] = useState<ReadMinutes>(5);
   const [utilities, setUtilities] = useState<DailyUtilitySnapshot | null>(null);
+  const [pulse, setPulse] = useState<PulseSnapshotClient | null>(null);
   const [loadingUtil, setLoadingUtil] = useState(false);
+  const [showCustomize, setShowCustomize] = useState(false);
+  const [layout, setLayout] = useState<LayoutPref>(() => loadLayoutPref());
 
-  const loadUtilities = async () => {
+  const saveLayout = (next: LayoutPref) => {
+    setLayout(next);
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const moveSection = (id: MyDaySectionId, dir: -1 | 1) => {
+    const idx = layout.order.indexOf(id);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= layout.order.length) return;
+    const nextOrder = [...layout.order];
+    [nextOrder[idx], nextOrder[target]] = [nextOrder[target], nextOrder[idx]];
+    saveLayout({ ...layout, order: nextOrder });
+  };
+
+  const toggleHide = (id: MyDaySectionId) => {
+    const isHidden = layout.hidden.includes(id);
+    saveLayout({
+      ...layout,
+      hidden: isHidden ? layout.hidden.filter((x) => x !== id) : [...layout.hidden, id],
+    });
+  };
+
+  const loadContext = async () => {
     setLoadingUtil(true);
     try {
-      const resp = await fetch('/api/utilities/daily');
-      if (resp.ok) {
-        const data = (await resp.json()) as DailyUtilitySnapshot;
-        setUtilities(data);
-      }
+      const [uRes, pRes] = await Promise.all([
+        fetch('/api/utilities/daily'),
+        fetch('/api/vista/pulse'),
+      ]);
+      if (uRes.ok) setUtilities((await uRes.json()) as DailyUtilitySnapshot);
+      if (pRes.ok) setPulse((await pRes.json()) as PulseSnapshotClient);
     } catch {
-      // Honest degradation — UI shows unavailable when API fails
+      // Honest degradation when API unavailable
     } finally {
       setLoadingUtil(false);
     }
   };
 
   useEffect(() => {
-    void loadUtilities();
+    void loadContext();
   }, []);
 
   const workspace = useMemo(() => loadWorkspaceState(), []);
-  const storyLimit = minutes === 1 ? 3 : minutes === 3 ? 6 : minutes === 5 ? 10 : 16;
+  const storyLimit = minutes === 3 ? 6 : minutes === 5 ? 10 : 16;
 
   const sortedArticles = useMemo(() => {
     return [...articles].sort(
@@ -103,9 +175,15 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
       .slice(0, 5);
   }, [sortedArticles, workspace]);
 
-  const savedStories = useMemo(() => {
-    return sortedArticles.filter((a) => bookmarkedIds.has(a.id)).slice(0, 6);
-  }, [sortedArticles, bookmarkedIds]);
+  const savedStories = useMemo(
+    () => sortedArticles.filter((a) => bookmarkedIds.has(a.id)).slice(0, 6),
+    [sortedArticles, bookmarkedIds],
+  );
+
+  const learningPick = useMemo(
+    () => sortedArticles.find((a) => a.category === 'cong-nghe' || a.category === 'giao-duc' || a.category === 'suc-khoe') || sortedArticles[0] || null,
+    [sortedArticles],
+  );
 
   const latestArticleTime = sortedArticles[0]?.publishedAt || null;
 
@@ -115,25 +193,208 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
   > = {
     morning: {
       labelVi: 'Bản sáng',
-      labelEn: 'Morning',
+      labelEn: 'Morning Brief',
       descVi: 'Tổng quan tin đêm qua, tín hiệu vĩ mô và ưu tiên đầu ngày.',
       descEn: 'Overnight developments, macro context, and morning priorities.',
       icon: <Sunrise className="w-4 h-4" />,
     },
     midday: {
       labelVi: 'Bản trưa',
-      labelEn: 'Midday',
+      labelEn: 'Midday Update',
       descVi: 'Cập nhật nhanh chuyển động thị trường và chủ đề đang nổi.',
       descEn: 'Fast midday check on market movement and developing stories.',
       icon: <Sun className="w-4 h-4" />,
     },
     evening: {
       labelVi: 'Bản tối',
-      labelEn: 'Evening',
+      labelEn: 'Evening Recap',
       descVi: 'Tổng kết điểm chính trong ngày và bài đọc sâu chưa xem.',
       descEn: 'End-of-day wrap-up and saved reading you can finish calmly.',
       icon: <Sunset className="w-4 h-4" />,
     },
+  };
+
+  const sectionLabels: Record<MyDaySectionId, { vi: string; en: string }> = {
+    pulse: { vi: 'VISTA Pulse nổi bật', en: 'VISTA Pulse' },
+    business: { vi: 'Theo dõi doanh nghiệp', en: 'Business Watchlist' },
+    followed: { vi: 'Chủ đề đã theo dõi', en: 'Followed Topics' },
+    saved: { vi: 'Bài đã lưu', en: 'Reading Queue' },
+    research: { vi: 'Ghi chú nghiên cứu', en: 'Saved Research' },
+    learning: { vi: 'Gợi ý học hôm nay', en: 'Daily Learning' },
+  };
+
+  const renderSection = (id: MyDaySectionId) => {
+    if (layout.hidden.includes(id)) return null;
+
+    if (id === 'pulse') {
+      return (
+        <div key={id} className="border-t border-stone-200 dark:border-stone-800 pt-4">
+          <h3 className="text-xs font-semibold text-stone-500 dark:text-stone-400 mb-3 flex items-center gap-1.5">
+            <Activity className="w-3.5 h-3.5 text-[#B91C1C]" />
+            {lang === 'en' ? 'VISTA Pulse (Coverage Volume)' : 'VISTA Pulse (Tần suất đưa tin)'}
+          </h3>
+          {pulse && pulse.topics.length > 0 ? (
+            <ul className="space-y-2.5">
+              {pulse.topics.slice(0, 4).map((topic) => (
+                <li key={topic.id} className="text-xs">
+                  <div className="text-stone-500 dark:text-stone-400 tabular-nums">
+                    {topic.sourceCount} src · idx {topic.momentumScore}
+                  </div>
+                  <div className="text-sm font-medium text-stone-900 dark:text-stone-100 leading-snug">
+                    {topic.label}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              {lang === 'en' ? 'No trending clusters loaded yet.' : 'Chưa tải được cụm chủ đề nổi bật.'}
+            </p>
+          )}
+        </div>
+      );
+    }
+
+    if (id === 'business') {
+      return (
+        <div key={id} className="border-t border-stone-200 dark:border-stone-800 pt-4">
+          <h3 className="text-xs font-semibold text-stone-500 dark:text-stone-400 mb-3">
+            {lang === 'en' ? 'Business Watchlist' : 'Tín hiệu doanh nghiệp theo dõi'}
+          </h3>
+          {businessAlerts.length === 0 ? (
+            <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed">
+              {lang === 'en'
+                ? 'No current headlines match your watched companies or industries.'
+                : 'Chưa có tin mới khớp với doanh nghiệp hoặc ngành bạn đang theo dõi.'}
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {businessAlerts.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectArticle(item)}
+                    className="text-left group cursor-pointer w-full"
+                  >
+                    <div className="text-[11px] text-stone-500 dark:text-stone-400">{item.sourceName}</div>
+                    <div className="text-sm font-medium text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-red-400 leading-snug">
+                      {lang === 'en' && item.titleEn ? item.titleEn : item.titleVi}
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      );
+    }
+
+    if (id === 'followed') {
+      return (
+        <div key={id} className="border-t border-stone-200 dark:border-stone-800 pt-4">
+          <h3 className="text-xs font-semibold text-stone-500 dark:text-stone-400 mb-3">
+            {lang === 'en' ? 'Followed Topics' : 'Chủ đề đã theo dõi'}
+          </h3>
+          <ul className="space-y-3">
+            {followedStories.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectArticle(item)}
+                  className="text-left group cursor-pointer w-full flex items-start justify-between gap-2"
+                >
+                  <span className="text-sm text-stone-800 dark:text-stone-200 group-hover:text-[#B91C1C] dark:group-hover:text-red-400 leading-snug">
+                    {lang === 'en' && item.titleEn ? item.titleEn : item.titleVi}
+                  </span>
+                  <ExternalLink className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-1" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+    }
+
+    if (id === 'saved') {
+      return (
+        <div key={id} className="border-t border-stone-200 dark:border-stone-800 pt-4">
+          <h3 className="text-xs font-semibold text-stone-500 dark:text-stone-400 mb-3 flex items-center gap-1.5">
+            <Bookmark className="w-3.5 h-3.5" />
+            {lang === 'en' ? 'Reading Queue (Saved)' : 'Hàng đợi đọc (Đã lưu)'}
+          </h3>
+          {savedStories.length === 0 ? (
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              {lang === 'en'
+                ? 'Bookmark articles to keep them queued for your evening wrap.'
+                : 'Hãy lưu bài viết yêu thích để đọc lại trong bản tin buổi tối.'}
+            </p>
+          ) : (
+            <ul className="space-y-2.5">
+              {savedStories.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectArticle(item)}
+                    className="text-left text-sm text-stone-800 dark:text-stone-200 hover:text-[#B91C1C] dark:hover:text-red-400 cursor-pointer leading-snug"
+                  >
+                    {lang === 'en' && item.titleEn ? item.titleEn : item.titleVi}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      );
+    }
+
+    if (id === 'research') {
+      return (
+        <div key={id} className="border-t border-stone-200 dark:border-stone-800 pt-4">
+          <h3 className="text-xs font-semibold text-stone-500 dark:text-stone-400 mb-2">
+            {lang === 'en' ? 'Saved Research (Local)' : 'Ghi chú nghiên cứu (cục bộ)'}
+          </h3>
+          {workspace.notes.length === 0 ? (
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              {lang === 'en' ? 'No research notes saved yet.' : 'Chưa có ghi chú nghiên cứu nào.'}
+            </p>
+          ) : (
+            <ul className="space-y-2 text-xs">
+              {workspace.notes.slice(0, 4).map((note) => (
+                <li key={note.id} className="text-stone-700 dark:text-stone-300 leading-snug">
+                  <span className="font-medium">{note.title}</span>
+                  <span className="text-stone-400"> · {note.sourceName}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div key={id} className="border-t border-stone-200 dark:border-stone-800 pt-4">
+        <h3 className="text-xs font-semibold text-stone-500 dark:text-stone-400 mb-2 flex items-center gap-1.5">
+          <BookOpen className="w-3.5 h-3.5" />
+          {lang === 'en' ? 'Daily Learning Suggestion' : 'Gợi ý đọc & học hôm nay'}
+        </h3>
+        {learningPick ? (
+          <button
+            type="button"
+            onClick={() => onSelectArticle(learningPick)}
+            className="text-left group cursor-pointer w-full"
+          >
+            <div className="text-[11px] text-stone-500 dark:text-stone-400">
+              {learningPick.sourceName} · {learningPick.category}
+            </div>
+            <div className="text-sm font-medium text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-red-400 leading-snug mt-0.5">
+              {lang === 'en' && learningPick.titleEn ? learningPick.titleEn : learningPick.titleVi}
+            </div>
+          </button>
+        ) : (
+          <p className="text-xs text-stone-500 dark:text-stone-400">—</p>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -149,8 +410,8 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
             <ArrowLeft className="w-3.5 h-3.5" />
             {lang === 'en' ? 'Back to Discover' : 'Quay lại Trang chủ'}
           </button>
-          <p className="text-[11px] uppercase tracking-[0.16em] text-[#B91C1C] dark:text-red-400 font-semibold">
-            VISTA24 · {lang === 'en' ? 'Personal Daily Briefing' : 'Điểm tin cá nhân mỗi ngày'}
+          <p className="text-[11px] font-semibold text-[#B91C1C] dark:text-red-400 tracking-wide">
+            VISTA24 · {lang === 'en' ? 'My Day 2.0' : 'Ngày của tôi 2.0'}
           </p>
           <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-stone-900 dark:text-stone-100 mt-1">
             {lang === 'en' ? 'My Day' : 'Ngày của tôi'}
@@ -160,8 +421,7 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Edition switcher */}
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center border border-stone-200 dark:border-stone-700 rounded-md overflow-hidden bg-white dark:bg-stone-900">
             {(['morning', 'midday', 'evening'] as DayEdition[]).map((ed) => (
               <button
@@ -180,9 +440,8 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
             ))}
           </div>
 
-          {/* Reading length selector */}
           <div className="flex items-center border border-stone-200 dark:border-stone-700 rounded-md overflow-hidden bg-white dark:bg-stone-900">
-            {([1, 3, 5, 10] as ReadMinutes[]).map((m) => (
+            {([3, 5, 10] as ReadMinutes[]).map((m) => (
               <button
                 key={m}
                 type="button"
@@ -197,17 +456,76 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowCustomize((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-stone-200 dark:border-stone-700 rounded-md bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800 cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            {lang === 'en' ? 'Customize' : 'Tùy chỉnh'}
+          </button>
         </div>
       </div>
 
-      {/* Freshness & Honest Utility Notice */}
+      {/* Section Reorder / Hide Drawer */}
+      {showCustomize && (
+        <div className="my-4 p-4 border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-900/60 rounded-md space-y-2">
+          <div className="text-xs font-semibold text-stone-700 dark:text-stone-300">
+            {lang === 'en' ? 'Reorder or hide sidebar sections (saved locally)' : 'Sắp xếp hoặc ẩn các mục (lưu trên trình duyệt)'}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {layout.order.map((secId, idx) => {
+              const hidden = layout.hidden.includes(secId);
+              return (
+                <div
+                  key={secId}
+                  className="flex items-center justify-between gap-2 px-3 py-2 text-xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-md"
+                >
+                  <span className={hidden ? 'text-stone-400 line-through' : 'font-medium text-stone-800 dark:text-stone-200'}>
+                    {lang === 'en' ? sectionLabels[secId].en : sectionLabels[secId].vi}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => moveSection(secId, -1)}
+                      disabled={idx === 0}
+                      className="p-1 text-stone-500 hover:text-stone-900 disabled:opacity-30 cursor-pointer"
+                      aria-label="Move up"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveSection(secId, 1)}
+                      disabled={idx === layout.order.length - 1}
+                      className="p-1 text-stone-500 hover:text-stone-900 disabled:opacity-30 cursor-pointer"
+                      aria-label="Move down"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleHide(secId)}
+                      className="p-1 text-stone-500 hover:text-[#B91C1C] cursor-pointer"
+                      aria-label={hidden ? 'Show section' : 'Hide section'}
+                    >
+                      {hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Freshness Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs text-stone-500 dark:text-stone-400 border-b border-stone-200/80 dark:border-stone-800 tabular-nums">
         <div className="flex flex-wrap items-center gap-2">
           <Clock className="w-3.5 h-3.5" />
           <span>
-            {lang === 'en' ? 'Edition length:' : 'Thời lượng đọc:'} {minutes}{' '}
-            {lang === 'en' ? 'min' : 'phút'} ({topStories.length}{' '}
-            {lang === 'en' ? 'stories' : 'tin'})
+            {minutes} {lang === 'en' ? 'min mode' : 'phút'} ({topStories.length} {lang === 'en' ? 'stories' : 'tin'})
           </span>
           <span>·</span>
           <span>
@@ -217,18 +535,18 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => void loadUtilities()}
+          onClick={() => void loadContext()}
           disabled={loadingUtil}
           className="inline-flex items-center gap-1 text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loadingUtil ? 'animate-spin' : ''}`} />
-          {lang === 'en' ? 'Refresh context' : 'Làm mới chỉ số'}
+          {lang === 'en' ? 'Refresh on demand' : 'Làm mới theo yêu cầu'}
         </button>
       </div>
 
-      {/* Real Market & Weather Context Strip */}
+      {/* Real Market & Weather Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 py-5 border-b border-stone-200 dark:border-stone-800">
-        <div className="p-3.5 border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/70">
+        <div className="p-3.5 border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/70 rounded-md">
           <div className="flex items-center justify-between text-xs text-stone-500 dark:text-stone-400 mb-1">
             <span>{lang === 'en' ? 'Local Weather' : 'Thời tiết'}</span>
             <CloudSun className="w-3.5 h-3.5" />
@@ -239,13 +557,11 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
           <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate mt-0.5">
             {utilities?.weather?.aqi != null
               ? `AQI ${utilities.weather.aqi} · Open-Meteo`
-              : lang === 'en'
-                ? 'Live feed unavailable'
-                : 'Chưa có dữ liệu trực tiếp'}
+              : lang === 'en' ? 'Live feed unavailable' : 'Chưa có dữ liệu trực tiếp'}
           </div>
         </div>
 
-        <div className="p-3.5 border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/70">
+        <div className="p-3.5 border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/70 rounded-md">
           <div className="flex items-center justify-between text-xs text-stone-500 dark:text-stone-400 mb-1">
             <span>VN-Index</span>
             <TrendingUp className="w-3.5 h-3.5" />
@@ -256,48 +572,40 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
           <div className="text-[11px] text-stone-500 dark:text-stone-400 tabular-nums mt-0.5">
             {utilities?.vnIndex?.changePct != null
               ? `${utilities.vnIndex.changePct >= 0 ? '+' : ''}${utilities.vnIndex.changePct.toFixed(2)}% · ${lang === 'en' ? 'delayed' : 'tham chiếu'}`
-              : lang === 'en'
-                ? 'Unavailable'
-                : 'Tạm chưa có dữ liệu'}
+              : lang === 'en' ? 'Unavailable' : 'Tạm chưa có dữ liệu'}
           </div>
         </div>
 
-        <div className="p-3.5 border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/70">
+        <div className="p-3.5 border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/70 rounded-md">
           <div className="text-xs text-stone-500 dark:text-stone-400 mb-1">USD / VND</div>
           <div className="text-lg font-semibold text-stone-900 dark:text-stone-100 tabular-nums">
-            {utilities?.fx?.usdVnd != null
-              ? Math.round(utilities.fx.usdVnd).toLocaleString('en-US')
-              : '—'}
+            {utilities?.fx?.usdVnd != null ? Math.round(utilities.fx.usdVnd).toLocaleString('en-US') : '—'}
           </div>
           <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
             {utilities?.fx?.source || (lang === 'en' ? 'Reference rate' : 'Tỷ giá tham chiếu')}
           </div>
         </div>
 
-        <div className="p-3.5 border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/70">
+        <div className="p-3.5 border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/70 rounded-md">
           <div className="text-xs text-stone-500 dark:text-stone-400 mb-1">
             {lang === 'en' ? 'Gold (XAU/USD)' : 'Vàng thế giới (XAU)'}
           </div>
           <div className="text-lg font-semibold text-stone-900 dark:text-stone-100 tabular-nums">
-            {utilities?.gold?.usdPerOz != null
-              ? `$${Math.round(utilities.gold.usdPerOz).toLocaleString('en-US')}`
-              : '—'}
+            {utilities?.gold?.usdPerOz != null ? `$${Math.round(utilities.gold.usdPerOz).toLocaleString('en-US')}` : '—'}
           </div>
           <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
             {utilities?.updatedAt
               ? `${lang === 'en' ? 'Ref:' : 'Cập nhật:'} ${new Date(utilities.updatedAt).toLocaleTimeString(lang === 'en' ? 'en-US' : 'vi-VN')}`
-              : lang === 'en'
-                ? 'Source timestamp pending'
-                : 'Chưa có mốc giờ nguồn'}
+              : lang === 'en' ? 'Source timestamp pending' : 'Chưa có mốc giờ nguồn'}
           </div>
         </div>
       </div>
 
-      {/* Main 2-Column Editorial Briefing */}
+      {/* Main 2-Column Briefing */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-6">
         <div className="lg:col-span-8 space-y-5">
-          <h2 className="text-xs uppercase tracking-[0.14em] font-semibold text-stone-500 dark:text-stone-400">
-            {lang === 'en' ? `Top ${topStories.length} Briefing Stories` : `${topStories.length} tin trọng tâm`}
+          <h2 className="text-xs font-semibold text-stone-500 dark:text-stone-400">
+            {lang === 'en' ? `Top ${topStories.length} Briefing Stories` : `${topStories.length} tin trọng tâm hôm nay`}
           </h2>
           {topStories.length === 0 ? (
             <p className="text-sm text-stone-500 dark:text-stone-400 py-6">
@@ -337,97 +645,13 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
           )}
         </div>
 
-        {/* Right Margin Rail */}
+        {/* Customizable Right Rail */}
         <aside className="lg:col-span-4 space-y-6">
-          {/* Business Watch Alerts */}
-          <div className="border-t border-stone-200 dark:border-stone-800 pt-4">
-            <h3 className="text-xs uppercase tracking-[0.14em] font-semibold text-stone-500 dark:text-stone-400 mb-3">
-              {lang === 'en' ? 'Business Watch Alerts' : 'Tín hiệu doanh nghiệp theo dõi'}
-            </h3>
-            {businessAlerts.length === 0 ? (
-              <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed">
-                {lang === 'en'
-                  ? 'No current headlines match your watched companies or industries.'
-                  : 'Chưa có tin mới khớp với doanh nghiệp hoặc ngành bạn đang theo dõi.'}
-              </p>
-            ) : (
-              <ul className="space-y-3">
-                {businessAlerts.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      onClick={() => onSelectArticle(item)}
-                      className="text-left group cursor-pointer w-full"
-                    >
-                      <div className="text-[11px] text-stone-500 dark:text-stone-400">
-                        {item.sourceName}
-                      </div>
-                      <div className="text-sm font-medium text-stone-900 dark:text-stone-100 group-hover:text-[#B91C1C] dark:group-hover:text-red-400 leading-snug">
-                        {lang === 'en' && item.titleEn ? item.titleEn : item.titleVi}
-                      </div>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {/* Followed Topics */}
-          <div className="border-t border-stone-200 dark:border-stone-800 pt-4">
-            <h3 className="text-xs uppercase tracking-[0.14em] font-semibold text-stone-500 dark:text-stone-400 mb-3">
-              {lang === 'en' ? 'Followed Topics' : 'Chủ đề đã theo dõi'}
-            </h3>
-            <ul className="space-y-3">
-              {followedStories.map((item) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectArticle(item)}
-                    className="text-left group cursor-pointer w-full flex items-start justify-between gap-2"
-                  >
-                    <span className="text-sm text-stone-800 dark:text-stone-200 group-hover:text-[#B91C1C] dark:group-hover:text-red-400 leading-snug">
-                      {lang === 'en' && item.titleEn ? item.titleEn : item.titleVi}
-                    </span>
-                    <ExternalLink className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-1" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Saved Reading */}
-          <div className="border-t border-stone-200 dark:border-stone-800 pt-4">
-            <h3 className="text-xs uppercase tracking-[0.14em] font-semibold text-stone-500 dark:text-stone-400 mb-3 flex items-center gap-1.5">
-              <Bookmark className="w-3.5 h-3.5" />
-              {lang === 'en' ? 'Saved Reading' : 'Bài đã lưu'}
-            </h3>
-            {savedStories.length === 0 ? (
-              <p className="text-xs text-stone-500 dark:text-stone-400">
-                {lang === 'en'
-                  ? 'Bookmark articles to keep them queued for your evening wrap.'
-                  : 'Hãy lưu bài viết yêu thích để đọc lại trong bản tin buổi tối.'}
-              </p>
-            ) : (
-              <ul className="space-y-2.5">
-                {savedStories.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      onClick={() => onSelectArticle(item)}
-                      className="text-left text-sm text-stone-800 dark:text-stone-200 hover:text-[#B91C1C] dark:hover:text-red-400 cursor-pointer leading-snug"
-                    >
-                      {lang === 'en' && item.titleEn ? item.titleEn : item.titleVi}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
+          {layout.order.map((secId) => renderSection(secId))}
           <p className="text-[11px] text-stone-500 dark:text-stone-400 border-t border-stone-200 dark:border-stone-800 pt-3 leading-relaxed">
             {lang === 'en'
-              ? 'Availability note: Scheduled push alerts require a verified background push server. In-tab updates run while VISTA24 is open.'
-              : 'Lưu ý minh bạch: Thông báo đẩy chạy nền cần máy chủ Web Push riêng. Hiện tại bản tin cập nhật trực tiếp khi bạn mở VISTA24.'}
+              ? 'Availability note: Scheduled push alerts require a verified background push server. Briefings refresh on demand while VISTA24 is open.'
+              : 'Lưu ý minh bạch: Thông báo đẩy chạy nền cần máy chủ Web Push riêng. Bản tin được tạo theo yêu cầu khi bạn mở VISTA24.'}
           </p>
         </aside>
       </div>

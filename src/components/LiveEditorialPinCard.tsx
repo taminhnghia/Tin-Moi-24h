@@ -114,19 +114,23 @@ export const LiveEditorialPinCard: React.FC<LiveEditorialPinCardProps> = ({
     return null;
   }
 
+  const hasContent = pins.length > 0 || (canPin && openComposer);
+
   return (
-    <section className="mt-2.5 border border-stone-200/85 dark:border-stone-800/85 rounded-xl bg-[#FAF8F4] dark:bg-[#171412] overflow-hidden">
-      <div className="px-3.5 py-2 flex items-center justify-between gap-2 border-b border-stone-200/70 dark:border-stone-800/70">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-900 dark:text-stone-100">
-          <Pin className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
-          <span>
-            {lang === 'vi'
-              ? 'Cập nhật nhanh của Ban biên tập'
-              : 'Live Newsroom Pin Updates'}
+    <section className="border-t border-stone-200/70 dark:border-stone-800/70 pt-1">
+      <div className="flex items-center justify-between gap-2 min-h-[24px]">
+        <div className="flex items-center gap-1.5 min-w-0 text-[11px] leading-tight">
+          <Pin className="w-3 h-3 text-[#B91C1C] dark:text-[#F87171] shrink-0" />
+          <span className="font-semibold text-stone-800 dark:text-stone-200 whitespace-nowrap">
+            {lang === 'vi' ? 'Ghim Ban biên tập' : 'Newsroom pin'}
           </span>
-          {pins.length > 0 && (
-            <span className="font-mono text-[11px] font-normal text-stone-500 dark:text-stone-400 tabular-nums">
+          {pins.length > 0 ? (
+            <span className="font-mono text-[10.5px] font-normal text-stone-500 dark:text-stone-400 tabular-nums">
               · {pins.length}
+            </span>
+          ) : (
+            <span className="text-stone-400 dark:text-stone-500 truncate">
+              · {lang === 'vi' ? 'Chưa có cập nhật' : 'None yet'}
             </span>
           )}
         </div>
@@ -134,7 +138,7 @@ export const LiveEditorialPinCard: React.FC<LiveEditorialPinCardProps> = ({
           <button
             type="button"
             onClick={() => setOpenComposer((v) => !v)}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline whitespace-nowrap"
+            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline whitespace-nowrap shrink-0"
           >
             <Plus className="w-3 h-3" />
             <span>
@@ -143,93 +147,91 @@ export const LiveEditorialPinCard: React.FC<LiveEditorialPinCardProps> = ({
                   ? 'Đóng'
                   : 'Close'
                 : lang === 'vi'
-                  ? 'Ghim cập nhật'
-                  : 'Pin update'}
+                  ? 'Ghim'
+                  : 'Pin'}
             </span>
           </button>
         )}
       </div>
 
-      {canPin && openComposer && (
-        <form
-          onSubmit={handleAddPin}
-          className="px-3.5 py-2.5 border-b border-stone-200/70 dark:border-stone-800/70 space-y-2 bg-white/70 dark:bg-stone-900/40"
-        >
-          <textarea
-            rows={2}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            maxLength={420}
-            placeholder={
-              lang === 'vi'
-                ? 'Nhập diễn biến mới nhất để ghim dưới bài viết (tối đa 420 ký tự)...'
-                : 'Short verified newsroom update to pin beneath this story...'
-            }
-            className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 px-2.5 py-1.5 text-xs text-stone-900 dark:text-stone-100 focus:outline-none focus:border-[#B91C1C]"
-          />
-          {errMsg && <p className="text-[11px] text-red-700 dark:text-red-400">{errMsg}</p>}
-          <div className="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setOpenComposer(false);
-                setDraft('');
-                setErrMsg(null);
-              }}
-              className="px-2.5 py-1 text-[11px] text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100"
+      {hasContent && (
+        <div className="mt-1.5 rounded-lg border border-stone-200/80 dark:border-stone-800/80 bg-[#FAF8F4] dark:bg-[#171412] overflow-hidden">
+          {canPin && openComposer && (
+            <form
+              onSubmit={handleAddPin}
+              className="px-3 py-2 border-b border-stone-200/70 dark:border-stone-800/70 space-y-1.5 bg-white/70 dark:bg-stone-900/40"
             >
-              {lang === 'vi' ? 'Hủy' : 'Cancel'}
-            </button>
-            <button
-              type="submit"
-              disabled={submitting || !draft.trim()}
-              className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B] disabled:opacity-50"
-            >
-              {submitting && <Loader2 className="w-3 h-3 animate-spin" />}
-              <span>{lang === 'vi' ? 'Đăng ghim' : 'Publish pin'}</span>
-            </button>
-          </div>
-        </form>
-      )}
-
-      {pins.length === 0 ? (
-        <p className="px-3.5 py-2 text-[11px] text-stone-500 dark:text-stone-400">
-          {lang === 'vi'
-            ? 'Chưa có cập nhật ghim nào. Bạn có thể ghim diễn biến nóng trực tiếp tại đây.'
-            : 'No pinned updates yet. Editors can pin short updates directly under this article.'}
-        </p>
-      ) : (
-        <div className="divide-y divide-stone-200/70 dark:divide-stone-800/70">
-          {pins.map((pin) => (
-            <div
-              key={pin.id}
-              className="px-3.5 py-2.5 flex items-start justify-between gap-3 text-xs"
-            >
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-stone-900 dark:text-stone-100 leading-relaxed whitespace-pre-wrap">
-                  {pin.text}
-                </p>
-                <p className="font-mono text-[10.5px] text-stone-500 dark:text-stone-400 tabular-nums">
-                  {formatPinTime(pin.createdAt, lang)} · {pin.authorName}
-                </p>
-              </div>
-              {canPin && (
+              <textarea
+                rows={2}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                maxLength={420}
+                placeholder={
+                  lang === 'vi'
+                    ? 'Nhập diễn biến mới nhất để ghim dưới bài viết (tối đa 420 ký tự)...'
+                    : 'Short verified newsroom update to pin beneath this story...'
+                }
+                className="w-full rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 px-2.5 py-1.5 text-xs text-stone-900 dark:text-stone-100 focus:outline-none focus:border-[#B91C1C]"
+              />
+              {errMsg && <p className="text-[11px] text-red-700 dark:text-red-400">{errMsg}</p>}
+              <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  disabled={deletingId === pin.id}
-                  onClick={() => void handleDeletePin(pin.id)}
-                  className="p-1 rounded text-stone-400 hover:text-red-700 dark:hover:text-red-400 shrink-0 disabled:opacity-40"
-                  aria-label="Delete pinned update"
+                  onClick={() => {
+                    setOpenComposer(false);
+                    setDraft('');
+                    setErrMsg(null);
+                  }}
+                  className="px-2 py-0.5 text-[11px] text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100"
                 >
-                  {deletingId === pin.id ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Trash2 className="w-3.5 h-3.5" />
-                  )}
+                  {lang === 'vi' ? 'Hủy' : 'Cancel'}
                 </button>
-              )}
+                <button
+                  type="submit"
+                  disabled={submitting || !draft.trim()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B] disabled:opacity-50"
+                >
+                  {submitting && <Loader2 className="w-3 h-3 animate-spin" />}
+                  <span>{lang === 'vi' ? 'Đăng ghim' : 'Publish pin'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {pins.length > 0 && (
+            <div className="divide-y divide-stone-200/70 dark:divide-stone-800/70">
+              {pins.map((pin) => (
+                <div
+                  key={pin.id}
+                  className="px-3 py-2 flex items-start justify-between gap-2.5 text-xs"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-stone-900 dark:text-stone-100 leading-snug whitespace-pre-wrap">
+                      {pin.text}
+                    </p>
+                    <p className="font-mono text-[10px] text-stone-500 dark:text-stone-400 tabular-nums">
+                      {formatPinTime(pin.createdAt, lang)} · {pin.authorName}
+                    </p>
+                  </div>
+                  {canPin && (
+                    <button
+                      type="button"
+                      disabled={deletingId === pin.id}
+                      onClick={() => void handleDeletePin(pin.id)}
+                      className="p-1 rounded text-stone-400 hover:text-red-700 dark:hover:text-red-400 shrink-0 disabled:opacity-40"
+                      aria-label="Delete pinned update"
+                    >
+                      {deletingId === pin.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
       )}
     </section>

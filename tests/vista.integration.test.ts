@@ -12,6 +12,7 @@ import {
 import {
   CircuitBreakerRegistry,
   MemoryLruCacheStore,
+  runWithConcurrencyLimit,
   withExponentialBackoff,
 } from '../server/vistaCache.js';
 import {
@@ -19,7 +20,12 @@ import {
   resetAiGatewayStateForTests,
   runAiGatewayJson,
 } from '../server/vistaAiGateway.js';
-import { buildEventGraph, extractEntitiesFromText } from '../server/vistaInfoEngine.js';
+import {
+  buildEventGraph,
+  buildPulseSnapshot,
+  extractEntitiesFromText,
+  inferIndustriesFromText,
+} from '../server/vistaInfoEngine.js';
 import { buildCsvDocument } from '../src/lib/vistaEntities.js';
 import { resetRateLimitsForTests } from '../server/vistaCore.js';
 
@@ -78,11 +84,20 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(h.status, 200);
     const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
     assert.equal(hj.brand, 'VISTA24');
-    assert.equal(hj.version, '4.0.0');
+    assert.equal(hj.version, '4.5.0');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
 
     const st = await fetch(`${baseUrl}/api/vista/status`);
     assert.equal(st.status, 200);
+    const stJson = (await st.json()) as {
+      version: string;
+      integrations: Record<string, string>;
+    };
+    assert.equal(stJson.version, '4.5.0');
+    assert.equal(stJson.integrations.billing, 'DISABLED');
+    assert.equal(stJson.integrations.autoPublish, 'DISABLED');
+    assert.equal(stJson.integrations.backgroundPush, 'DISABLED');
+    assert.equal(stJson.integrations.firestorePersistentCache, 'NOT_CONFIGURED');
 
     const src = await fetch(`${baseUrl}/api/vista/sources`);
     assert.equal(src.status, 200);
@@ -298,3 +313,105 @@ describe('VISTA24 V4 Information Engine & Safe CSV Export', () => {
     assert.ok(csv.includes('"\'+cmd"'));
   });
 });
+
+describe('VISTA24 V4.5 Concurrency, Pulse & Impact API', () => {
+  it('runWithConcurrencyLimit strictly bounds active in-flight workers', async () => {
+    let active = 0;
+    let peak = 0;
+    const items = [1, 2, 3, 4, 5, 6, 7, 8];
+    const results = await runWithConcurrencyLimit(items, 3, async (n) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, 12));
+      active -= 1;
+      return n * 2;
+    });
+    assert.ok(peak <= 3, `Expected peak <= 3, got ${peak}`);
+    assert.equal(results.length, 8);
+    assert.equal(results[0].status, 'fulfilled');
+  });
+
+  it('withExponentialBackoff supports explicit jitter option', async () => {
+    let attempts = 0;
+    const value = await withExponentialBackoff(
+      async () => {
+        attempts += 1;
+        if (attempts < 2) throw new Error('flaky');
+        return 42;
+      },
+      { maxRetries: 2, baseDelayMs: 5, maxDelayMs: 20, jitter: true },
+    );
+    assert.equal(value, 42);
+    assert.equal(attempts, 2);
+  });
+
+  it('buildPulseSnapshot returns transparent methodology & inferIndustriesFromText classifies domains', () => {
+    const industries = inferIndustriesFromText('Xuất khẩu cà phê Việt Nam và nông sản tăng mạnh');
+    assert.ok(industries.includes('Nông sản & Cà phê'));
+
+    const pulse = buildPulseSnapshot(
+      [
+        {
+          id: 'p1',
+          titleVi: 'Ngân hàng Nhà nước giữ ổn định lãi suất và tỷ giá USD',
+          summaryVi: 'Hỗ trợ doanh nghiệp sản xuất xuất khẩu.',
+          category: 'kinh-doanh',
+          sourceName: 'VnExpress',
+          sourceUrl: 'https://vnexpress.net/p1.html',
+          publishedAt: new Date().toISOString(),
+        },
+        {
+          id: 'p2',
+          titleVi: 'Ngân hàng Nhà nước điều hành lãi suất cho vay',
+          summaryVi: 'Cơ quan điều hành theo dõi lạm phát.',
+          category: 'kinh-doanh',
+          sourceName: 'Tuổi Trẻ',
+          sourceUrl: 'https://tuoitre.vn/p2.htm',
+          publishedAt: new Date().toISOString(),
+        },
+      ],
+      6,
+    );
+    assert.ok(pulse.methodologyNote.toLowerCase().includes('coverage'));
+    assert.ok(pulse.topics.length >= 1);
+    assert.ok(pulse.topics[0].momentumScore > 0);
+  });
+
+  it('POST /api/vista/impact validates title and reports NO_PROVIDER honestly without API keys', async () => {
+    const origG = process.env.GEMINI_API_KEY;
+    const origQ = process.env.GROQ_API_KEY;
+    const origO = process.env.OPENROUTER_API_KEY;
+    try {
+      delete process.env.GEMINI_API_KEY;
+      delete process.env.GROQ_API_KEY;
+      delete process.env.OPENROUTER_API_KEY;
+
+      const bad = await fetch(`${baseUrl}/api/vista/impact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ titleVi: 'Hi' }),
+      });
+      assert.equal(bad.status, 400);
+
+      const res = await fetch(`${baseUrl}/api/vista/impact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          titleVi: 'Ngân hàng Nhà nước điều hành tỷ giá ổn định trong quý mới',
+          summaryVi: 'Hỗ trợ hoạt động xuất nhập khẩu.',
+          sourceName: 'VnExpress',
+          sourceUrl: 'https://vnexpress.net/sample-impact.html',
+          lang: 'vi',
+        }),
+      });
+      assert.equal(res.status, 503);
+      const body = (await res.json()) as { errorCode: string };
+      assert.equal(body.errorCode, 'NO_PROVIDER');
+    } finally {
+      if (origG !== undefined) process.env.GEMINI_API_KEY = origG;
+      if (origQ !== undefined) process.env.GROQ_API_KEY = origQ;
+      if (origO !== undefined) process.env.OPENROUTER_API_KEY = origO;
+    }
+  });
+});
+

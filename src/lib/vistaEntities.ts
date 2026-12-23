@@ -50,6 +50,34 @@ export interface ClusteredEventClient {
   citations: InfoCitationClient[];
   entities: InfoEntityRefClient[];
   edges: InfoEventEdgeClient[];
+  industries?: string[];
+  epistemicNote?: string;
+}
+
+export interface PulseTopicClient {
+  id: string;
+  label: string;
+  category: string;
+  articleCount: number;
+  sourceCount: number;
+  recentCount6h: number;
+  momentumLabel: 'rising' | 'steady' | 'emerging';
+  momentumScore: number;
+  scoringExplanation: string;
+  regions: string[];
+  industries: string[];
+  topEntities: string[];
+  sampleCitations: InfoCitationClient[];
+}
+
+export interface PulseSnapshotClient {
+  generatedAt: string;
+  articlePoolCount: number;
+  methodologyNote: string;
+  topics: PulseTopicClient[];
+  topEntities: InfoEntityRefClient[];
+  stale?: boolean;
+  lastFetchedAt?: string | null;
 }
 
 export interface BusinessRadarTemplate {
@@ -81,7 +109,7 @@ export const BUSINESS_RADAR_TEMPLATES: BusinessRadarTemplate[] = [
   {
     id: 'fmcg-retail',
     labelVi: 'FMCG & Bán lẻ',
-    labelEn: 'FMCG & Retail',
+    labelEn: 'Consumer Goods & Retail',
     focusVi: 'Sức mua nội địa, chuỗi cung ứng lạnh, khuyến mãi & mở rộng cửa hàng',
     focusEn: 'Consumer demand, cold-chain supply, retail expansion & margins',
     keywords: ['bán lẻ', 'tiêu dùng', 'siêu thị', 'fmcg', 'sức mua', 'lạm phát', 'cửa hàng'],
@@ -91,21 +119,9 @@ export const BUSINESS_RADAR_TEMPLATES: BusinessRadarTemplate[] = [
     reportCadence: 'weekly',
   },
   {
-    id: 'ecommerce',
-    labelVi: 'Thương mại điện tử',
-    labelEn: 'E-commerce',
-    focusVi: 'Chính sách thuế sàn TMĐT, livestream, giao hàng nhanh & thanh toán số',
-    focusEn: 'Platform tax policy, livestream retail, last-mile fulfillment & digital pay',
-    keywords: ['thương mại điện tử', 'shopee', 'tiktok shop', 'lazada', 'livestream', 'thuế sàn', 'shipper'],
-    companies: ['Shopee', 'TikTok Shop', 'Tiki', 'GHTK', 'MoMo'],
-    indicators: ['USD/VND', 'Thanh toán không tiền mặt'],
-    sources: ['CafeBiz', 'GenK', 'VnEconomy', 'Tuổi Trẻ'],
-    reportCadence: 'daily',
-  },
-  {
     id: 'erp-saas',
-    labelVi: 'ERP & SaaS',
-    labelEn: 'ERP & SaaS',
+    labelVi: 'ERP & Phần mềm DN',
+    labelEn: 'ERP & Enterprise Software',
     focusVi: 'Chuyển đổi số doanh nghiệp, AI agent, điện toán đám mây & bảo mật dữ liệu',
     focusEn: 'Enterprise digital transformation, AI agents, cloud & data security',
     keywords: ['erp', 'saas', 'chuyển đổi số', 'cloud', 'đám mây', 'bảo mật', 'ai', 'doanh nghiệp'],
@@ -115,76 +131,88 @@ export const BUSINESS_RADAR_TEMPLATES: BusinessRadarTemplate[] = [
     reportCadence: 'weekly',
   },
   {
+    id: 'digital-office',
+    labelVi: 'Văn phòng số & Năng suất',
+    labelEn: 'Digital Office & Productivity',
+    focusVi: 'Hybrid work, công cụ cộng tác số, thuê văn phòng hạng A/B & vật tư',
+    focusEn: 'Hybrid work, collaboration tools, Grade A/B office leasing & supplies',
+    keywords: ['văn phòng', 'coworking', 'hybrid', 'làm việc từ xa', 'doanh nghiệp nhỏ', 'năng suất', 'nhân sự'],
+    companies: ['Thiên Long', 'Toong', 'CBRE', 'Savills'],
+    indicators: ['USD/VND', 'CPI (nếu có dữ liệu)'],
+    sources: ['CafeBiz', 'VnEconomy', 'Lao Động', 'Người Lao Động'],
+    reportCadence: 'weekly',
+  },
+  {
     id: 'real-estate',
-    labelVi: 'Bất động sản',
-    labelEn: 'Real Estate',
-    focusVi: 'Tín dụng nhà ở, bảng giá đất, pháp lý dự án, nhà ở xã hội & KCN',
-    focusEn: 'Housing credit, land valuation, project approvals, social housing & industrial parks',
-    keywords: ['bất động sản', 'chung cư', 'nhà ở', 'bảng giá đất', 'lãi suất', 'đất nền', 'khu công nghiệp'],
+    labelVi: 'Bất động sản & Căn hộ DV',
+    labelEn: 'Real Estate & Serviced Apartments',
+    focusVi: 'Tín dụng nhà ở, bảng giá đất, pháp lý dự án, căn hộ dịch vụ & KCN',
+    focusEn: 'Housing credit, land valuation, project approvals, serviced apartments & industrial parks',
+    keywords: ['bất động sản', 'chung cư', 'căn hộ dịch vụ', 'bảng giá đất', 'lãi suất', 'đất nền', 'khu công nghiệp'],
     companies: ['Vinhomes', 'Novaland', 'Khang Điền', 'Nam Long', 'Đất Xanh'],
     indicators: ['VN-Index', 'Lãi suất ngân hàng (theo nguồn bài báo)'],
     sources: ['CafeF', 'VnExpress', 'Báo Đầu Tư', 'VietNamNet'],
     reportCadence: 'weekly',
   },
   {
-    id: 'tourism-hospitality',
-    labelVi: 'Du lịch & Lưu trú',
-    labelEn: 'Tourism & Hospitality',
-    focusVi: 'Khách quốc tế, chính sách visa, hàng không nội địa & công suất phòng',
-    focusEn: 'Inbound arrivals, visa rules, domestic aviation & hotel occupancy',
-    keywords: ['du lịch', 'khách sạn', 'visa', 'hàng không', 'nghỉ dưỡng', 'khách quốc tế', 'vé máy bay'],
+    id: 'travel-local',
+    labelVi: 'Du lịch & Dịch vụ địa phương',
+    labelEn: 'Travel & Local Services',
+    focusVi: 'Khách quốc tế, chính sách visa, hàng không nội địa & dịch vụ địa phương',
+    focusEn: 'Inbound arrivals, visa rules, domestic aviation & local services',
+    keywords: ['du lịch', 'khách sạn', 'visa', 'hàng không', 'nghỉ dưỡng', 'khách quốc tế', 'dịch vụ'],
     companies: ['Vietnam Airlines', 'Vietjet', 'Sun Group', 'Vinpearl'],
     indicators: ['USD/VND', 'EUR/VND'],
     sources: ['VnExpress', 'Tuổi Trẻ', 'Thanh Niên', 'SGGP'],
     reportCadence: 'weekly',
   },
   {
-    id: 'office-services',
-    labelVi: 'Thiết bị & Dịch vụ Văn phòng',
-    labelEn: 'Office Products & Services',
-    focusVi: 'Mô hình hybrid work, thuê văn phòng hạng A/B, thiết bị in & vật tư',
-    focusEn: 'Hybrid work trends, Grade A/B office leasing, printing & workspace supply',
-    keywords: ['văn phòng', 'coworking', 'hybrid', 'làm việc từ xa', 'doanh nghiệp nhỏ', 'nhân sự', 'tuyển dụng'],
-    companies: ['Thiên Long', 'Toong', 'CBRE', 'Savills'],
-    indicators: ['USD/VND', 'CPI (nếu có dữ liệu)'],
-    sources: ['CafeBiz', 'VnEconomy', 'Lao Động', 'Người Lao Động'],
-    reportCadence: 'monthly',
-  },
-  {
-    id: 'technology',
-    labelVi: 'Công nghệ & Bán dẫn',
-    labelEn: 'Technology & Semiconductors',
-    focusVi: 'Chip bán dẫn, trung tâm dữ liệu AI, viễn thông 5G & an ninh mạng',
-    focusEn: 'Semiconductors, AI data centers, 5G telecom & cybersecurity',
-    keywords: ['bán dẫn', 'chip', 'trí tuệ nhân tạo', 'ai', '5g', 'data center', 'an ninh mạng', 'nvidia'],
-    companies: ['FPT', 'Viettel', 'NVIDIA', 'Intel', 'Apple', 'Google'],
-    indicators: ['USD/VND', 'VN-Index'],
-    sources: ['VnExpress', 'GenK', 'CafeBiz', 'VietnamPlus'],
+    id: 'b2b-marketplace',
+    labelVi: 'Sàn B2B & Thương mại số',
+    labelEn: 'B2B Marketplace',
+    focusVi: 'Chuỗi cung ứng sỉ, thuế thương mại điện tử, thanh toán doanh nghiệp & fulfillment',
+    focusEn: 'Wholesale sourcing, platform tax rules, B2B payments & fulfillment',
+    keywords: ['b2b', 'thương mại điện tử', 'shopee', 'tiktok shop', 'xuất nhập khẩu', 'thuế sàn', 'giao hàng'],
+    companies: ['Shopee', 'TikTok Shop', 'Tiki', 'GHTK', 'MoMo'],
+    indicators: ['USD/VND', 'Thanh toán không tiền mặt'],
+    sources: ['CafeBiz', 'VnEconomy', 'Báo Đầu Tư', 'Tuổi Trẻ'],
     reportCadence: 'daily',
   },
   {
-    id: 'finance',
-    labelVi: 'Tài chính & Ngân hàng',
-    labelEn: 'Finance & Banking',
-    focusVi: 'Lãi suất điều hành, tỷ giá, tăng trưởng tín dụng, trái phiếu & chứng khoán',
-    focusEn: 'Policy rates, FX, credit growth, corporate bonds & equities',
-    keywords: ['ngân hàng', 'lãi suất', 'tỷ giá', 'tín dụng', 'chứng khoán', 'vn-index', 'trái phiếu', 'fed'],
-    companies: ['Vietcombank', 'BIDV', 'Techcombank', 'VPBank', 'SSI'],
-    indicators: ['VN-Index', 'USD/VND', 'EUR/VND', 'Giá vàng thế giới'],
-    sources: ['CafeF', 'Vietstock', 'VnEconomy', 'Tin Nhanh Chứng Khoán'],
-    reportCadence: 'daily',
-  },
-  {
-    id: 'logistics',
-    labelVi: 'Logistics & Vận tải',
-    labelEn: 'Logistics & Supply Chain',
-    focusVi: 'Cước container, cảng biển, đường sắt tốc độ cao, kho bãi & thuế quan',
-    focusEn: 'Container rates, seaports, rail infrastructure, warehousing & tariffs',
-    keywords: ['logistics', 'cảng biển', 'container', 'vận tải', 'xuất nhập khẩu', 'chuỗi cung ứng', 'cao tốc'],
-    companies: ['Gemadept', 'VIMC', 'Viettel Post', 'VNPost', 'Maersk'],
-    indicators: ['USD/VND', 'Giá dầu / xăng (theo nguồn bài báo)'],
-    sources: ['Báo Đầu Tư', 'VnEconomy', 'BNews', 'VnExpress'],
+    id: 'education-jobs',
+    labelVi: 'Giáo dục & Việc làm',
+    labelEn: 'Education & Employment',
+    focusVi: 'Tuyển dụng kỹ năng AI, đào tạo đại học, thị trường lao động & thu nhập',
+    focusEn: 'AI skills hiring, higher education, labor market & wages',
+    keywords: ['giáo dục', 'tuyển dụng', 'việc làm', 'đại học', 'đào tạo', 'nhân sự', 'lương'],
+    companies: ['TopCV', 'VietnamWorks', 'FPT Education', 'Vinschool'],
+    indicators: ['Tỷ lệ thất nghiệp (theo nguồn công bố)'],
+    sources: ['VnExpress', 'Tuổi Trẻ', 'Thanh Niên', 'Lao Động'],
     reportCadence: 'weekly',
+  },
+  {
+    id: 'digital-media',
+    labelVi: 'Truyền thông số & MXH',
+    labelEn: 'Digital Media & Social Platforms',
+    focusVi: 'Quảng cáo số, nền tảng video ngắn, bản quyền nội dung & AI tạo sinh',
+    focusEn: 'Digital ads, short-form video, content licensing & generative AI',
+    keywords: ['truyền thông', 'mạng xã hội', 'quảng cáo số', 'youtube', 'facebook', 'tiktok', 'bản quyền'],
+    companies: ['Meta', 'Google', 'ByteDance', 'VNG', 'VCCorp'],
+    indicators: ['USD/VND'],
+    sources: ['GenK', 'CafeBiz', 'VnExpress', 'VietNamNet'],
+    reportCadence: 'daily',
+  },
+  {
+    id: 'manufacturing-supply',
+    labelVi: 'Sản xuất & Chuỗi cung ứng',
+    labelEn: 'Manufacturing & Supply Chains',
+    focusVi: 'FDI nhà máy, bán dẫn, cước container, cảng biển, đường sắt & thuế quan',
+    focusEn: 'Factory FDI, semiconductors, container rates, seaports, rail & tariffs',
+    keywords: ['sản xuất', 'nhà máy', 'logistics', 'cảng biển', 'container', 'chuỗi cung ứng', 'thuế quan', 'fdi'],
+    companies: ['Gemadept', 'VIMC', 'Hòa Phát', 'Samsung Việt Nam', 'Viettel Post'],
+    indicators: ['USD/VND', 'Giá năng lượng (theo nguồn bài báo)'],
+    sources: ['Báo Đầu Tư', 'VnEconomy', 'BNews', 'VnExpress'],
+    reportCadence: 'daily',
   },
 ];
 

@@ -34,6 +34,7 @@ interface VistaStatusResponse {
     dedupHits: number;
     providersConfigured: { gemini: boolean; groq: boolean; openrouter: boolean };
   };
+  integrations?: Record<string, 'ACTIVE' | 'DEGRADED' | 'OPTIONAL' | 'NOT_CONFIGURED' | 'DISABLED' | string>;
   featureFlags: Record<string, boolean>;
   entitlements: Record<
     string,
@@ -137,8 +138,8 @@ export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
         <div>
           <h3 className="font-serif text-lg font-bold text-[#141210] dark:text-[#F4F2ED]">
             {lang === 'vi'
-              ? 'VISTA Control Center — Trạng thái Hệ thống & Quy chuẩn V4.0'
-              : 'VISTA Control Center — System Health & V4.0 Governance'}
+              ? 'VISTA Control Center — Trạng thái Hệ thống & Quy chuẩn V4.5'
+              : 'VISTA Control Center — System Health & V4.5 Governance'}
           </h3>
           <p className="text-xs text-stone-500 dark:text-stone-400">
             {status
@@ -363,6 +364,51 @@ export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
             <div className="text-[11px] text-stone-500">
               G:{status.aiGateway?.providersConfigured.gemini ? 'Y' : 'N'} · Groq:{status.aiGateway?.providersConfigured.groq ? 'Y' : 'N'} · OR:{status.aiGateway?.providersConfigured.openrouter ? 'Y' : 'N'}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* V4.5 Honest Integration Status Matrix */}
+      {status?.integrations && (
+        <div className="border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] overflow-hidden">
+          <div className="px-4 py-3 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300">
+              {lang === 'vi'
+                ? 'Ma trận Trạng thái Tích hợp (Thời gian thực)'
+                : 'Integration Status Matrix (Runtime Truth)'}
+            </h4>
+            <span className="text-[11px] text-stone-500">
+              {lang === 'vi'
+                ? 'Báo cáo đúng trạng thái máy chủ, không giả lập adapter chưa kích hoạt'
+                : 'Reflects live server configuration; inactive adapters marked honestly'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-y-0 sm:gap-px bg-stone-100 dark:bg-stone-800 text-xs">
+            {Object.entries(status.integrations).map(([key, state]) => {
+              const tone =
+                state === 'ACTIVE'
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : state === 'DEGRADED'
+                    ? 'text-red-700 dark:text-red-400'
+                    : state === 'OPTIONAL'
+                      ? 'text-blue-700 dark:text-blue-400'
+                      : state === 'DISABLED'
+                        ? 'text-stone-500 dark:text-stone-400'
+                        : 'text-amber-700 dark:text-amber-400';
+              return (
+                <div
+                  key={key}
+                  className="px-4 py-2.5 bg-white dark:bg-[#191614] flex items-center justify-between gap-2"
+                >
+                  <span className="font-mono text-[11px] text-stone-700 dark:text-stone-300 truncate">
+                    {key}
+                  </span>
+                  <span className={`font-mono text-[10px] font-bold tracking-wider shrink-0 ${tone}`}>
+                    {state}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

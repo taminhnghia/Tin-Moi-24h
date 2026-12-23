@@ -322,11 +322,12 @@ export class CircuitBreakerRegistry {
 
 export async function withExponentialBackoff<T>(
   operation: (attempt: number) => Promise<T>,
-  options?: { maxRetries?: number; baseDelayMs?: number; maxDelayMs?: number },
+  options?: { maxRetries?: number; baseDelayMs?: number; maxDelayMs?: number; jitter?: boolean },
 ): Promise<T> {
   const maxRetries = Math.max(0, Math.min(3, options?.maxRetries ?? 2));
   const baseDelayMs = Math.max(20, options?.baseDelayMs ?? 150);
   const maxDelayMs = Math.max(baseDelayMs, options?.maxDelayMs ?? 1500);
+  const useJitter = options?.jitter !== false;
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
@@ -335,12 +336,45 @@ export async function withExponentialBackoff<T>(
     } catch (err) {
       lastError = err;
       if (attempt < maxRetries) {
-        const delay = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
+        const expDelay = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
+        const delay = useJitter
+          ? Math.max(15, Math.round(expDelay * (0.65 + Math.random() * 0.7)))
+          : expDelay;
         await new Promise((resolve) => setTimeout(resolve, delay));
       }
     }
   }
   throw lastError;
+}
+
+/**
+ * Bounded concurrency runner to prevent serverless RSS refresh storms and socket exhaustion.
+ */
+export async function runWithConcurrencyLimit<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const limit = Math.max(1, Math.min(20, Math.floor(concurrency) || 6));
+  const results = new Array<PromiseSettledResult<R>>(items.length);
+  let cursor = 0;
+
+  const runWorker = async () => {
+    while (cursor < items.length) {
+      const current = cursor;
+      cursor += 1;
+      try {
+        const value = await worker(items[current], current);
+        results[current] = { status: 'fulfilled', value };
+      } catch (reason) {
+        results[current] = { status: 'rejected', reason };
+      }
+    }
+  };
+
+  const workers = Array.from({ length: Math.min(limit, items.length) }, () => runWorker());
+  await Promise.all(workers);
+  return results;
 }
 
 /* -------------------------------------------------------------------------- */
