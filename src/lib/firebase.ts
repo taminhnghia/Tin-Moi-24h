@@ -3,6 +3,8 @@ import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  onAuthStateChanged,
+  reauthenticateWithPopup,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -304,7 +306,74 @@ export async function signInWithGoogle(): Promise<UserCredential | null> {
   }
 }
 
+export const ADSENSE_OAUTH_SCOPES = ['https://www.googleapis.com/auth/adsense.readonly'] as const;
+
+// Strictly in-memory OAuth access token cache (never persisted to localStorage/sessionStorage)
+let cachedAdSenseAccessToken: string | null = null;
+let cachedAdSenseEmail: string | null = null;
+let cachedAdSenseExpiresAt = 0;
+
+onAuthStateChanged(auth, (currentUser) => {
+  if (!currentUser) {
+    cachedAdSenseAccessToken = null;
+    cachedAdSenseEmail = null;
+    cachedAdSenseExpiresAt = 0;
+  }
+});
+
+export function getCachedAdSenseAccessToken(): string | null {
+  if (!cachedAdSenseAccessToken) return null;
+  if (Date.now() > cachedAdSenseExpiresAt) {
+    cachedAdSenseAccessToken = null;
+    cachedAdSenseEmail = null;
+    cachedAdSenseExpiresAt = 0;
+    return null;
+  }
+  return cachedAdSenseAccessToken;
+}
+
+export function getCachedAdSenseEmail(): string | null {
+  return getCachedAdSenseAccessToken() ? cachedAdSenseEmail : null;
+}
+
+export function clearAdSenseAccessToken(): void {
+  cachedAdSenseAccessToken = null;
+  cachedAdSenseEmail = null;
+  cachedAdSenseExpiresAt = 0;
+}
+
+export async function connectAdSenseOAuth(): Promise<{ accessToken: string; email: string | null }> {
+  if (isInAppWebView()) {
+    throw new Error(
+      'Trình duyệt tích hợp chặn kết nối Google AdSense. Vui lòng mở bằng Chrome hoặc Safari.'
+    );
+  }
+  const provider = new GoogleAuthProvider();
+  for (const scope of ADSENSE_OAUTH_SCOPES) {
+    provider.addScope(scope);
+  }
+  provider.setCustomParameters({ prompt: 'consent select_account' });
+
+  try {
+    const result = auth.currentUser
+      ? await reauthenticateWithPopup(auth.currentUser, provider)
+      : await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error('Không nhận được quyền truy cập Google AdSense. Vui lòng thử lại.');
+    }
+    cachedAdSenseAccessToken = credential.accessToken;
+    cachedAdSenseEmail = result.user.email || null;
+    // Standard Google OAuth access token TTL ~1h; refresh slightly early
+    cachedAdSenseExpiresAt = Date.now() + 50 * 60 * 1000;
+    return { accessToken: cachedAdSenseAccessToken, email: cachedAdSenseEmail };
+  } catch (err) {
+    throw formatAuthError(err);
+  }
+}
+
 export async function signOutUser() {
+  clearAdSenseAccessToken();
   try {
     sessionStorage.removeItem(REDIRECT_PENDING_KEY);
     sessionStorage.removeItem(PREFER_POPUP_KEY);

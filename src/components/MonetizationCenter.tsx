@@ -20,7 +20,13 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AdSenseSettings, CATEGORIES, Lang, UserProfile } from '../types';
-import { auth } from '../lib/firebase';
+import {
+  auth,
+  clearAdSenseAccessToken,
+  connectAdSenseOAuth,
+  getCachedAdSenseAccessToken,
+  getCachedAdSenseEmail,
+} from '../lib/firebase';
 import {
   COMPLIANCE_CHECKLIST,
   DEFAULT_AD_PLACEMENTS,
@@ -36,6 +42,19 @@ import {
   type RevenueApiStatus,
 } from '../lib/monetization';
 import { AdSenseSlot } from './AdSenseSlot';
+import {
+  appendAdAuditLogToFirestore,
+  createAdvertiserInFirestore,
+  createCampaignInFirestore,
+  deleteAdvertiserFromFirestore,
+  deleteCampaignFromFirestore,
+  fetchAdAuditLogsFromFirestore,
+  fetchAdvertisersFromFirestore,
+  fetchCampaignsFromFirestore,
+  fetchMonetizationConfigFromFirestore,
+  saveMonetizationConfigToFirestore,
+  updateCampaignStatusInFirestore,
+} from '../lib/monetizationFirestore';
 
 interface MonetizationCenterProps {
   lang: Lang;
@@ -92,6 +111,7 @@ const DEFAULT_CONFIG: MonetizationConfig = {
 
 export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
   lang,
+  user,
   legacyAdSense,
   onLegacyAdSenseChange,
   onSaveLegacyFirestore,
@@ -100,6 +120,41 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [firestoreConnected, setFirestoreConnected] = useState<boolean | null>(null);
+
+  type AdSenseDateRange = 'YESTERDAY' | 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'THIS_MONTH';
+  interface AdSenseLiveReport {
+    status: 'connected';
+    authSource: 'user_oauth' | 'server_refresh_token';
+    dateRange: AdSenseDateRange;
+    currencyCode: string;
+    account: { name: string; displayName: string; state: string; timeZone: string };
+    totals: {
+      estimatedEarnings: number;
+      pageViews: number;
+      adImpressions: number;
+      pageRpm: number;
+      impressionRpm: number;
+      ctrPercent: number;
+    };
+    byDate: {
+      date: string;
+      earnings: number;
+      pageViews: number;
+      impressions: number;
+      pageRpm: number;
+      impressionRpm: number;
+      ctrPercent: number;
+    }[];
+    fetchedAt: string;
+  }
+
+  const [adsenseDateRange, setAdsenseDateRange] = useState<AdSenseDateRange>('LAST_30_DAYS');
+  const [adsenseConnecting, setAdsenseConnecting] = useState(false);
+  const [adsenseReportLoading, setAdsenseReportLoading] = useState(false);
+  const [adsenseReport, setAdsenseReport] = useState<AdSenseLiveReport | null>(null);
+  const [adsenseError, setAdsenseError] = useState<string | null>(null);
+  const [adsenseAccountEmail, setAdsenseAccountEmail] = useState<string | null>(() => getCachedAdSenseEmail());
 
   const [config, setConfig] = useState<MonetizationConfig>({
     ...DEFAULT_CONFIG,
@@ -165,35 +220,114 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
     }
   };
 
+  const computeRevenueSnapshot = (
+    serverRev: RevenueApiStatus | null,
+    advList: DirectAdvertiser[],
+    campList: DirectAdCampaign[],
+  ): RevenueApiStatus => {
+    const totalImpressions = campList.reduce((acc, c) => acc + c.impressions, 0);
+    const totalClicks = campList.reduce((acc, c) => acc + c.clicks, 0);
+    const totalBudgetVnd = campList.reduce((acc, c) => acc + c.budgetVnd, 0);
+    const totalContractValueVnd = advList.reduce((acc, a) => acc + a.contractValueVnd, 0);
+    const activeCampaigns = campList.filter((c) => c.status === 'active').length;
+    return {
+      adsenseManagementApi: serverRev?.adsenseManagementApi || {
+        status: 'not_connected',
+        reason:
+          'Google AdSense Management API OAuth credentials are not configured. Connect OAuth server-side to view verified AdSense earnings, RPM, and CTR.',
+        requiredEnvVars: [
+          'ADSENSE_OAUTH_CLIENT_ID',
+          'ADSENSE_OAUTH_CLIENT_SECRET',
+          'ADSENSE_OAUTH_REFRESH_TOKEN',
+          'ADSENSE_ACCOUNT_ID',
+        ],
+        metrics: null,
+      },
+      directAdvertising: {
+        advertiserCount: advList.length,
+        campaignCount: campList.length,
+        activeCampaigns,
+        totalContractValueVnd,
+        totalBudgetVnd,
+        totalImpressions,
+        totalClicks,
+        ctrPercent: totalImpressions > 0 ? Number(((totalClicks / totalImpressions) * 100).toFixed(2)) : 0,
+      },
+    };
+  };
+
   const loadAdminData = async () => {
     setLoading(true);
     try {
       const token = await getToken();
-      if (!token) {
-        flash('err', lang === 'vi' ? 'Không thể lấy phiên đăng nhập quản trị.' : 'Admin auth token unavailable.');
-        return;
+      const [fsResult, apiResult] = await Promise.allSettled([
+        Promise.all([
+          fetchMonetizationConfigFromFirestore(),
+          fetchAdvertisersFromFirestore(),
+          fetchCampaignsFromFirestore(false),
+          fetchAdAuditLogsFromFirestore(),
+        ]),
+        token
+          ? fetch('/api/monetization/admin', { headers: { Authorization: `Bearer ${token}` } }).then(async (r) => {
+              if (!r.ok) {
+                const body = (await r.json().catch(() => ({}))) as { error?: string };
+                throw new Error(body.error || `HTTP ${r.status}`);
+              }
+              return r.json() as Promise<{
+                config: MonetizationConfig;
+                advertisers: DirectAdvertiser[];
+                campaigns: DirectAdCampaign[];
+                revenue: RevenueApiStatus;
+                diagnostics: DiagnosticsPayload;
+                auditLog: MonetizationAuditEntry[];
+              }>;
+            })
+          : Promise.resolve(null),
+      ]);
+
+      const apiData = apiResult.status === 'fulfilled' ? apiResult.value : null;
+      if (apiData) setDiagnostics(apiData.diagnostics);
+
+      if (fsResult.status === 'fulfilled') {
+        setFirestoreConnected(true);
+        const [fsCfg, fsAdvs, fsCamps, fsLogs] = fsResult.value;
+        const resolvedConfig = fsCfg || apiData?.config || null;
+        if (resolvedConfig) setConfig(resolvedConfig);
+
+        // Merge any higher per-instance tracked impressions/clicks from server into Firestore campaign list
+        const serverStatsById = new Map<string, { impressions: number; clicks: number }>();
+        if (apiData?.campaigns) {
+          for (const sc of apiData.campaigns) {
+            serverStatsById.set(sc.id, { impressions: sc.impressions, clicks: sc.clicks });
+          }
+        }
+        const mergedCamps = fsCamps.map((c) => {
+          const stats = serverStatsById.get(c.id);
+          if (!stats) return c;
+          return {
+            ...c,
+            impressions: Math.max(c.impressions, stats.impressions),
+            clicks: Math.max(c.clicks, stats.clicks),
+          };
+        });
+
+        setAdvertisers(fsAdvs);
+        setCampaigns(mergedCamps);
+        setAuditLog(fsLogs.length > 0 ? fsLogs : apiData?.auditLog || []);
+        setRevenue(computeRevenueSnapshot(apiData?.revenue || null, fsAdvs, mergedCamps));
+      } else {
+        setFirestoreConnected(false);
+        if (apiData) {
+          setConfig(apiData.config);
+          setAdvertisers(apiData.advertisers);
+          setCampaigns(apiData.campaigns);
+          setRevenue(apiData.revenue);
+          setAuditLog(apiData.auditLog);
+        } else {
+          const reason = fsResult.reason;
+          throw reason instanceof Error ? reason : new Error('Failed to load monetization state.');
+        }
       }
-      const res = await fetch('/api/monetization/admin', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error || `HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as {
-        config: MonetizationConfig;
-        advertisers: DirectAdvertiser[];
-        campaigns: DirectAdCampaign[];
-        revenue: RevenueApiStatus;
-        diagnostics: DiagnosticsPayload;
-        auditLog: MonetizationAuditEntry[];
-      };
-      setConfig(data.config);
-      setAdvertisers(data.advertisers);
-      setCampaigns(data.campaigns);
-      setRevenue(data.revenue);
-      setDiagnostics(data.diagnostics);
-      setAuditLog(data.auditLog);
     } catch (e) {
       flash('err', e instanceof Error ? e.message : 'Failed to load monetization state.');
     } finally {
@@ -215,9 +349,85 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
     }
   };
 
+  const fetchLiveAdSenseReport = async (
+    range: AdSenseDateRange = adsenseDateRange,
+    explicitToken?: string,
+    silentIfUnconnected = false,
+  ) => {
+    setAdsenseReportLoading(true);
+    setAdsenseError(null);
+    try {
+      const idToken = await getToken();
+      if (!idToken) return;
+      const accessToken = explicitToken || getCachedAdSenseAccessToken() || '';
+      const headers: Record<string, string> = { Authorization: `Bearer ${idToken}` };
+      if (accessToken) headers['X-AdSense-Access-Token'] = accessToken;
+
+      const res = await fetch(`/api/monetization/adsense/report?dateRange=${encodeURIComponent(range)}`, {
+        headers,
+      });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { status?: string; error?: string };
+        if (errJson.status === 'unauthorized') {
+          clearAdSenseAccessToken();
+          setAdsenseAccountEmail(null);
+        }
+        setAdsenseReport(null);
+        if (!(silentIfUnconnected && errJson.status === 'not_connected')) {
+          setAdsenseError(errJson.error || `HTTP ${res.status}`);
+        }
+        return;
+      }
+      const reportJson = (await res.json()) as AdSenseLiveReport;
+      setAdsenseReport(reportJson);
+      setAdsenseError(null);
+    } catch (err) {
+      setAdsenseReport(null);
+      if (!silentIfUnconnected) {
+        setAdsenseError(err instanceof Error ? err.message : 'Failed to load AdSense report.');
+      }
+    } finally {
+      setAdsenseReportLoading(false);
+    }
+  };
+
+  const handleConnectAdSenseOAuth = async () => {
+    setAdsenseConnecting(true);
+    setAdsenseError(null);
+    try {
+      const { accessToken, email } = await connectAdSenseOAuth();
+      setAdsenseAccountEmail(email);
+      await fetchLiveAdSenseReport(adsenseDateRange, accessToken, false);
+      flash(
+        'ok',
+        lang === 'vi'
+          ? 'Đã kết nối Google AdSense Management API (chế độ chỉ đọc).'
+          : 'Connected Google AdSense Management API (read-only).',
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google AdSense connection failed.';
+      setAdsenseError(msg);
+      flash('err', msg);
+    } finally {
+      setAdsenseConnecting(false);
+    }
+  };
+
+  const handleDisconnectAdSense = () => {
+    clearAdSenseAccessToken();
+    setAdsenseAccountEmail(null);
+    setAdsenseReport(null);
+    setAdsenseError(null);
+    flash(
+      'ok',
+      lang === 'vi' ? 'Đã ngắt kết nối Google AdSense khỏi phiên này.' : 'Disconnected Google AdSense from this session.',
+    );
+  };
+
   useEffect(() => {
     void loadAdminData();
     void checkLiveAdsTxt();
+    void fetchLiveAdSenseReport(adsenseDateRange, undefined, true);
   }, []);
 
   const handleSaveSettings = async (e?: React.FormEvent) => {
@@ -228,34 +438,58 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
     }
     setSaving(true);
     try {
+      const normalizedConfig: MonetizationConfig = {
+        ...config,
+        publisherId: config.publisherId.trim(),
+        allowInPreview: false,
+        inFeedFrequency: Math.max(2, Math.min(20, Math.round(Number(config.inFeedFrequency) || 4))),
+        updatedAt: new Date().toISOString(),
+        updatedBy: user.uid,
+      };
+
+      // Primary durable write to Firestore
+      await saveMonetizationConfigToFirestore(normalizedConfig, user.uid);
+      setFirestoreConnected(true);
+      setConfig(normalizedConfig);
+
+      // Append audit log (best-effort)
+      const logEntry = await appendAdAuditLogToFirestore(
+        user.email || user.uid,
+        'UPDATE_SETTINGS',
+        `global=${normalizedConfig.globalEnabled}, autoAds=${normalizedConfig.autoAdsEnabled}, testMode=${normalizedConfig.testMode}, pub=${normalizedConfig.publisherId}`,
+      ).catch(() => null);
+      if (logEntry) setAuditLog((prev) => [logEntry, ...prev].slice(0, 100));
+
+      // Mirror to server instance so /ads.txt and /api/monetization/public reflect immediately
       const token = await getToken();
-      if (!token) throw new Error('Missing admin token');
-      const res = await fetch('/api/monetization/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(config),
-      });
-      const json = (await res.json()) as { ok?: boolean; error?: string; config?: MonetizationConfig; diagnostics?: DiagnosticsPayload };
-      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
-      if (json.config) setConfig(json.config);
-      if (json.diagnostics) setDiagnostics(json.diagnostics);
+      if (token) {
+        const res = await fetch('/api/monetization/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(normalizedConfig),
+        }).catch(() => null);
+        if (res && res.ok) {
+          const json = (await res.json().catch(() => ({}))) as { diagnostics?: DiagnosticsPayload };
+          if (json.diagnostics) setDiagnostics(json.diagnostics);
+        }
+      }
 
       // Sync legacy settings/adsense document in Firestore for full backward compatibility
-      const byId = (id: AdPlacementConfig['id']) => json.config?.placements.find((p) => p.id === id)?.slotId || '';
+      const byId = (id: AdPlacementConfig['id']) => normalizedConfig.placements.find((p) => p.id === id)?.slotId || '';
       const syncedLegacy: AdSenseSettings = {
-        enabled: config.globalEnabled,
-        publisherId: config.publisherId,
-        testMode: config.testMode,
+        enabled: normalizedConfig.globalEnabled,
+        publisherId: normalizedConfig.publisherId,
+        testMode: normalizedConfig.testMode,
         topBannerSlot: byId('homepage_top') || legacyAdSense.topBannerSlot,
         inFeedSlot: byId('homepage_infeed') || legacyAdSense.inFeedSlot,
         sidebarSlot: byId('desktop_sidebar') || legacyAdSense.sidebarSlot,
         inArticleSlot: byId('article_incontent') || legacyAdSense.inArticleSlot,
-        inFeedFrequency: config.inFeedFrequency,
+        inFeedFrequency: normalizedConfig.inFeedFrequency,
       };
       onLegacyAdSenseChange(syncedLegacy);
       await onSaveLegacyFirestore(syncedLegacy);
       await checkLiveAdsTxt();
-      flash('ok', lang === 'vi' ? 'Đã lưu cấu hình Monetization & đồng bộ AdSense.' : 'Monetization settings saved & synced.');
+      flash('ok', lang === 'vi' ? 'Đã lưu bền vững lên Firestore & đồng bộ AdSense.' : 'Saved to Firestore & synced AdSense.');
     } catch (err) {
       flash('err', err instanceof Error ? err.message : 'Save failed');
     } finally {
@@ -264,24 +498,41 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
   };
 
   const handleSavePlacement = async (pl: AdPlacementConfig) => {
+    const cleanSlot = String(pl.slotId || '').trim();
+    if (cleanSlot && !/^\d{8,14}$/.test(cleanSlot)) {
+      flash('err', lang === 'vi' ? 'Ad Slot ID phải là 8–14 chữ số (hoặc để trống).' : 'Ad Slot ID must be 8–14 digits (or empty).');
+      return;
+    }
     setSaving(true);
     try {
+      const updatedPl: AdPlacementConfig = { ...pl, slotId: cleanSlot };
+      const nextConfig: MonetizationConfig = {
+        ...config,
+        placements: config.placements.map((item) => (item.id === pl.id ? updatedPl : item)),
+        updatedAt: new Date().toISOString(),
+        updatedBy: user.uid,
+      };
+
+      await saveMonetizationConfigToFirestore(nextConfig, user.uid);
+      setFirestoreConnected(true);
+      setConfig(nextConfig);
+
+      const logEntry = await appendAdAuditLogToFirestore(
+        user.email || user.uid,
+        'UPDATE_PLACEMENT',
+        `${updatedPl.id}: enabled=${updatedPl.enabled}, provider=${updatedPl.provider}, slot=${updatedPl.slotId || 'empty'}`,
+      ).catch(() => null);
+      if (logEntry) setAuditLog((prev) => [logEntry, ...prev].slice(0, 100));
+
       const token = await getToken();
-      if (!token) throw new Error('Missing admin token');
-      const res = await fetch(`/api/monetization/placements/${pl.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(pl),
-      });
-      const json = (await res.json()) as { error?: string; placement?: AdPlacementConfig };
-      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
-      if (json.placement) {
-        setConfig((prev) => ({
-          ...prev,
-          placements: prev.placements.map((item) => (item.id === pl.id ? json.placement! : item)),
-        }));
+      if (token) {
+        await fetch(`/api/monetization/placements/${updatedPl.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(updatedPl),
+        }).catch(() => null);
       }
-      flash('ok', lang === 'vi' ? `Đã cập nhật vị trí ${pl.labelVi}.` : `Updated placement ${pl.id}.`);
+      flash('ok', lang === 'vi' ? `Đã lưu vị trí ${pl.labelVi} lên Firestore.` : `Saved placement ${pl.id} to Firestore.`);
     } catch (err) {
       flash('err', err instanceof Error ? err.message : 'Placement update failed');
     } finally {
@@ -292,42 +543,78 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
   const handleCreateAdvertiser = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const token = await getToken();
-      if (!token) throw new Error('Missing admin token');
-      const res = await fetch('/api/monetization/advertisers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(advForm),
-      });
-      const json = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      const created = await createAdvertiserInFirestore(advForm);
+      const nextAdvs = [created, ...advertisers];
+      setAdvertisers(nextAdvs);
+      setRevenue(computeRevenueSnapshot(revenue, nextAdvs, campaigns));
       setAdvForm({ name: '', contactName: '', contactEmail: '', website: '', contractValueVnd: 0, contractStart: '', contractEnd: '', notes: '' });
-      await loadAdminData();
-      flash('ok', lang === 'vi' ? 'Đã thêm khách hàng quảng cáo.' : 'Advertiser added.');
+
+      const logEntry = await appendAdAuditLogToFirestore(
+        user.email || user.uid,
+        'CREATE_ADVERTISER',
+        `${created.name} (${created.contractValueVnd} VND)`,
+      ).catch(() => null);
+      if (logEntry) setAuditLog((prev) => [logEntry, ...prev].slice(0, 100));
+
+      const token = await getToken();
+      if (token) {
+        await fetch('/api/monetization/advertisers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(created),
+        }).catch(() => null);
+      }
+      flash('ok', lang === 'vi' ? 'Đã lưu khách hàng lên Firestore.' : 'Advertiser saved to Firestore.');
     } catch (err) {
       flash('err', err instanceof Error ? err.message : 'Failed');
     }
   };
 
   const handleDeleteAdvertiser = async (id: string) => {
-    const token = await getToken();
-    if (!token) return;
-    await fetch(`/api/monetization/advertisers/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
-    await loadAdminData();
+    try {
+      await deleteAdvertiserFromFirestore(id);
+      const nextAdvs = advertisers.filter((a) => a.id !== id);
+      setAdvertisers(nextAdvs);
+      setRevenue(computeRevenueSnapshot(revenue, nextAdvs, campaigns));
+
+      const logEntry = await appendAdAuditLogToFirestore(user.email || user.uid, 'DELETE_ADVERTISER', id).catch(() => null);
+      if (logEntry) setAuditLog((prev) => [logEntry, ...prev].slice(0, 100));
+
+      const token = await getToken();
+      if (token) {
+        await fetch(`/api/monetization/advertisers/${id}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => null);
+      }
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Delete failed');
+    }
   };
 
   const handleCreateCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const token = await getToken();
-      if (!token) throw new Error('Missing admin token');
-      const res = await fetch('/api/monetization/campaigns', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(campForm),
+      const matchedAdv = advertisers.find((a) => a.id === campForm.advertiserId);
+      const created = await createCampaignInFirestore({
+        advertiserId: campForm.advertiserId,
+        advertiserName: matchedAdv?.name || 'Sponsor',
+        title: campForm.title,
+        type: campForm.type,
+        status: campForm.status,
+        placementId: campForm.placementId,
+        imageUrl: campForm.imageUrl,
+        targetUrl: campForm.targetUrl,
+        sponsorLabel: campForm.sponsorLabel,
+        summary: campForm.summary,
+        categories: [],
+        budgetVnd: campForm.budgetVnd,
+        startDate: campForm.startDate,
+        endDate: campForm.endDate,
       });
-      const json = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      const nextCamps = [created, ...campaigns];
+      setCampaigns(nextCamps);
+      setRevenue(computeRevenueSnapshot(revenue, advertisers, nextCamps));
       setCampForm({
         advertiserId: '',
         title: '',
@@ -342,18 +629,77 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
         startDate: '',
         endDate: '',
       });
-      await loadAdminData();
-      flash('ok', lang === 'vi' ? 'Đã tạo chiến dịch quảng cáo.' : 'Campaign created.');
+
+      const logEntry = await appendAdAuditLogToFirestore(
+        user.email || user.uid,
+        'CREATE_CAMPAIGN',
+        `${created.title} [${created.status}] @ ${created.placementId}`,
+      ).catch(() => null);
+      if (logEntry) setAuditLog((prev) => [logEntry, ...prev].slice(0, 100));
+
+      const token = await getToken();
+      if (token) {
+        await fetch('/api/monetization/campaigns', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(created),
+        }).catch(() => null);
+      }
+      flash('ok', lang === 'vi' ? 'Đã tạo chiến dịch & lưu Firestore.' : 'Campaign created & saved to Firestore.');
     } catch (err) {
       flash('err', err instanceof Error ? err.message : 'Failed');
     }
   };
 
+  const handleCampaignStatusChange = async (camp: DirectAdCampaign, nextStatus: DirectAdCampaign['status']) => {
+    try {
+      await updateCampaignStatusInFirestore(camp.id, nextStatus);
+      const updated: DirectAdCampaign = { ...camp, status: nextStatus, updatedAt: new Date().toISOString() };
+      const nextCamps = campaigns.map((c) => (c.id === camp.id ? updated : c));
+      setCampaigns(nextCamps);
+      setRevenue(computeRevenueSnapshot(revenue, advertisers, nextCamps));
+
+      const logEntry = await appendAdAuditLogToFirestore(
+        user.email || user.uid,
+        'UPDATE_CAMPAIGN_STATUS',
+        `${camp.title}: ${camp.status} -> ${nextStatus}`,
+      ).catch(() => null);
+      if (logEntry) setAuditLog((prev) => [logEntry, ...prev].slice(0, 100));
+
+      const token = await getToken();
+      if (token) {
+        await fetch('/api/monetization/campaigns', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(updated),
+        }).catch(() => null);
+      }
+      flash('ok', lang === 'vi' ? `Đã chuyển "${camp.title}" sang ${nextStatus}.` : `Campaign status updated to ${nextStatus}.`);
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Status update failed');
+    }
+  };
+
   const handleDeleteCampaign = async (id: string) => {
-    const token = await getToken();
-    if (!token) return;
-    await fetch(`/api/monetization/campaigns/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
-    await loadAdminData();
+    try {
+      await deleteCampaignFromFirestore(id);
+      const nextCamps = campaigns.filter((c) => c.id !== id);
+      setCampaigns(nextCamps);
+      setRevenue(computeRevenueSnapshot(revenue, advertisers, nextCamps));
+
+      const logEntry = await appendAdAuditLogToFirestore(user.email || user.uid, 'DELETE_CAMPAIGN', id).catch(() => null);
+      if (logEntry) setAuditLog((prev) => [logEntry, ...prev].slice(0, 100));
+
+      const token = await getToken();
+      if (token) {
+        await fetch(`/api/monetization/campaigns/${id}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => null);
+      }
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Delete failed');
+    }
   };
 
   const overlapWarnings = detectAutoAdsOverlap(config);
@@ -474,9 +820,24 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
               },
               {
                 label: 'AdSense Revenue API',
-                value: 'NOT CONNECTED',
-                sub: lang === 'vi' ? 'Cần OAuth server-side' : 'Server OAuth required',
-                tone: 'text-amber-700 dark:text-amber-400',
+                value:
+                  adsenseReport?.status === 'connected' || diagnostics?.adsenseApiConnected
+                    ? 'CONNECTED'
+                    : 'NOT CONNECTED',
+                sub:
+                  adsenseReport?.status === 'connected'
+                    ? adsenseReport.account.name
+                    : diagnostics?.adsenseApiConnected
+                      ? lang === 'vi'
+                        ? 'Đã cấu hình server OAuth'
+                        : 'Server OAuth configured'
+                      : lang === 'vi'
+                        ? 'Kết nối tại tab Doanh thu'
+                        : 'Connect in Revenue tab',
+                tone:
+                  adsenseReport?.status === 'connected' || diagnostics?.adsenseApiConnected
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-amber-700 dark:text-amber-400',
               },
             ].map((card) => (
               <div key={card.label} className="p-4 border border-stone-200 dark:border-stone-800 rounded-xl bg-white dark:bg-[#191614]">
@@ -917,7 +1278,19 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
                       <td className="py-2 px-3 font-semibold">{c.title}</td>
                       <td className="py-2 px-3 font-mono">{c.type}</td>
                       <td className="py-2 px-3 font-mono">{c.placementId}</td>
-                      <td className="py-2 px-3 font-mono">{c.status}</td>
+                      <td className="py-2 px-3 font-mono">
+                        <select
+                          aria-label="Campaign status"
+                          value={c.status}
+                          onChange={(e) => void handleCampaignStatusChange(c, e.target.value as DirectAdCampaign['status'])}
+                          className="px-2 py-0.5 border border-stone-300 dark:border-stone-700 rounded bg-white dark:bg-stone-900 font-mono text-[11px]"
+                        >
+                          <option value="draft">draft</option>
+                          <option value="active">active</option>
+                          <option value="paused">paused</option>
+                          <option value="ended">ended</option>
+                        </select>
+                      </td>
                       <td className="py-2 px-3 text-right font-mono tabular-nums">{c.impressions}</td>
                       <td className="py-2 px-3 text-right font-mono tabular-nums">{c.clicks}</td>
                       <td className="py-2 px-3 text-right font-mono tabular-nums">{formatVnd(c.budgetVnd)}</td>
@@ -979,40 +1352,189 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
         </div>
       )}
 
-      {/* 7. REVENUE REPORTS (Honest Not Connected State) */}
+      {/* 7. REVENUE REPORTS (Live Google AdSense Management API v2 + Direct Ads) */}
       {tab === 'revenue' && (
         <div className="space-y-4">
-          <div className="p-5 border border-amber-500/40 bg-amber-500/5 rounded-xl space-y-2 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-serif text-base font-bold text-[#141210] dark:text-[#F4F2ED]">
-                Google AdSense Management API
-              </span>
-              <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300">
-                NOT CONNECTED
-              </span>
-            </div>
-            <p className="text-stone-700 dark:text-stone-300 leading-relaxed">
-              {revenue?.adsenseManagementApi.reason ||
-                'OAuth credentials are not configured. No simulated earnings, RPM, or CTR data are displayed.'}
-            </p>
-            <div className="font-mono text-[11px] text-stone-500">
-              Required server-side env vars:{' '}
-              {(revenue?.adsenseManagementApi.requiredEnvVars || [
-                'ADSENSE_OAUTH_CLIENT_ID',
-                'ADSENSE_OAUTH_CLIENT_SECRET',
-                'ADSENSE_OAUTH_REFRESH_TOKEN',
-                'ADSENSE_ACCOUNT_ID',
-              ]).join(', ')}
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-2">
-              {['Estimated earnings', 'Page views', 'Ad impressions', 'Page RPM', 'Impression RPM', 'CTR'].map((m) => (
-                <div key={m} className="p-3 bg-white dark:bg-[#191614] border border-stone-200 dark:border-stone-800 rounded-lg">
-                  <div className="text-[10px] text-stone-500">{m}</div>
-                  <div className="font-mono text-sm font-bold text-stone-400 mt-1">—</div>
+          {adsenseReport?.status === 'connected' ? (
+            <div className="p-5 border border-emerald-500/40 bg-emerald-500/5 rounded-xl space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-serif text-base font-bold text-[#141210] dark:text-[#F4F2ED]">
+                      Google AdSense Management API
+                    </span>
+                    <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-800 dark:text-emerald-300">
+                      CONNECTED · {adsenseReport.authSource === 'server_refresh_token' ? 'SERVER OAUTH' : 'GOOGLE ACCOUNT'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-stone-600 dark:text-stone-400 mt-0.5 font-mono">
+                    {adsenseReport.account.displayName} ({adsenseReport.account.name}) · {adsenseReport.account.state}
+                    {adsenseAccountEmail ? ` · ${adsenseAccountEmail}` : ''}
+                  </p>
                 </div>
-              ))}
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="AdSense date range"
+                    value={adsenseDateRange}
+                    onChange={(e) => {
+                      const next = e.target.value as AdSenseDateRange;
+                      setAdsenseDateRange(next);
+                      void fetchLiveAdSenseReport(next, undefined, false);
+                    }}
+                    className="px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg bg-white dark:bg-stone-900 font-semibold text-xs"
+                  >
+                    <option value="YESTERDAY">{lang === 'vi' ? 'Hôm qua' : 'Yesterday'}</option>
+                    <option value="LAST_7_DAYS">{lang === 'vi' ? '7 ngày qua' : 'Last 7 days'}</option>
+                    <option value="LAST_30_DAYS">{lang === 'vi' ? '30 ngày qua' : 'Last 30 days'}</option>
+                    <option value="THIS_MONTH">{lang === 'vi' ? 'Tháng này' : 'This month'}</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void fetchLiveAdSenseReport(adsenseDateRange, undefined, false)}
+                    disabled={adsenseReportLoading}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg bg-white dark:bg-stone-900 font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${adsenseReportLoading ? 'animate-spin' : ''}`} />
+                    {lang === 'vi' ? 'Tải lại' : 'Reload'}
+                  </button>
+                  {adsenseReport.authSource === 'user_oauth' && (
+                    <button
+                      type="button"
+                      onClick={handleDisconnectAdSense}
+                      className="px-2.5 py-1.5 border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg font-semibold hover:bg-red-500/10"
+                    >
+                      {lang === 'vi' ? 'Ngắt kết nối' : 'Disconnect'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                {[
+                  {
+                    label: lang === 'vi' ? 'Thu nhập ước tính' : 'Estimated earnings',
+                    val: `${adsenseReport.totals.estimatedEarnings.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${adsenseReport.currencyCode}`,
+                  },
+                  { label: lang === 'vi' ? 'Lượt xem trang' : 'Page views', val: adsenseReport.totals.pageViews.toLocaleString('vi-VN') },
+                  { label: lang === 'vi' ? 'Lượt hiển thị' : 'Ad impressions', val: adsenseReport.totals.adImpressions.toLocaleString('vi-VN') },
+                  {
+                    label: 'Page RPM',
+                    val: `${adsenseReport.totals.pageRpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${adsenseReport.currencyCode}`,
+                  },
+                  {
+                    label: 'Impression RPM',
+                    val: `${adsenseReport.totals.impressionRpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${adsenseReport.currencyCode}`,
+                  },
+                  { label: 'CTR', val: `${adsenseReport.totals.ctrPercent.toFixed(2)}%` },
+                ].map((m) => (
+                  <div key={m.label} className="p-3 bg-white dark:bg-[#191614] border border-stone-200 dark:border-stone-800 rounded-lg">
+                    <div className="text-[10px] text-stone-500">{m.label}</div>
+                    <div className="font-mono text-sm font-bold text-stone-900 dark:text-stone-100 mt-1 tabular-nums">{m.val}</div>
+                  </div>
+                ))}
+              </div>
+
+              {adsenseReport.byDate.length === 0 ? (
+                <div className="p-3 bg-white dark:bg-[#191614] border border-stone-200 dark:border-stone-800 rounded-lg text-stone-500">
+                  {lang === 'vi'
+                    ? 'Chưa có dữ liệu doanh thu phát sinh trong khoảng thời gian đã chọn.'
+                    : 'No revenue rows returned for the selected date range yet.'}
+                </div>
+              ) : (
+                <div className="border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] overflow-x-auto max-h-64 overflow-y-auto">
+                  <table className="w-full text-left text-[11px] font-mono tabular-nums">
+                    <thead className="bg-stone-50 dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800 text-stone-500 font-sans sticky top-0">
+                      <tr>
+                        <th className="py-2 px-3">{lang === 'vi' ? 'Ngày' : 'Date'}</th>
+                        <th className="py-2 px-3 text-right">{lang === 'vi' ? 'Thu nhập' : 'Earnings'}</th>
+                        <th className="py-2 px-3 text-right">Page views</th>
+                        <th className="py-2 px-3 text-right">Impressions</th>
+                        <th className="py-2 px-3 text-right">Page RPM</th>
+                        <th className="py-2 px-3 text-right">CTR</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+                      {adsenseReport.byDate.slice().reverse().map((row) => (
+                        <tr key={row.date}>
+                          <td className="py-1.5 px-3">{row.date}</td>
+                          <td className="py-1.5 px-3 text-right font-semibold">{row.earnings.toFixed(2)} {adsenseReport.currencyCode}</td>
+                          <td className="py-1.5 px-3 text-right">{row.pageViews.toLocaleString('vi-VN')}</td>
+                          <td className="py-1.5 px-3 text-right">{row.impressions.toLocaleString('vi-VN')}</td>
+                          <td className="py-1.5 px-3 text-right">{row.pageRpm.toFixed(2)}</td>
+                          <td className="py-1.5 px-3 text-right">{row.ctrPercent.toFixed(2)}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className="text-[10px] text-stone-500 font-mono">
+                {lang === 'vi' ? 'Cập nhật lúc:' : 'Fetched at:'} {new Date(adsenseReport.fetchedAt).toLocaleString('vi-VN')} · {adsenseReport.account.timeZone}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="p-5 border border-amber-500/40 bg-amber-500/5 rounded-xl space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-serif text-base font-bold text-[#141210] dark:text-[#F4F2ED]">
+                  Google AdSense Management API
+                </span>
+                <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300">
+                  NOT CONNECTED
+                </span>
+              </div>
+              <p className="text-stone-700 dark:text-stone-300 leading-relaxed">
+                {adsenseError ||
+                  revenue?.adsenseManagementApi.reason ||
+                  (lang === 'vi'
+                    ? 'Kết nối tài khoản Google AdSense quản trị (quyền chỉ đọc) để xem báo cáo doanh thu, lượt xem trang, RPM và CTR thực tế.'
+                    : 'Connect your Google AdSense account (read-only) to load verified earnings, page views, RPM, and CTR.')}
+              </p>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleConnectAdSenseOAuth()}
+                  disabled={adsenseConnecting || adsenseReportLoading}
+                  className="inline-flex items-center gap-2.5 px-4 py-2 rounded-lg border border-stone-300 dark:border-stone-600 bg-white dark:bg-stone-900 text-[#1F1F1F] dark:text-stone-100 text-xs font-semibold shadow-sm hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  {adsenseConnecting || adsenseReportLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-stone-500" />
+                  ) : (
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+                      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                    </svg>
+                  )}
+                  <span>
+                    {lang === 'vi' ? 'Kết nối Google AdSense (Sign in with Google)' : 'Connect with Google'}
+                  </span>
+                </button>
+                <span className="text-[11px] text-stone-500">
+                  {lang === 'vi'
+                    ? 'Token chỉ lưu tạm trong bộ nhớ trình duyệt, tự xóa khi đăng xuất.'
+                    : 'Access token stays in memory only and clears on sign-out.'}
+                </span>
+              </div>
+              <div className="font-mono text-[10px] text-stone-500 pt-1">
+                Optional Vercel server-side env vars:{' '}
+                {(revenue?.adsenseManagementApi.requiredEnvVars || [
+                  'ADSENSE_OAUTH_CLIENT_ID',
+                  'ADSENSE_OAUTH_CLIENT_SECRET',
+                  'ADSENSE_OAUTH_REFRESH_TOKEN',
+                  'ADSENSE_ACCOUNT_ID',
+                ]).join(', ')}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-1">
+                {['Estimated earnings', 'Page views', 'Ad impressions', 'Page RPM', 'Impression RPM', 'CTR'].map((m) => (
+                  <div key={m} className="p-3 bg-white dark:bg-[#191614] border border-stone-200 dark:border-stone-800 rounded-lg">
+                    <div className="text-[10px] text-stone-500">{m}</div>
+                    <div className="font-mono text-sm font-bold text-stone-400 mt-1">—</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="p-5 border border-stone-200 dark:border-stone-800 rounded-xl bg-white dark:bg-[#191614] space-y-3 text-xs">
             <h4 className="font-serif text-base font-bold">{lang === 'vi' ? 'Doanh thu Quảng cáo trực tiếp (Thực tế)' : 'Direct Advertising Revenue (Real Tracked)'}</h4>
@@ -1070,10 +1592,20 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
             <h3 className="font-serif text-lg font-bold">{lang === 'vi' ? 'Chẩn đoán Tích hợp Thời gian thực' : 'Integration Diagnostics'}</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[
-                { label: 'Publisher ID Format', ok: Boolean(diagnostics?.publisherIdValid), val: diagnostics?.publisherId || config.publisherId },
+                { label: 'Publisher ID Format', ok: Boolean(diagnostics?.publisherIdValid ?? isValidPublisherId(config.publisherId)), val: diagnostics?.publisherId || config.publisherId },
                 { label: '/ads.txt HTTP 200 text/plain', ok: liveAdsTxtCheck?.status === 200 && /text\/plain/i.test(liveAdsTxtCheck.contentType), val: liveAdsTxtCheck ? `${liveAdsTxtCheck.status} (${liveAdsTxtCheck.contentType})` : '—' },
-                { label: 'Preview/Dev Ad Guard', ok: diagnostics?.allowInPreview === false, val: 'Blocked in dev, preview & /admin' },
-                { label: 'AdSense Management API', ok: false, val: 'NOT CONNECTED (OAuth required)' },
+                { label: 'Firestore Durable Storage', ok: firestoreConnected === true, val: firestoreConnected === true ? 'CONNECTED (persisted)' : firestoreConnected === false ? 'FALLBACK (server mirror)' : 'CHECKING...' },
+                { label: 'Preview/Dev Ad Guard', ok: (diagnostics?.allowInPreview ?? false) === false, val: 'Blocked in dev, preview & /admin' },
+                {
+                  label: 'AdSense Management API',
+                  ok: adsenseReport?.status === 'connected' || Boolean(diagnostics?.adsenseApiConnected),
+                  val:
+                    adsenseReport?.status === 'connected'
+                      ? `CONNECTED (${adsenseReport.account.name})`
+                      : diagnostics?.adsenseApiConnected
+                        ? 'READY (server refresh token configured)'
+                        : 'NOT CONNECTED (click Connect in Revenue tab)',
+                },
               ].map((row) => (
                 <div key={row.label} className="flex items-center justify-between gap-2 px-3 py-2 border border-stone-200 dark:border-stone-800 rounded-lg">
                   <span className="font-medium">{row.label}</span>

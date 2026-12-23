@@ -463,6 +463,111 @@
         "bilingualBonusVnd", "exclusiveReportRateVnd", "minWordsForBonus",
         "updatedBy", "updatedAt"
       ]
+    },
+    "MonetizationConfig": {
+      "title": "MonetizationConfig",
+      "description": "Extended VISTA24 Monetization V1.0 settings, placements, CMP flag, and ads.txt partners.",
+      "type": "object",
+      "properties": {
+        "globalEnabled": { "type": "boolean" },
+        "publisherId": { "type": "string", "maxLength": 40 },
+        "autoAdsEnabled": { "type": "boolean" },
+        "testMode": { "type": "boolean" },
+        "allowInPreview": { "type": "boolean" },
+        "inFeedFrequency": { "type": "integer" },
+        "cmpEnabled": { "type": "boolean" },
+        "disabledCategories": { "type": "array", "description": "Up to 20 disabled category IDs." },
+        "disabledDevices": { "type": "array", "description": "Up to 3 disabled device types." },
+        "placements": { "type": "array", "description": "Up to 12 ad placement configuration objects." },
+        "adsTxtPartners": { "type": "array", "description": "Up to 40 authorized ads.txt partner entries." },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "globalEnabled", "publisherId", "autoAdsEnabled", "testMode", "allowInPreview",
+        "inFeedFrequency", "cmpEnabled", "disabledCategories", "disabledDevices",
+        "placements", "adsTxtPartners", "updatedBy", "updatedAt"
+      ]
+    },
+    "AdAdvertiser": {
+      "title": "AdAdvertiser",
+      "description": "Admin-only direct advertising client and contract record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "contactName": { "type": "string", "maxLength": 100 },
+        "contactEmail": { "type": "string", "maxLength": 160 },
+        "website": { "type": "string", "maxLength": 240 },
+        "contractValueVnd": { "type": "integer" },
+        "contractStart": { "type": "string", "maxLength": 20 },
+        "contractEnd": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "name", "contactName", "contactEmail", "website",
+        "contractValueVnd", "contractStart", "contractEnd", "notes",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "AdCampaign": {
+      "title": "AdCampaign",
+      "description": "Direct advertising banner or sponsored article campaign.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "advertiserId": { "type": "string", "maxLength": 64 },
+        "advertiserName": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "type": { "type": "string", "enum": ["banner", "sponsored_article"] },
+        "status": { "type": "string", "enum": ["draft", "active", "paused", "ended"] },
+        "placementId": {
+          "type": "string",
+          "enum": [
+            "homepage_top",
+            "homepage_infeed",
+            "desktop_sidebar",
+            "category_infeed",
+            "article_incontent",
+            "article_bottom",
+            "footer_banner",
+            "mobile_responsive"
+          ]
+        },
+        "imageUrl": { "type": "string", "maxLength": 400 },
+        "targetUrl": { "type": "string", "maxLength": 400 },
+        "sponsorLabel": { "type": "string", "maxLength": 40 },
+        "summary": { "type": "string", "maxLength": 300 },
+        "categories": { "type": "array", "description": "Up to 12 target category IDs." },
+        "budgetVnd": { "type": "integer" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "impressions": { "type": "integer" },
+        "clicks": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "advertiserId", "advertiserName", "title", "type", "status",
+        "placementId", "imageUrl", "targetUrl", "sponsorLabel", "summary",
+        "categories", "budgetVnd", "startDate", "endDate",
+        "impressions", "clicks", "createdAt", "updatedAt"
+      ]
+    },
+    "AdAuditLog": {
+      "title": "AdAuditLog",
+      "description": "Append-only admin audit log for monetization changes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actor": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "detail": { "type": "string", "maxLength": 300 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actor", "action", "detail", "timestamp"]
     }
   },
   "firestore": {
@@ -497,6 +602,22 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/AdSenseConfig" },
       "description": "Global site monetization (adsense) and contributor royalty rate schedule (royalty)."
+    },
+    "/settings/monetization": {
+      "schema": { "$ref": "#/entities/MonetizationConfig" },
+      "description": "Extended Monetization V1.0 config including 8 placements, CMP toggle, and ads.txt partners."
+    },
+    "/adAdvertisers/{advertiserId}": {
+      "schema": { "$ref": "#/entities/AdAdvertiser" },
+      "description": "Admin-only direct advertising clients and contract records."
+    },
+    "/adCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/AdCampaign" },
+      "description": "Direct ad campaigns; public reads allowed only for active status."
+    },
+    "/adAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdAuditLog" },
+      "description": "Append-only monetization change audit log readable only by admins."
     }
   }
 }

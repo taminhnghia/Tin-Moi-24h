@@ -610,7 +610,7 @@ export default function App() {
 
         const { auth, completeGoogleRedirectSignIn, db } = lib;
         const { onAuthStateChanged } = authMod;
-        const { collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc } =
+        const { collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, where } =
           firestoreMod;
 
         // Non-blocking AdSense settings load
@@ -632,6 +632,68 @@ export default function App() {
           })
           .catch(() => {
             // Keep defaults if offline
+          });
+
+        // Non-blocking durable Monetization V1.0 config & active direct campaigns load
+        getDoc(doc(db, 'settings', 'monetization'))
+          .then((snap) => {
+            if (!active || !snap.exists()) return;
+            const data = snap.data();
+            setMonetizationPublic((prev) => ({
+              ...prev,
+              cmpEnabled: data.cmpEnabled !== false,
+              disabledCategories: Array.isArray(data.disabledCategories)
+                ? data.disabledCategories.map((c: unknown) => String(c))
+                : prev.disabledCategories,
+              disabledDevices: Array.isArray(data.disabledDevices)
+                ? data.disabledDevices.filter(
+                    (d: unknown): d is 'desktop' | 'mobile' | 'tablet' =>
+                      d === 'desktop' || d === 'mobile' || d === 'tablet',
+                  )
+                : prev.disabledDevices,
+            }));
+          })
+          .catch(() => {
+            // Keep server/default values if offline
+          });
+
+        getDocs(query(collection(db, 'adCampaigns'), where('status', '==', 'active'), limit(25)))
+          .then((snap) => {
+            if (!active || snap.empty) return;
+            const nowMs = Date.now();
+            const live: ActiveDirectCampaignLite[] = [];
+            snap.docs.forEach((d) => {
+              const c = d.data();
+              const startDate = String(c.startDate || '');
+              const endDate = String(c.endDate || '');
+              if (startDate) {
+                const sMs = Date.parse(startDate);
+                if (!Number.isNaN(sMs) && nowMs < sMs) return;
+              }
+              if (endDate) {
+                const eMs = Date.parse(endDate);
+                if (!Number.isNaN(eMs) && nowMs > eMs + 24 * 60 * 60 * 1000 - 1) return;
+              }
+              live.push({
+                id: String(c.id || d.id),
+                advertiserName: String(c.advertiserName || 'Sponsor'),
+                title: String(c.title || ''),
+                type: c.type === 'sponsored_article' ? 'sponsored_article' : 'banner',
+                placementId: c.placementId,
+                imageUrl: String(c.imageUrl || ''),
+                targetUrl: String(c.targetUrl || ''),
+                sponsorLabel: String(c.sponsorLabel || 'Tài trợ / Sponsored'),
+                summary: String(c.summary || ''),
+                categories: Array.isArray(c.categories) ? c.categories.map((x: unknown) => String(x)) : [],
+              });
+            });
+            setMonetizationPublic((prev) => ({
+              ...prev,
+              activeCampaigns: live,
+            }));
+          })
+          .catch(() => {
+            // Keep server/default values if offline
           });
 
         // Complete Google Sign-In redirect flow on Mobile Chrome / Safari / PWA

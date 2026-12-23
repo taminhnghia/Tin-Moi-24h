@@ -15,6 +15,7 @@ import {
   type MonetizationConfig,
   type RevenueApiStatus,
 } from '../src/lib/monetization.js';
+import { hasServerAdSenseOAuthEnv } from './vistaAdSenseApi.js';
 
 /* -------------------------------------------------------------------------- */
 /* VISTA24 Monetization & AdSense Server Store (Zero Fake Metrics / No Secrets)*/
@@ -353,11 +354,7 @@ export function getPublicMonetizationPayload() {
 }
 
 export function getRevenueSummary(): RevenueApiStatus {
-  const hasOAuth = Boolean(
-    process.env.ADSENSE_OAUTH_CLIENT_ID &&
-      process.env.ADSENSE_OAUTH_CLIENT_SECRET &&
-      process.env.ADSENSE_OAUTH_REFRESH_TOKEN,
-  );
+  const hasOAuth = hasServerAdSenseOAuthEnv();
   const totalImpressions = campaigns.reduce((acc, c) => acc + c.impressions, 0);
   const totalClicks = campaigns.reduce((acc, c) => acc + c.clicks, 0);
   const totalBudgetVnd = campaigns.reduce((acc, c) => acc + c.budgetVnd, 0);
@@ -365,10 +362,10 @@ export function getRevenueSummary(): RevenueApiStatus {
 
   return {
     adsenseManagementApi: {
-      status: hasOAuth ? 'not_connected' : 'not_connected',
+      status: 'not_connected',
       reason: hasOAuth
-        ? 'OAuth environment variables are present, but live AdSense Management API token exchange is not yet executed in this runtime. No simulated earnings are shown.'
-        : 'Google AdSense Management API OAuth credentials are not configured. Connect OAuth server-side to view verified AdSense earnings, RPM, and CTR.',
+        ? 'Server-side AdSense OAuth credentials are configured. Query GET /api/monetization/adsense/report to load live earnings, RPM, and CTR.'
+        : 'Chưa kết nối tài khoản Google AdSense. Bấm "Kết nối Google AdSense" trong tab Doanh thu (quyền chỉ đọc) hoặc cấu hình OAuth server-side trên Vercel để xem số liệu thực tế.',
       requiredEnvVars: [
         'ADSENSE_OAUTH_CLIENT_ID',
         'ADSENSE_OAUTH_CLIENT_SECRET',
@@ -410,8 +407,8 @@ export function getMonetizationDiagnostics() {
     activePlacements: activeCount,
     activePlacementsWithSlotId: activeWithSlot,
     overlapWarnings,
-    storageScope: 'per-instance-memory (mirror to Firestore settings/monetization when rules deployed)',
-    adsenseApiConnected: false,
+    storageScope: 'firestore-primary (settings/monetization, adAdvertisers, adCampaigns, adAuditLogs) + per-instance server mirror',
+    adsenseApiConnected: hasServerAdSenseOAuthEnv(),
     checkedAt: new Date().toISOString(),
   };
 }

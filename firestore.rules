@@ -700,32 +700,198 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // =========================================================
+    // Monetization V1.0 Hardened Validation Blueprints
+    // =========================================================
+
+    function isValidPlacementId(pid) {
+      return pid is string && pid in [
+        'homepage_top',
+        'homepage_infeed',
+        'desktop_sidebar',
+        'category_infeed',
+        'article_incontent',
+        'article_bottom',
+        'footer_banner',
+        'mobile_responsive'
+      ];
+    }
+
+    function isValidMonetizationConfig(data) {
+      return data.keys().hasAll([
+          'globalEnabled', 'publisherId', 'autoAdsEnabled', 'testMode', 'allowInPreview',
+          'inFeedFrequency', 'cmpEnabled', 'disabledCategories', 'disabledDevices',
+          'placements', 'adsTxtPartners', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'globalEnabled', 'publisherId', 'autoAdsEnabled', 'testMode', 'allowInPreview',
+          'inFeedFrequency', 'cmpEnabled', 'disabledCategories', 'disabledDevices',
+          'placements', 'adsTxtPartners', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.globalEnabled is bool &&
+        data.publisherId is string && data.publisherId.size() <= 40 &&
+        data.autoAdsEnabled is bool &&
+        data.testMode is bool &&
+        data.allowInPreview == false &&
+        data.inFeedFrequency is int && data.inFeedFrequency >= 2 && data.inFeedFrequency <= 20 &&
+        data.cmpEnabled is bool &&
+        data.disabledCategories is list && data.disabledCategories.size() <= 20 &&
+        (data.disabledCategories.size() == 0 || (data.disabledCategories[0] is string && data.disabledCategories[0].size() <= 40)) &&
+        data.disabledDevices is list && data.disabledDevices.size() <= 3 &&
+        data.disabledDevices.hasOnly(['desktop', 'mobile', 'tablet']) &&
+        data.placements is list && data.placements.size() <= 12 &&
+        (data.placements.size() == 0 || data.placements[0] is map) &&
+        data.adsTxtPartners is list && data.adsTxtPartners.size() <= 40 &&
+        (data.adsTxtPartners.size() == 0 || data.adsTxtPartners[0] is map) &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdAdvertiser(data, advertiserId) {
+      return data.keys().hasAll([
+          'id', 'name', 'contactName', 'contactEmail', 'website',
+          'contractValueVnd', 'contractStart', 'contractEnd', 'notes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'contactName', 'contactEmail', 'website',
+          'contractValueVnd', 'contractStart', 'contractEnd', 'notes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == advertiserId &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.contactName is string && data.contactName.size() <= 100 &&
+        data.contactEmail is string && data.contactEmail.size() <= 160 &&
+        data.website is string && data.website.size() <= 240 &&
+        data.contractValueVnd is int && data.contractValueVnd >= 0 && data.contractValueVnd <= 100000000000 &&
+        data.contractStart is string && data.contractStart.size() <= 20 &&
+        data.contractEnd is string && data.contractEnd.size() <= 20 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdCampaign(data, campaignId) {
+      return data.keys().hasAll([
+          'id', 'advertiserId', 'advertiserName', 'title', 'type', 'status',
+          'placementId', 'imageUrl', 'targetUrl', 'sponsorLabel', 'summary',
+          'categories', 'budgetVnd', 'startDate', 'endDate',
+          'impressions', 'clicks', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'advertiserId', 'advertiserName', 'title', 'type', 'status',
+          'placementId', 'imageUrl', 'targetUrl', 'sponsorLabel', 'summary',
+          'categories', 'budgetVnd', 'startDate', 'endDate',
+          'impressions', 'clicks', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == campaignId &&
+        data.advertiserId is string && data.advertiserId.size() <= 64 &&
+        data.advertiserName is string && data.advertiserName.size() <= 120 &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
+        data.type is string && data.type in ['banner', 'sponsored_article'] &&
+        data.status is string && data.status in ['draft', 'active', 'paused', 'ended'] &&
+        isValidPlacementId(data.placementId) &&
+        data.imageUrl is string && data.imageUrl.size() <= 400 &&
+        data.targetUrl is string && data.targetUrl.size() <= 400 &&
+        data.sponsorLabel is string && data.sponsorLabel.size() <= 40 &&
+        data.summary is string && data.summary.size() <= 300 &&
+        data.categories is list && data.categories.size() <= 12 &&
+        (data.categories.size() == 0 || (data.categories[0] is string && data.categories[0].size() <= 40)) &&
+        data.budgetVnd is int && data.budgetVnd >= 0 && data.budgetVnd <= 100000000000 &&
+        data.startDate is string && data.startDate.size() <= 20 &&
+        data.endDate is string && data.endDate.size() <= 20 &&
+        data.impressions is int && data.impressions >= 0 &&
+        data.clicks is int && data.clicks >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdAuditLog(data, logId) {
+      return data.keys().hasAll(['id', 'actor', 'action', 'detail', 'timestamp']) &&
+        data.keys().hasOnly(['id', 'actor', 'action', 'detail', 'timestamp']) &&
+        isValidId(data.id) && data.id == logId &&
+        data.actor is string && data.actor.size() >= 1 && data.actor.size() <= 160 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 60 &&
+        data.detail is string && data.detail.size() <= 300 &&
+        data.timestamp is timestamp;
+    }
+
     // Monetization V1.0 extended config (admin write, safe public read)
     match /settings/monetization {
       allow get: if true;
-      allow create, update: if isAdmin() &&
+      allow create: if isAdmin() &&
+        isValidMonetizationConfig(incoming()) &&
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidMonetizationConfig(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'globalEnabled', 'publisherId', 'autoAdsEnabled', 'testMode', 'allowInPreview',
+          'inFeedFrequency', 'cmpEnabled', 'disabledCategories', 'disabledDevices',
+          'placements', 'adsTxtPartners', 'updatedBy', 'updatedAt'
+        ]);
       allow delete: if false;
     }
 
-    // Direct advertising clients & contracts (admin only)
+    // Direct advertising clients & contracts (admin only — contains PII)
     match /adAdvertisers/{advertiserId} {
-      allow get, list: if isAdmin();
-      allow create, update, delete: if isValidId(advertiserId) && isAdmin();
+      allow get: if isValidId(advertiserId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(advertiserId) &&
+        isAdmin() &&
+        isValidAdAdvertiser(incoming(), advertiserId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(advertiserId) &&
+        isAdmin() &&
+        isValidAdAdvertiser(incoming(), advertiserId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'contactName', 'contactEmail', 'website',
+          'contractValueVnd', 'contractStart', 'contractEnd', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(advertiserId) && isAdmin();
     }
 
     // Direct ad campaigns (public read only when active; admin write)
     match /adCampaigns/{campaignId} {
-      allow get: if isValidId(campaignId) && (existing().status == 'active' || isAdmin());
+      allow get: if isValidId(campaignId) && (
+        (resource != null && existing().status == 'active') ||
+        isAdmin()
+      );
       allow list: if existing().status == 'active' || isAdmin();
-      allow create, update, delete: if isValidId(campaignId) && isAdmin();
+      allow create: if isValidId(campaignId) &&
+        isAdmin() &&
+        isValidAdCampaign(incoming(), campaignId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(campaignId) &&
+        isAdmin() &&
+        isValidAdCampaign(incoming(), campaignId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'advertiserId', 'advertiserName', 'title', 'type', 'status',
+          'placementId', 'imageUrl', 'targetUrl', 'sponsorLabel', 'summary',
+          'categories', 'budgetVnd', 'startDate', 'endDate',
+          'impressions', 'clicks', 'updatedAt'
+        ]);
+      allow delete: if isValidId(campaignId) && isAdmin();
     }
 
     // Monetization audit logs (append-only for admins)
     match /adAuditLogs/{logId} {
-      allow get, list: if isAdmin();
-      allow create: if isValidId(logId) && isAdmin() && incoming().timestamp == request.time;
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) &&
+        isAdmin() &&
+        isValidAdAuditLog(incoming(), logId) &&
+        incoming().timestamp == request.time;
       allow update, delete: if false;
     }
   }

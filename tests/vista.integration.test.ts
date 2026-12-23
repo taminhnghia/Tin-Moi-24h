@@ -497,6 +497,24 @@ describe('VISTA24 Monetization & Google AdSense V1.0', () => {
     // Clean up smoke campaign
     await fetch(`${baseUrl}/api/monetization/campaigns/${cid}`, { method: 'DELETE', headers });
   });
+
+  it('enforces RBAC and returns honest not_connected on GET /api/monetization/adsense/report without OAuth token', async () => {
+    const noAuth = await fetch(`${baseUrl}/api/monetization/adsense/report`);
+    assert.equal(noAuth.status, 401);
+
+    const userAuth = await fetch(`${baseUrl}/api/monetization/adsense/report`, {
+      headers: { Authorization: 'Bearer valid-user' },
+    });
+    assert.equal(userAuth.status, 403);
+
+    const adminNoToken = await fetch(`${baseUrl}/api/monetization/adsense/report?dateRange=LAST_7_DAYS`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(adminNoToken.status, 401);
+    const json = (await adminNoToken.json()) as { status: string; metrics: null };
+    assert.equal(json.status, 'not_connected');
+    assert.equal(json.metrics, null);
+  });
 });
 
 

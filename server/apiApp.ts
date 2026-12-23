@@ -64,6 +64,10 @@ import {
   upsertCampaign,
   upsertPlacement,
 } from './vistaMonetization.js';
+import {
+  fetchAdSenseLiveReport,
+  normalizeAdSenseDateRange,
+} from './vistaAdSenseApi.js';
 
 // Lightweight zero-dependency Brotli / Gzip response compressor for JSON, XML, and text API payloads
 function createResponseCompressionMiddleware(): express.RequestHandler {
@@ -5459,6 +5463,34 @@ Trả về JSON thuần theo mẫu:
 
   router.get('/monetization/diagnostics', requireRole(['administrator', 'super_admin']), (_req, res) => {
     return res.json(getMonetizationDiagnostics());
+  });
+
+  // Google AdSense Management API v2 live report proxy (Admin-only, never logs OAuth tokens)
+  router.get('/monetization/adsense/report', requireRole(['administrator', 'super_admin']), async (req, res) => {
+    const ip = getClientIpFromHeaders(req.headers);
+    const rl = checkRateLimit(ip, 'default');
+    if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded' });
+
+    const clientAccessToken = String(req.headers['x-adsense-access-token'] || '').trim();
+    if (clientAccessToken.length > 4096) {
+      return res.status(400).json({ error: 'Invalid AdSense access token header' });
+    }
+    const dateRange = normalizeAdSenseDateRange(req.query.dateRange);
+    const result = await fetchAdSenseLiveReport({
+      clientAccessToken: clientAccessToken || null,
+      preferredPublisherId: getMonetizationConfig().publisherId,
+      dateRange,
+    });
+
+    if (!result.ok) {
+      return res.status(result.httpStatus).json({
+        status: result.status,
+        error: result.error,
+        metrics: null,
+      });
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(200).json(result.report);
   });
 
   app.get('/sitemap.xml', (req, res) => {
