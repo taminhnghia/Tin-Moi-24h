@@ -70,6 +70,9 @@ interface AdminCMSProps {
   onAdSenseSaved: (cfg: AdSenseSettings) => void;
   onRefreshCmsArticles: () => Promise<void>;
   onSyncLiveRss: () => Promise<void>;
+  adminAdPreview?: boolean;
+  onToggleAdminAdPreview?: (next?: boolean) => void;
+  onPreviewPlacementsOnSite?: () => void;
 }
 
 type CmsTab = 'posts' | 'auto_editorial' | 'royalties' | 'sources' | 'users' | 'adsense' | 'system';
@@ -180,6 +183,9 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
   onAdSenseSaved,
   onRefreshCmsArticles,
   onSyncLiveRss,
+  adminAdPreview = false,
+  onToggleAdminAdPreview,
+  onPreviewPlacementsOnSite,
 }) => {
   const [activeTab, setActiveTab] = useState<CmsTab>('posts');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -1466,6 +1472,9 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
               lang={lang}
               user={user}
               legacyAdSense={adsForm}
+              adminAdPreview={adminAdPreview}
+              onToggleAdminAdPreview={onToggleAdminAdPreview}
+              onPreviewPlacementsOnSite={onPreviewPlacementsOnSite}
               onLegacyAdSenseChange={(next) => {
                 setAdsForm(next);
                 onAdSenseSaved(next);

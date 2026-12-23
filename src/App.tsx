@@ -13,6 +13,7 @@ import {
   CloudOff,
   Coffee,
   Compass,
+  Eye,
   Flame,
   GitCommitHorizontal,
   HelpCircle,
@@ -466,6 +467,26 @@ export default function App() {
     disabledDevices: ('desktop' | 'mobile' | 'tablet')[];
     activeCampaigns: ActiveDirectCampaignLite[];
   }>({ cmpEnabled: true, disabledCategories: [], disabledDevices: [], activeCampaigns: [] });
+  const [adminAdPreview, setAdminAdPreview] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tm24_admin_ad_preview_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const isAdminUser = Boolean(userProfile && ROLE_META[userProfile.role].canManageUsersAndAds);
+  const showAdminAdPreview = isAdminUser && adminAdPreview;
+  const handleToggleAdminAdPreview = useCallback((next?: boolean) => {
+    setAdminAdPreview((prev) => {
+      const val = typeof next === 'boolean' ? next : !prev;
+      try {
+        localStorage.setItem('tm24_admin_ad_preview_v1', val ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return val;
+    });
+  }, []);
 
   useEffect(() => {
     fetch('/api/monetization/public')
@@ -2020,6 +2041,75 @@ export default function App() {
   const heroSubStories = feedArticles.slice(1, 3);
   const secondaryStories = feedArticles.slice(3, 6);
   const streamStories = feedArticles.slice(6);
+  const [streamTab, setStreamTab] = useState<string>('all');
+  const [streamVisibleCount, setStreamVisibleCount] = useState<number>(8);
+
+  useEffect(() => {
+    setStreamTab('all');
+  }, [selectedCategory]);
+
+  useEffect(() => {
+    setStreamVisibleCount(8);
+  }, [streamTab, selectedCategory, searchQuery, selectedSource, feedMode]);
+
+  const streamTabs = useMemo(() => {
+    if (selectedCategory === 'all') {
+      const counts = new Map<string, number>();
+      for (const art of streamStories) {
+        counts.set(art.category, (counts.get(art.category) || 0) + 1);
+      }
+      const tabs: { id: string; label: string; count: number }[] = [
+        { id: 'all', label: lang === 'vi' ? 'Tất cả' : 'All', count: streamStories.length },
+      ];
+      for (const cat of CATEGORIES) {
+        const count = counts.get(cat.id) || 0;
+        if (count > 0) {
+          tabs.push({
+            id: cat.id,
+            label: lang === 'en' ? cat.labelEn : cat.labelVi,
+            count,
+          });
+        }
+      }
+      return tabs;
+    }
+
+    const tabs: { id: string; label: string; count: number }[] = [
+      { id: 'all', label: lang === 'vi' ? 'Mới nhất' : 'Latest', count: streamStories.length },
+    ];
+    const multiCount = streamStories.filter((a) => (verificationByArticleId.get(a.id)?.count || 0) >= 2).length;
+    if (multiCount > 0) {
+      tabs.push({ id: 'multi', label: lang === 'vi' ? 'Nhiều nguồn' : 'Multi-source', count: multiCount });
+    }
+    const featuredCount = streamStories.filter((a) => a.isFeatured).length;
+    if (featuredCount > 0) {
+      tabs.push({ id: 'featured', label: lang === 'vi' ? 'Nổi bật' : 'Featured', count: featuredCount });
+    }
+    return tabs;
+  }, [streamStories, selectedCategory, lang, verificationByArticleId]);
+
+  const activeStreamTab = streamTabs.some((tabItem) => tabItem.id === streamTab) ? streamTab : 'all';
+
+  const filteredStreamStories = useMemo(() => {
+    if (activeStreamTab === 'all') return streamStories;
+    if (selectedCategory === 'all') {
+      return streamStories.filter((art) => art.category === activeStreamTab);
+    }
+    if (activeStreamTab === 'multi') {
+      return streamStories.filter((art) => (verificationByArticleId.get(art.id)?.count || 0) >= 2);
+    }
+    if (activeStreamTab === 'featured') {
+      return streamStories.filter((art) => art.isFeatured);
+    }
+    return streamStories;
+  }, [streamStories, activeStreamTab, selectedCategory, verificationByArticleId]);
+
+  const visibleStreamStories = useMemo(
+    () => filteredStreamStories.slice(0, streamVisibleCount),
+    [filteredStreamStories, streamVisibleCount],
+  );
+  const remainingStreamCount = Math.max(0, filteredStreamStories.length - visibleStreamStories.length);
+
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [isNavStuck, setIsNavStuck] = useState(false);
 
@@ -3081,6 +3171,7 @@ export default function App() {
             onToggleBookmark={handleToggleBookmark}
             onToggleOffline={handleToggleOffline}
             adSenseConfig={adSenseConfig}
+            previewAdsInAdmin={showAdminAdPreview}
             onPublishRssToCms={handlePublishRssToCms}
             vocabCount={vocabCards.length}
             onVocabCardsUpdated={setVocabCards}
@@ -3175,6 +3266,14 @@ export default function App() {
             onAdSenseSaved={setAdSenseConfig}
             onRefreshCmsArticles={() => fetchCmsArticles(userProfile)}
             onSyncLiveRss={() => fetchLiveFeeds(true)}
+            adminAdPreview={showAdminAdPreview}
+            onToggleAdminAdPreview={handleToggleAdminAdPreview}
+            onPreviewPlacementsOnSite={() => {
+              handleToggleAdminAdPreview(true);
+              setSelectedArticle(null);
+              setActiveView('home');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         ) : activeView === 'library' ? (
           <LibraryView
@@ -3312,6 +3411,7 @@ export default function App() {
               disabledCategories={monetizationPublic.disabledCategories}
               disabledDevices={monetizationPublic.disabledDevices}
               directCampaign={monetizationPublic.activeCampaigns.find((c) => c.placementId === 'homepage_top') || null}
+              previewInAdmin={showAdminAdPreview}
               lang={lang}
             />
 
@@ -3745,14 +3845,48 @@ export default function App() {
 
                 {/* TIER 3: COMPACT NEWS STREAM (8 cols) + SMART AI & PODCAST SIDEBAR (4 cols) */}
                 <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
-                  {/* Left 8-col Chronological Feed with Native In-Feed AdSense */}
-                  <div className="lg:col-span-8 divide-y divide-stone-200 dark:divide-stone-800">
-                    {streamStories.map((art, index) => {
+                  {/* Left 8-col Chronological Feed with Editorial Tabs, Cap & Native In-Feed AdSense */}
+                  <div className="lg:col-span-8">
+                    {streamStories.length > 0 && (
+                      <div className="flex items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800 mb-3.5">
+                        <div
+                          role="tablist"
+                          aria-label={lang === 'vi' ? 'Lọc dòng tin' : 'Filter news stream'}
+                          className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0"
+                        >
+                          {streamTabs.map((tabItem) => {
+                            const isActive = activeStreamTab === tabItem.id;
+                            return (
+                              <button
+                                key={tabItem.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={isActive}
+                                onClick={() => setStreamTab(tabItem.id)}
+                                className={`whitespace-nowrap shrink-0 px-2.5 pb-2.5 pt-1 text-xs border-b-2 -mb-px transition-colors ${
+                                  isActive
+                                    ? 'border-[#B91C1C] dark:border-[#F87171] text-[#B91C1C] dark:text-[#F87171] font-semibold'
+                                    : 'border-transparent text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100 font-medium'
+                                }`}
+                              >
+                                {tabItem.label}
+                                <span className="ml-1 text-[10px] font-mono tabular-nums opacity-70">
+                                  {tabItem.count}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="divide-y divide-stone-200 dark:divide-stone-800">
+                    {visibleStreamStories.map((art, index) => {
+                      const adFreq = Math.max(2, adSenseConfig.inFeedFrequency || 4);
                       const showInFeedAd =
-                        adSenseConfig.enabled &&
-                        adSenseConfig.inFeedFrequency > 0 &&
+                        (adSenseConfig.enabled || showAdminAdPreview) &&
                         index > 0 &&
-                        index % adSenseConfig.inFeedFrequency === 0;
+                        index % adFreq === 0;
                       const isSaved = Boolean(offlineVault[art.id]);
 
                       return (
@@ -3771,6 +3905,7 @@ export default function App() {
                                       c.placementId === (selectedCategory === 'all' ? 'homepage_infeed' : 'category_infeed'),
                                   ) || null
                                 }
+                                previewInAdmin={showAdminAdPreview}
                                 lang={lang}
                               />
                             </div>
@@ -3920,6 +4055,32 @@ export default function App() {
                         </React.Fragment>
                       );
                     })}
+                    </div>
+
+                    {filteredStreamStories.length > 8 && (
+                      <div className="pt-4 mt-2 border-t border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-center gap-2.5">
+                        {remainingStreamCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setStreamVisibleCount((prev) => prev + 8)}
+                            className="px-4 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161412] text-xs font-semibold text-stone-800 dark:text-stone-100 hover:border-[#B91C1C] hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors tabular-nums"
+                          >
+                            {lang === 'vi'
+                              ? `Xem thêm tin (còn ${remainingStreamCount} bài)`
+                              : `Load more (${remainingStreamCount} remaining)`}
+                          </button>
+                        )}
+                        {streamVisibleCount > 8 && (
+                          <button
+                            type="button"
+                            onClick={() => setStreamVisibleCount(8)}
+                            className="px-3.5 py-2 rounded-lg text-xs font-medium text-stone-600 dark:text-stone-400 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
+                          >
+                            {lang === 'vi' ? 'Thu gọn về 8 tin' : 'Collapse to 8'}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Right 4-col Compact Editorial Sidebar: AI Picks + Podcast/Reels + Streak + Offline */}
@@ -4002,6 +4163,7 @@ export default function App() {
                       directCampaign={
                         monetizationPublic.activeCampaigns.find((c) => c.placementId === 'desktop_sidebar') || null
                       }
+                      previewInAdmin={showAdminAdPreview}
                       lang={lang}
                     />
 
@@ -4195,9 +4357,23 @@ export default function App() {
         </Suspense>
       </main>
 
-      {/* Footer Banner Ad Placement (hidden on CMS & Zen mode) */}
+      {/* Mobile Responsive & Footer Banner Ad Placements (hidden on CMS & Zen mode) */}
       {!(selectedArticle && readerZenMode) && activeView !== 'cms' && (
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-4 space-y-3">
+          <div className="md:hidden">
+            <AdSenseSlot
+              config={adSenseConfig}
+              placement="mobile_responsive"
+              category={selectedCategory !== 'all' ? selectedCategory : undefined}
+              disabledCategories={monetizationPublic.disabledCategories}
+              disabledDevices={monetizationPublic.disabledDevices}
+              directCampaign={
+                monetizationPublic.activeCampaigns.find((c) => c.placementId === 'mobile_responsive') || null
+              }
+              previewInAdmin={showAdminAdPreview}
+              lang={lang}
+            />
+          </div>
           <AdSenseSlot
             config={adSenseConfig}
             placement="footer_banner"
@@ -4207,6 +4383,7 @@ export default function App() {
             directCampaign={
               monetizationPublic.activeCampaigns.find((c) => c.placementId === 'footer_banner') || null
             }
+            previewInAdmin={showAdminAdPreview}
             lang={lang}
           />
         </div>
@@ -5112,6 +5289,33 @@ export default function App() {
         >
           <ArrowUp className="w-4 h-4" />
         </button>
+      )}
+
+      {/* Floating Admin-only Ad Placement Wireframe Bar */}
+      {showAdminAdPreview && activeView !== 'cms' && !showMobileAccountSheet && (
+        <div className="tm24-fade-in fixed bottom-20 md:bottom-6 left-4 z-40 max-w-[calc(100vw-5rem)] rounded-xl border border-stone-700/90 bg-[#141210]/95 text-[#F4F2ED] shadow-lg backdrop-blur-md px-3 py-2 flex items-center gap-2.5 text-xs">
+          <Eye className="w-3.5 h-3.5 text-[#F87171] shrink-0" />
+          <span className="font-medium truncate">
+            {lang === 'vi' ? 'Xem thử vị trí QC (chỉ Admin)' : 'Ad Wireframe (Admin)'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedArticle(null);
+              setActiveView('cms');
+            }}
+            className="shrink-0 px-2 py-1 rounded border border-stone-600 hover:border-stone-400 text-[11px] font-semibold transition-colors"
+          >
+            {lang === 'vi' ? 'Cài đặt' : 'Manage'}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleToggleAdminAdPreview(false)}
+            className="shrink-0 px-2 py-1 rounded bg-[#B91C1C] hover:bg-red-700 text-white text-[11px] font-semibold transition-colors"
+          >
+            {lang === 'vi' ? 'Tắt' : 'Off'}
+          </button>
+        </div>
       )}
 
       {/* CMP Consent Banner (localized VI/EN) */}

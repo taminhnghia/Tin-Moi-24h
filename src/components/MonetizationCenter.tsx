@@ -7,6 +7,8 @@ import {
   Building2,
   CheckCircle2,
   DollarSign,
+  Eye,
+  EyeOff,
   FileText,
   Layers,
   Loader2,
@@ -62,6 +64,9 @@ interface MonetizationCenterProps {
   legacyAdSense: AdSenseSettings;
   onLegacyAdSenseChange: (next: AdSenseSettings) => void;
   onSaveLegacyFirestore: (cfg: AdSenseSettings) => Promise<void>;
+  adminAdPreview?: boolean;
+  onToggleAdminAdPreview?: (next?: boolean) => void;
+  onPreviewPlacementsOnSite?: () => void;
 }
 
 type MonTab =
@@ -115,6 +120,9 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
   legacyAdSense,
   onLegacyAdSenseChange,
   onSaveLegacyFirestore,
+  adminAdPreview = false,
+  onToggleAdminAdPreview,
+  onPreviewPlacementsOnSite,
 }) => {
   const [tab, setTab] = useState<MonTab>('overview');
   const [loading, setLoading] = useState(false);
@@ -1042,6 +1050,57 @@ export const MonetizationCenter: React.FC<MonetizationCenterProps> = ({
       {/* 3. AD PLACEMENTS (All 8 Units) */}
       {tab === 'placements' && (
         <div className="space-y-4">
+          <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-[#FAF8F4] dark:bg-[#191614] flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="space-y-0.5 min-w-0">
+              <p className="font-semibold text-[#141210] dark:text-[#F4F2ED] flex items-center gap-1.5">
+                {adminAdPreview ? (
+                  <Eye className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171] shrink-0" />
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+                )}
+                <span>
+                  {lang === 'vi'
+                    ? 'Xem thử vị trí quảng cáo trực tiếp (chỉ Admin)'
+                    : 'Live Ad Placement Wireframe (Admin Only)'}
+                </span>
+              </p>
+              <p className="text-[11px] text-stone-600 dark:text-stone-400">
+                {lang === 'vi'
+                  ? 'Chỉ hiển thị khung nét đứt cho tài khoản Admin đang đăng nhập — khách đọc không thấy và không tải quảng cáo AdSense thật.'
+                  : 'Shows dashed wireframe boxes only to signed-in Admins. Guests never see them and zero real AdSense requests fire.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {onToggleAdminAdPreview && (
+                <button
+                  type="button"
+                  onClick={() => onToggleAdminAdPreview(!adminAdPreview)}
+                  className={`px-3 py-1.5 rounded-lg font-semibold border transition-colors ${
+                    adminAdPreview
+                      ? 'bg-[#B91C1C] text-white border-[#B91C1C] hover:bg-red-800'
+                      : 'bg-white dark:bg-stone-900 text-[#141210] dark:text-[#F4F2ED] border-stone-300 dark:border-stone-700 hover:border-[#B91C1C]'
+                  }`}
+                >
+                  {adminAdPreview
+                    ? lang === 'vi'
+                      ? 'Đang bật · Tắt'
+                      : 'ON · Turn Off'
+                    : lang === 'vi'
+                      ? 'Bật xem thử'
+                      : 'Enable Preview'}
+                </button>
+              )}
+              {onPreviewPlacementsOnSite && (
+                <button
+                  type="button"
+                  onClick={onPreviewPlacementsOnSite}
+                  className="px-3 py-1.5 rounded-lg font-semibold border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-[#141210] dark:text-[#F4F2ED] hover:border-[#B91C1C] transition-colors"
+                >
+                  {lang === 'vi' ? 'Xem trên trang chủ →' : 'View on Front Page →'}
+                </button>
+              )}
+            </div>
+          </div>
           {overlapWarnings.map((w, i) => (
             <div key={i} className="p-3 rounded-lg border border-amber-500/40 bg-amber-500/5 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />

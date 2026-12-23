@@ -148,6 +148,7 @@ interface ArticleReaderProps {
   utilities?: DailyUtilitiesPayload | null;
   isWatchedStory?: boolean;
   onToggleWatchStory?: (article: NewsArticle) => void;
+  previewAdsInAdmin?: boolean;
 }
 
 function sanitizeId(raw: string): string {
@@ -182,6 +183,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   utilities = null,
   isWatchedStory = false,
   onToggleWatchStory,
+  previewAdsInAdmin = false,
 }) => {
   const [editingNoteFp, setEditingNoteFp] = useState<string | null>(null);
   const [draftNoteText, setDraftNoteText] = useState<string>('');
@@ -2418,6 +2420,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   config={adSenseConfig}
                   placement="inArticle"
                   lang={lang}
+                  previewInAdmin={previewAdsInAdmin}
                   className="my-3"
                 />
               )}
@@ -2817,6 +2820,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             placement="article_bottom"
             category={article.category}
             lang={lang}
+            previewInAdmin={previewAdsInAdmin}
             className="mt-5"
           />
         )}
