@@ -1,11 +1,17 @@
 User-agent: *
 Allow: /
 Disallow: /api/
+Disallow: /admin
 Allow: /api/sitemap.xml
 Allow: /api/rss.xml
+Allow: /ads.txt
 
 # Google News & Discover
 User-agent: Googlebot-News
+Allow: /
+
+# Google AdSense Crawler
+User-agent: Mediapartners-Google
 Allow: /
 
 Sitemap: https://vista24.asia/sitemap.xml

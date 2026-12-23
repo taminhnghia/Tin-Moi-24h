@@ -2810,6 +2810,17 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           </section>
         )}
 
+        {/* Article Bottom Monetization Placement (production/direct only, hidden in Zen mode) */}
+        {!zenMode && (
+          <AdSenseSlot
+            config={adSenseConfig}
+            placement="article_bottom"
+            category={article.category}
+            lang={lang}
+            className="mt-5"
+          />
+        )}
+
         {/* Real-Time Discussion Section */}
         {!zenMode && (
         <section className="mt-6 pt-5 border-t border-stone-200/80 dark:border-stone-800/80">

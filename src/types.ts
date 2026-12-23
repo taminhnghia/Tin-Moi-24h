@@ -224,12 +224,12 @@ export const ROLE_META: Record<
 
 export const DEFAULT_ADSENSE_SETTINGS: AdSenseSettings = {
   enabled: true,
-  publisherId: 'ca-pub-0000000000000000',
+  publisherId: 'ca-pub-3643806559525282',
   testMode: true,
-  topBannerSlot: '1049283741',
-  inFeedSlot: '2938475610',
-  sidebarSlot: '3847561920',
-  inArticleSlot: '4756192830',
+  topBannerSlot: '',
+  inFeedSlot: '',
+  sidebarSlot: '',
+  inArticleSlot: '',
   inFeedFrequency: 4,
 };
 

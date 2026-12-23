@@ -76,7 +76,8 @@ import {
   usePushNotifications,
 } from './hooks/usePWAInstall';
 import { EditorialImage } from './components/EditorialImage';
-import { AdSenseSlot } from './components/AdSenseSlot';
+import { AdSenseSlot, type ActiveDirectCampaignLite } from './components/AdSenseSlot';
+import { ConsentBanner } from './components/ConsentBanner';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { BrandLogo } from './components/BrandLogo';
 import { DailyUtilitiesBar } from './components/DailyUtilitiesBar';
@@ -457,8 +458,31 @@ export default function App() {
   const notifiedWatchIdsRef = useRef<Set<string>>(new Set());
   const watchSeededRef = useRef(false);
 
-  // Google AdSense Settings
+  // Google AdSense & Monetization V1.0 Settings
   const [adSenseConfig, setAdSenseConfig] = useState<AdSenseSettings>(DEFAULT_ADSENSE_SETTINGS);
+  const [monetizationPublic, setMonetizationPublic] = useState<{
+    cmpEnabled: boolean;
+    disabledCategories: string[];
+    disabledDevices: ('desktop' | 'mobile' | 'tablet')[];
+    activeCampaigns: ActiveDirectCampaignLite[];
+  }>({ cmpEnabled: true, disabledCategories: [], disabledDevices: [], activeCampaigns: [] });
+
+  useEffect(() => {
+    fetch('/api/monetization/public')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setMonetizationPublic({
+          cmpEnabled: data.cmpEnabled !== false,
+          disabledCategories: Array.isArray(data.disabledCategories) ? data.disabledCategories : [],
+          disabledDevices: Array.isArray(data.disabledDevices) ? data.disabledDevices : [],
+          activeCampaigns: Array.isArray(data.activeCampaigns) ? data.activeCampaigns : [],
+        });
+      })
+      .catch(() => {
+        // Keep safe defaults
+      });
+  }, []);
 
   // Theme, Online, Push
   const { preference: themePref, cycleTheme } = useAutoTheme();
@@ -3218,8 +3242,16 @@ export default function App() {
              FRONT PAGE: COMPACT 3-TIER EDITORIAL BROADSHEET + SIDEBAR
           ========================================================= */
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-4 pb-24 md:pb-10 space-y-4 sm:space-y-5">
-            {/* Top Leaderboard Google AdSense Unit */}
-            <AdSenseSlot config={adSenseConfig} placement="topBanner" lang={lang} />
+            {/* Top Leaderboard Ad Slot (production/direct only) */}
+            <AdSenseSlot
+              config={adSenseConfig}
+              placement="homepage_top"
+              category={selectedCategory !== 'all' ? selectedCategory : undefined}
+              disabledCategories={monetizationPublic.disabledCategories}
+              disabledDevices={monetizationPublic.disabledDevices}
+              directCampaign={monetizationPublic.activeCampaigns.find((c) => c.placementId === 'homepage_top') || null}
+              lang={lang}
+            />
 
             {loadingFeed && filteredArticles.length === 0 ? (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -3665,7 +3697,20 @@ export default function App() {
                         <React.Fragment key={art.id}>
                           {showInFeedAd && (
                             <div className="py-3.5">
-                              <AdSenseSlot config={adSenseConfig} placement="inFeed" lang={lang} />
+                              <AdSenseSlot
+                                config={adSenseConfig}
+                                placement={selectedCategory === 'all' ? 'homepage_infeed' : 'category_infeed'}
+                                category={selectedCategory !== 'all' ? selectedCategory : undefined}
+                                disabledCategories={monetizationPublic.disabledCategories}
+                                disabledDevices={monetizationPublic.disabledDevices}
+                                directCampaign={
+                                  monetizationPublic.activeCampaigns.find(
+                                    (c) =>
+                                      c.placementId === (selectedCategory === 'all' ? 'homepage_infeed' : 'category_infeed'),
+                                  ) || null
+                                }
+                                lang={lang}
+                              />
                             </div>
                           )}
                           <article
@@ -3885,8 +3930,18 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Google AdSense Sidebar Unit */}
-                    <AdSenseSlot config={adSenseConfig} placement="sidebar" lang={lang} />
+                    {/* Desktop Sidebar Ad Slot */}
+                    <AdSenseSlot
+                      config={adSenseConfig}
+                      placement="desktop_sidebar"
+                      category={selectedCategory !== 'all' ? selectedCategory : undefined}
+                      disabledCategories={monetizationPublic.disabledCategories}
+                      disabledDevices={monetizationPublic.disabledDevices}
+                      directCampaign={
+                        monetizationPublic.activeCampaigns.find((c) => c.placementId === 'desktop_sidebar') || null
+                      }
+                      lang={lang}
+                    />
 
                     {/* Daily Streak · Podcast 2 MC · Drive Audio Queue · Story Reels Compact Card */}
                     <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-xl p-4 space-y-2.5">
@@ -4077,6 +4132,23 @@ export default function App() {
         )}
         </Suspense>
       </main>
+
+      {/* Footer Banner Ad Placement (hidden on CMS & Zen mode) */}
+      {!(selectedArticle && readerZenMode) && activeView !== 'cms' && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-4">
+          <AdSenseSlot
+            config={adSenseConfig}
+            placement="footer_banner"
+            category={selectedCategory !== 'all' ? selectedCategory : undefined}
+            disabledCategories={monetizationPublic.disabledCategories}
+            disabledDevices={monetizationPublic.disabledDevices}
+            directCampaign={
+              monetizationPublic.activeCampaigns.find((c) => c.placementId === 'footer_banner') || null
+            }
+            lang={lang}
+          />
+        </div>
+      )}
 
       {/* Quiet Editorial Footer (Desktop — hidden during Zen Focus Reading Mode) */}
       {!(selectedArticle && readerZenMode) && (
@@ -4979,6 +5051,16 @@ export default function App() {
           <ArrowUp className="w-4 h-4" />
         </button>
       )}
+
+      {/* CMP Consent Banner (localized VI/EN) */}
+      <ConsentBanner
+        lang={lang}
+        cmpEnabled={monetizationPublic.cmpEnabled}
+        onOpenPolicies={() => {
+          setSelectedArticle(null);
+          setActiveView('policies');
+        }}
+      />
 
       {/* Offline Connectivity Indicator */}
       <OfflineIndicator lang={lang} />

@@ -27,6 +27,10 @@
       "destination": "https://gen-lang-client-0963983235.firebaseapp.com/__/firebase/:path*"
     },
     {
+      "source": "/ads.txt",
+      "destination": "/api?__route=/ads.txt"
+    },
+    {
       "source": "/sitemap.xml",
       "destination": "/api?__route=/sitemap.xml"
     },
@@ -39,7 +43,7 @@
       "destination": "/api?__route=/:path*"
     },
     {
-      "source": "/((?!api/|__/|robots\\.txt|sitemap\\.xml|rss\\.xml).*)",
+      "source": "/((?!api/|__/|robots\\.txt|ads\\.txt|sitemap\\.xml|rss\\.xml).*)",
       "destination": "/index.html"
     }
   ]

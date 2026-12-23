@@ -699,5 +699,34 @@ service cloud.firestore {
 
       allow delete: if false;
     }
+
+    // Monetization V1.0 extended config (admin write, safe public read)
+    match /settings/monetization {
+      allow get: if true;
+      allow create, update: if isAdmin() &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Direct advertising clients & contracts (admin only)
+    match /adAdvertisers/{advertiserId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if isValidId(advertiserId) && isAdmin();
+    }
+
+    // Direct ad campaigns (public read only when active; admin write)
+    match /adCampaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && (existing().status == 'active' || isAdmin());
+      allow list: if existing().status == 'active' || isAdmin();
+      allow create, update, delete: if isValidId(campaignId) && isAdmin();
+    }
+
+    // Monetization audit logs (append-only for admins)
+    match /adAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() && incoming().timestamp == request.time;
+      allow update, delete: if false;
+    }
   }
 }

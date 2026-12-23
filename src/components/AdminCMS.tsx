@@ -51,6 +51,7 @@ import { ContributorRoyaltyPanel } from './ContributorRoyaltyPanel';
 import { AutoEditorialPanel } from './AutoEditorialPanel';
 import { AutoAiBadgeIcon } from './AutoAiBadgeIcon';
 import { VistaControlCenterPanel } from './VistaControlCenterPanel';
+import { MonetizationCenter } from './MonetizationCenter';
 import { appendAuditLog } from '../lib/vistaPlatform';
 import {
   buildEditorialCoverUrl,
@@ -972,7 +973,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                   }`}
                 >
                   <DollarSign className="w-4 h-4 shrink-0" />
-                  <span>{t(lang, 'cmsAdSense')}</span>
+                  <span>{lang === 'vi' ? 'Kiếm tiền & AdSense' : 'Monetization'}</span>
                 </button>
               </>
             )}
@@ -1459,151 +1460,33 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
             </div>
           )}
 
-          {/* TAB 4: GOOGLE ADSENSE MONETIZATION MANAGER */}
+          {/* TAB 4: MONETIZATION & GOOGLE ADSENSE CENTER V1.0 */}
           {activeTab === 'adsense' && roleMeta.canManageUsersAndAds && (
-            <div className="space-y-6">
-              <form
-                onSubmit={handleSaveAdSense}
-                className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-2xl p-6 space-y-5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-stone-200 dark:border-stone-800">
-                  <div>
-                    <h2 className="font-serif text-xl font-semibold text-stone-950 dark:text-stone-50">
-                      {lang === 'vi' ? 'Cấu hình kiếm tiền Google AdSense' : 'Google AdSense Monetization'}
-                    </h2>
-                    <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
-                      {lang === 'vi'
-                        ? 'Nhập Publisher ID (ca-pub-...) và mã các vị trí quảng cáo để kích hoạt doanh thu tự động trên bản Mobile & Desktop.'
-                        : 'Configure your Google AdSense Publisher ID (ca-pub-...) and responsive ad unit slots.'}
-                    </p>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={savingAds}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50"
-                  >
-                    {savingAds ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                    <span>{t(lang, 'saveChanges')}</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <label className="flex items-center justify-between p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 cursor-pointer">
-                    <div>
-                      <span className="text-sm font-medium text-stone-900 dark:text-stone-100 block">
-                        {lang === 'vi' ? 'Bật hiển thị quảng cáo AdSense' : 'Enable AdSense Slots'}
-                      </span>
-                      <span className="text-xs text-stone-500 dark:text-stone-400">
-                        {lang === 'vi' ? 'Hiển thị các khối quảng cáo trên toàn trang' : 'Render monetization units across feed and reader'}
-                      </span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={adsForm.enabled}
-                      onChange={(e) => setAdsForm({ ...adsForm, enabled: e.target.checked })}
-                      className="w-4 h-4 accent-red-700"
-                    />
-                  </label>
-
-                  <label className="flex items-center justify-between p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 cursor-pointer">
-                    <div>
-                      <span className="text-sm font-medium text-stone-900 dark:text-stone-100 block">
-                        {lang === 'vi' ? 'Chế độ thử nghiệm (Preview Mode)' : 'CMS Preview Mode'}
-                      </span>
-                      <span className="text-xs text-stone-500 dark:text-stone-400">
-                        {lang === 'vi' ? 'Tắt để nạp script adsbygoogle.js thật khi đã duyệt' : 'Turn off to load live adsbygoogle.js script'}
-                      </span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={adsForm.testMode}
-                      onChange={(e) => setAdsForm({ ...adsForm, testMode: e.target.checked })}
-                      className="w-4 h-4 accent-red-700"
-                    />
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1.5">
-                      Publisher ID (data-ad-client)
-                    </label>
-                    <input
-                      type="text"
-                      value={adsForm.publisherId}
-                      onChange={(e) => setAdsForm({ ...adsForm, publisherId: e.target.value })}
-                      placeholder="ca-pub-1234567890123456"
-                      className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent px-3 py-2 text-sm font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1.5">
-                      {lang === 'vi' ? 'Tần suất chèn In-Feed (mỗi N bài)' : 'In-Feed Frequency (every N stories)'}
-                    </label>
-                    <input
-                      type="number"
-                      min={2}
-                      max={20}
-                      value={adsForm.inFeedFrequency}
-                      onChange={(e) => setAdsForm({ ...adsForm, inFeedFrequency: Number(e.target.value) })}
-                      className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent px-3 py-2 text-sm font-mono tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1.5">
-                      Top Banner Slot ID
-                    </label>
-                    <input
-                      type="text"
-                      value={adsForm.topBannerSlot}
-                      onChange={(e) => setAdsForm({ ...adsForm, topBannerSlot: e.target.value })}
-                      className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent px-3 py-2 text-sm font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1.5">
-                      In-Feed Slot ID
-                    </label>
-                    <input
-                      type="text"
-                      value={adsForm.inFeedSlot}
-                      onChange={(e) => setAdsForm({ ...adsForm, inFeedSlot: e.target.value })}
-                      className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent px-3 py-2 text-sm font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1.5">
-                      Sidebar 300×250 Slot ID
-                    </label>
-                    <input
-                      type="text"
-                      value={adsForm.sidebarSlot}
-                      onChange={(e) => setAdsForm({ ...adsForm, sidebarSlot: e.target.value })}
-                      className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent px-3 py-2 text-sm font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1.5">
-                      In-Article Slot ID
-                    </label>
-                    <input
-                      type="text"
-                      value={adsForm.inArticleSlot}
-                      onChange={(e) => setAdsForm({ ...adsForm, inArticleSlot: e.target.value })}
-                      className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent px-3 py-2 text-sm font-mono"
-                    />
-                  </div>
-                </div>
-
-                {/* Live Slot Preview */}
-                <div className="pt-4 border-t border-stone-200 dark:border-stone-800">
-                  <p className="text-xs font-medium text-stone-500 dark:text-stone-400 mb-3">
-                    {lang === 'vi' ? 'Xem trước hiển thị quảng cáo' : 'Live Placement Preview'}
-                  </p>
-                  <AdSenseSlot config={adsForm} placement="topBanner" lang={lang} />
-                </div>
-              </form>
-            </div>
+            <MonetizationCenter
+              lang={lang}
+              user={user}
+              legacyAdSense={adsForm}
+              onLegacyAdSenseChange={(next) => {
+                setAdsForm(next);
+                onAdSenseSaved(next);
+              }}
+              onSaveLegacyFirestore={async (cfg) => {
+                const payload = {
+                  enabled: Boolean(cfg.enabled),
+                  publisherId: cfg.publisherId.trim().slice(0, 40),
+                  testMode: Boolean(cfg.testMode),
+                  topBannerSlot: cfg.topBannerSlot.trim().slice(0, 40),
+                  inFeedSlot: cfg.inFeedSlot.trim().slice(0, 40),
+                  sidebarSlot: cfg.sidebarSlot.trim().slice(0, 40),
+                  inArticleSlot: cfg.inArticleSlot.trim().slice(0, 40),
+                  inFeedFrequency: Math.min(20, Math.max(2, Number(cfg.inFeedFrequency) || 4)),
+                  updatedBy: user.uid,
+                  updatedAt: serverTimestamp(),
+                };
+                await setDoc(doc(db, 'settings', 'adsense'), payload);
+                appendAuditLog('MONETIZATION_SYNC', `Synced settings/adsense (${payload.publisherId})`, user.email || user.uid);
+              }}
+            />
           )}
         </div>
       </div>

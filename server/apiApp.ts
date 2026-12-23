@@ -47,6 +47,23 @@ import {
   listCorrectionRecords,
   updateCorrectionStatus,
 } from './vistaInfoEngine.js';
+import {
+  deleteAdvertiser,
+  deleteCampaign,
+  generateAdsTxtContent,
+  getMonetizationAuditLog,
+  getMonetizationConfig,
+  getMonetizationDiagnostics,
+  getPublicMonetizationPayload,
+  getRevenueSummary,
+  listAdvertisers,
+  listCampaigns,
+  recordDirectAdEvent,
+  updateMonetizationSettings,
+  upsertAdvertiser,
+  upsertCampaign,
+  upsertPlacement,
+} from './vistaMonetization.js';
 
 // Lightweight zero-dependency Brotli / Gzip response compressor for JSON, XML, and text API payloads
 function createResponseCompressionMiddleware(): express.RequestHandler {
@@ -5321,6 +5338,127 @@ Trả về JSON thuần theo mẫu:
     } catch (err) {
       return res.status(500).json({ error: err instanceof Error ? err.message : 'Lỗi tải góc cẩm nang & thư giãn.' });
     }
+  });
+
+  // VISTA24 Monetization V1.0 — Dynamic /ads.txt (HTTP 200, text/plain)
+  const handleAdsTxt = (_req: express.Request, res: express.Response) => {
+    const content = generateAdsTxtContent();
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
+    return res.status(200).send(content);
+  };
+
+  router.get('/ads.txt', handleAdsTxt);
+  app.get('/ads.txt', handleAdsTxt);
+
+  // Public safe monetization configuration & active direct campaigns (no secrets)
+  router.get('/monetization/public', (_req, res) => {
+    res.setHeader('Cache-Control', buildSwrCacheHeader(60, 180));
+    return res.json(getPublicMonetizationPayload());
+  });
+
+  // Real impression/click tracking for direct advertising campaigns only
+  router.post('/monetization/track', (req, res) => {
+    const ip = getClientIpFromHeaders(req.headers);
+    const rl = checkRateLimit(ip, 'default');
+    if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded' });
+    const body = (req.body || {}) as { campaignId?: string; event?: string };
+    const campaignId = String(body.campaignId || '').trim().slice(0, 64);
+    const event = body.event === 'click' ? 'click' : body.event === 'impression' ? 'impression' : null;
+    if (!campaignId || !event) return res.status(400).json({ error: 'campaignId and event (impression|click) required' });
+    const ok = recordDirectAdEvent(campaignId, event);
+    return res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  // Admin-only Monetization Management Center APIs (RBAC enforced)
+  router.get('/monetization/admin', requireRole(['administrator', 'super_admin']), (_req, res) => {
+    return res.json({
+      config: getMonetizationConfig(),
+      advertisers: listAdvertisers(),
+      campaigns: listCampaigns(),
+      revenue: getRevenueSummary(),
+      diagnostics: getMonetizationDiagnostics(),
+      auditLog: getMonetizationAuditLog(),
+    });
+  });
+
+  router.put('/monetization/settings', requireRole(['administrator', 'super_admin']), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const actor = user?.email || user?.uid || 'admin';
+    const result = updateMonetizationSettings(req.body || {}, actor);
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    appendServerAuditLog({
+      event: 'monetization.settings.update',
+      outcome: 'allowed',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'administrator',
+      route: '/api/monetization/settings',
+      method: 'PUT',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `pub=${result.config?.publisherId} global=${result.config?.globalEnabled}`,
+    });
+    return res.json({ ok: true, config: result.config, diagnostics: getMonetizationDiagnostics() });
+  });
+
+  router.put('/monetization/placements/:id', requireRole(['administrator', 'super_admin']), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const actor = user?.email || user?.uid || 'admin';
+    const placementId = String(req.params.id || '') as Parameters<typeof upsertPlacement>[0]['id'];
+    const result = upsertPlacement({ ...(req.body || {}), id: placementId }, actor);
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    appendServerAuditLog({
+      event: 'monetization.placement.update',
+      outcome: 'allowed',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'administrator',
+      route: `/api/monetization/placements/${placementId}`,
+      method: 'PUT',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `enabled=${result.placement?.enabled} provider=${result.placement?.provider}`,
+    });
+    return res.json({ ok: true, placement: result.placement });
+  });
+
+  router.get('/monetization/advertisers', requireRole(['administrator', 'super_admin']), (_req, res) => {
+    return res.json({ advertisers: listAdvertisers() });
+  });
+
+  router.post('/monetization/advertisers', requireRole(['administrator', 'super_admin']), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const result = upsertAdvertiser(req.body || {}, user?.email || user?.uid || 'admin');
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.status(201).json({ ok: true, advertiser: result.advertiser });
+  });
+
+  router.delete('/monetization/advertisers/:id', requireRole(['administrator', 'super_admin']), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const ok = deleteAdvertiser(String(req.params.id || ''), user?.email || user?.uid || 'admin');
+    return res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  router.get('/monetization/campaigns', requireRole(['administrator', 'super_admin']), (_req, res) => {
+    return res.json({ campaigns: listCampaigns() });
+  });
+
+  router.post('/monetization/campaigns', requireRole(['administrator', 'super_admin']), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const result = upsertCampaign(req.body || {}, user?.email || user?.uid || 'admin');
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.status(201).json({ ok: true, campaign: result.campaign });
+  });
+
+  router.delete('/monetization/campaigns/:id', requireRole(['administrator', 'super_admin']), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const ok = deleteCampaign(String(req.params.id || ''), user?.email || user?.uid || 'admin');
+    return res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  router.get('/monetization/revenue', requireRole(['administrator', 'super_admin']), (_req, res) => {
+    return res.json(getRevenueSummary());
+  });
+
+  router.get('/monetization/diagnostics', requireRole(['administrator', 'super_admin']), (_req, res) => {
+    return res.json(getMonetizationDiagnostics());
   });
 
   app.get('/sitemap.xml', (req, res) => {

@@ -415,3 +415,88 @@ describe('VISTA24 V4.5 Concurrency, Pulse & Impact API', () => {
   });
 });
 
+describe('VISTA24 Monetization & Google AdSense V1.0', () => {
+  it('GET /ads.txt returns HTTP 200 text/plain with authorized publisher ID', async () => {
+    const res = await fetch(`${baseUrl}/ads.txt`);
+    assert.equal(res.status, 200);
+    assert.ok((res.headers.get('content-type') || '').toLowerCase().includes('text/plain'));
+    const body = await res.text();
+    assert.ok(body.includes('google.com, pub-3643806559525282, DIRECT, f08c47fec0942fa0'));
+  });
+
+  it('admin monetization endpoints enforce 401/403 RBAC', async () => {
+    const noAuth = await fetch(`${baseUrl}/api/monetization/admin`);
+    assert.equal(noAuth.status, 401);
+
+    const userAuth = await fetch(`${baseUrl}/api/monetization/admin`, {
+      headers: { Authorization: 'Bearer valid-user' },
+    });
+    assert.equal(userAuth.status, 403);
+
+    const adminAuth = await fetch(`${baseUrl}/api/monetization/admin`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(adminAuth.status, 200);
+    const json = (await adminAuth.json()) as {
+      revenue: { adsenseManagementApi: { status: string; metrics: null } };
+      diagnostics: { publisherIdValid: boolean; allowInPreview: boolean };
+    };
+    assert.equal(json.revenue.adsenseManagementApi.status, 'not_connected');
+    assert.equal(json.revenue.adsenseManagementApi.metrics, null);
+    assert.equal(json.diagnostics.publisherIdValid, true);
+    assert.equal(json.diagnostics.allowInPreview, false);
+  });
+
+  it('rejects invalid Publisher ID and tracks real direct ad campaign impressions/clicks', async () => {
+    const headers = { Authorization: 'Bearer valid-admin', 'Content-Type': 'application/json' };
+    const badPub = await fetch(`${baseUrl}/api/monetization/settings`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ publisherId: 'ca-pub-invalid' }),
+    });
+    assert.equal(badPub.status, 400);
+
+    const campRes = await fetch(`${baseUrl}/api/monetization/campaigns`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        title: 'Direct Sponsor Smoke Test',
+        type: 'banner',
+        status: 'active',
+        placementId: 'homepage_top',
+        targetUrl: 'https://example.com',
+        budgetVnd: 1000000,
+      }),
+    });
+    assert.equal(campRes.status, 201);
+    const campJson = (await campRes.json()) as { campaign: { id: string } };
+    const cid = campJson.campaign.id;
+
+    const impRes = await fetch(`${baseUrl}/api/monetization/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ campaignId: cid, event: 'impression' }),
+    });
+    assert.equal(impRes.status, 200);
+
+    const clkRes = await fetch(`${baseUrl}/api/monetization/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ campaignId: cid, event: 'click' }),
+    });
+    assert.equal(clkRes.status, 200);
+
+    const revRes = await fetch(`${baseUrl}/api/monetization/revenue`, { headers });
+    const revJson = (await revRes.json()) as {
+      directAdvertising: { totalImpressions: number; totalClicks: number; ctrPercent: number };
+    };
+    assert.equal(revJson.directAdvertising.totalImpressions, 1);
+    assert.equal(revJson.directAdvertising.totalClicks, 1);
+    assert.equal(revJson.directAdvertising.ctrPercent, 100);
+
+    // Clean up smoke campaign
+    await fetch(`${baseUrl}/api/monetization/campaigns/${cid}`, { method: 'DELETE', headers });
+  });
+});
+
+

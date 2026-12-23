@@ -11,9 +11,16 @@ interface VistaPoliciesViewProps {
 }
 
 type PolicyTab =
+  | 'about'
+  | 'contact'
   | 'privacy'
   | 'terms'
+  | 'cookies'
+  | 'editorial'
+  | 'copyright'
   | 'attribution'
+  | 'corrections'
+  | 'advertising'
   | 'ai'
   | 'complaints'
   | 'data';
@@ -40,12 +47,19 @@ export const VistaPoliciesView: React.FC<VistaPoliciesViewProps> = ({
   const [dataMessage, setDataMessage] = useState<string | null>(null);
 
   const tabs: { id: PolicyTab; vi: string; en: string }[] = [
+    { id: 'about', vi: 'Giới thiệu', en: 'About Us' },
+    { id: 'contact', vi: 'Liên hệ', en: 'Contact' },
     { id: 'privacy', vi: 'Quyền riêng tư', en: 'Privacy Policy' },
-    { id: 'terms', vi: 'Điều khoản', en: 'Terms of Service' },
-    { id: 'attribution', vi: 'Nguồn & Bản quyền', en: 'Source Attribution' },
+    { id: 'terms', vi: 'Điều khoản', en: 'Terms of Use' },
+    { id: 'cookies', vi: 'Cookie & CMP', en: 'Cookie Policy' },
+    { id: 'editorial', vi: 'Biên tập', en: 'Editorial Policy' },
+    { id: 'copyright', vi: 'Bản quyền', en: 'Copyright' },
+    { id: 'attribution', vi: 'Ghi nguồn', en: 'Attribution' },
+    { id: 'corrections', vi: 'Đính chính', en: 'Corrections Policy' },
+    { id: 'advertising', vi: 'Công bố quảng cáo', en: 'Advertising Disclosure' },
     { id: 'ai', vi: 'Minh bạch AI', en: 'AI Disclosure' },
-    { id: 'complaints', vi: 'Đính chính & Khiếu nại', en: 'Complaints & Corrections' },
-    { id: 'data', vi: 'Dữ liệu cá nhân', en: 'Your Data & Deletion' },
+    { id: 'complaints', vi: 'Gửi khiếu nại', en: 'Complaints' },
+    { id: 'data', vi: 'Dữ liệu cá nhân', en: 'Your Data' },
   ];
 
   const handleToggleConsent = () => {
@@ -188,6 +202,121 @@ export const VistaPoliciesView: React.FC<VistaPoliciesViewProps> = ({
       </div>
 
       <div className="py-6 max-w-3xl space-y-4 text-sm text-stone-700 dark:text-stone-300 leading-relaxed">
+        {tab === 'about' && (
+          <>
+            <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-stone-100">
+              {lang === 'en' ? 'About VISTA24' : 'Giới thiệu về VISTA24'}
+            </h2>
+            <p>
+              {lang === 'en'
+                ? 'VISTA24 (https://vista24.asia/) is a bilingual Vietnamese/English AI Information & Intelligence Platform that helps readers understand current events through transparent source aggregation, context summaries, Event Graphs, and Business Radar.'
+                : 'VISTA24 (https://vista24.asia/) là nền tảng thông tin và phân tích AI song ngữ Việt/Anh giúp độc giả nắm bắt tin tức qua tổng hợp nguồn minh bạch, tóm tắt bối cảnh, Sơ đồ sự kiện và Business Radar.'}
+            </p>
+            <p>
+              {lang === 'en'
+                ? 'We are an information aggregation and research platform — not a licensed press organization. Every external headline links directly to the original publisher.'
+                : 'VISTA24 là công cụ tổng hợp thông tin và nghiên cứu — không phải cơ quan báo chí được cấp phép. Mọi tin tức bên ngoài đều ghi nguồn và dẫn trực tiếp về nhà xuất bản gốc.'}
+            </p>
+          </>
+        )}
+
+        {tab === 'contact' && (
+          <>
+            <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-stone-100">
+              {lang === 'en' ? 'Contact VISTA24' : 'Liên hệ VISTA24'}
+            </h2>
+            <p>
+              {lang === 'en'
+                ? 'For editorial inquiries, publisher attribution requests, copyright notices, or direct advertising partnerships, please reach us at:'
+                : 'Mọi yêu cầu về nội dung, ghi nhận nguồn báo chí, khiếu nại bản quyền hoặc hợp tác quảng cáo trực tiếp, vui lòng liên hệ:'}
+            </p>
+            <div className="p-4 border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-lg space-y-1 text-xs font-mono">
+              <div>Website: https://vista24.asia/</div>
+              <div>Email: keita2610.vn@gmail.com</div>
+              <div>{lang === 'en' ? 'Corrections form: Use the "Complaints" tab on this page.' : 'Biểu mẫu đính chính: Chuyển sang mục "Gửi khiếu nại" ngay trên trang này.'}</div>
+            </div>
+          </>
+        )}
+
+        {tab === 'cookies' && (
+          <>
+            <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-stone-100">
+              {lang === 'en' ? 'Cookie Policy & Consent Management' : 'Chính sách Cookie & Quản lý Đồng thuận (CMP)'}
+            </h2>
+            <p>
+              {lang === 'en'
+                ? 'VISTA24 uses essential browser storage for reading preferences, bookmarks, theme, and language. When advertising is active on production (vista24.asia), third-party partners such as Google AdSense may use cookies to serve personalized or non-personalized ads according to your consent and regional regulations (EEA/UK/US/VN).'
+                : 'VISTA24 sử dụng bộ nhớ trình duyệt thiết yếu cho giao diện, ngôn ngữ và bài đã lưu. Khi quảng cáo hoạt động trên production (vista24.asia), đối tác như Google AdSense có thể dùng cookie để hiển thị quảng cáo cá nhân hóa hoặc không cá nhân hóa theo lựa chọn đồng thuận của bạn.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  localStorage.removeItem('tm24_consent_ads_v1');
+                  window.dispatchEvent(new CustomEvent('vista24:consent-changed'));
+                } catch {
+                  // ignore
+                }
+              }}
+              className="px-4 py-2 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-md hover:bg-stone-100 dark:hover:bg-stone-800"
+            >
+              {lang === 'en' ? 'Reset cookie consent preferences' : 'Đặt lại tùy chọn đồng thuận Cookie'}
+            </button>
+          </>
+        )}
+
+        {tab === 'editorial' && (
+          <>
+            <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-stone-100">
+              {lang === 'en' ? 'Editorial Policy' : 'Chính sách Biên tập'}
+            </h2>
+            <p>
+              {lang === 'en'
+                ? 'VISTA24 prioritizes verifiable sources, neutral summarization, and clear separation between original publisher excerpts, AI-assisted context notes, and paid sponsored placements. Unattended auto-publishing remains disabled by default.'
+                : 'VISTA24 ưu tiên nguồn tin xác thực, tóm tắt trung lập và tách biệt rõ ràng giữa trích đoạn báo gốc, ghi chú AI hỗ trợ và nội dung tài trợ trả phí. Tự động xuất bản không kiểm duyệt luôn mặc định tắt.'}
+            </p>
+          </>
+        )}
+
+        {tab === 'copyright' && (
+          <>
+            <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-stone-100">
+              {lang === 'en' ? 'Copyright & Takedown Policy' : 'Chính sách Bản quyền & Gỡ bỏ Nội dung'}
+            </h2>
+            <p>
+              {lang === 'en'
+                ? 'All headlines, excerpts, and linked media remain the property of their respective copyright holders. We do not scrape behind paywalls or republish full copyrighted articles without authorization. Rights holders may request prompt removal or attribution correction via our Complaints tab or contact email.'
+                : 'Mọi tiêu đề, đoạn trích và hình ảnh dẫn nguồn đều thuộc quyền sở hữu của nhà xuất bản tương ứng. Chúng tôi không vượt tường phí hoặc sao chép toàn văn bài báo có bản quyền khi chưa được phép. Chủ sở hữu bản quyền có thể yêu cầu gỡ bỏ hoặc chỉnh sửa nhanh qua mục Gửi khiếu nại.'}
+            </p>
+          </>
+        )}
+
+        {tab === 'corrections' && (
+          <>
+            <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-stone-100">
+              {lang === 'en' ? 'Content Correction Policy' : 'Chính sách Đính chính Nội dung'}
+            </h2>
+            <p>
+              {lang === 'en'
+                ? 'When a factual error, outdated link, or misattribution is reported through our intake form, editors review the claim against the original publisher record and update or retract the item promptly.'
+                : 'Khi nhận được phản ánh về sai sót thông tin, liên kết lỗi hoặc ghi nguồn chưa chính xác qua biểu mẫu tiếp nhận, đội ngũ sẽ đối chiếu bài gốc để cập nhật hoặc thu hồi kịp thời.'}
+            </p>
+          </>
+        )}
+
+        {tab === 'advertising' && (
+          <>
+            <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-stone-100">
+              {lang === 'en' ? 'Advertising & Sponsorship Disclosure' : 'Công bố Quảng cáo & Nội dung Tài trợ'}
+            </h2>
+            <p>
+              {lang === 'en'
+                ? 'To keep core reading free, VISTA24 may display Google AdSense units (authorized publisher ca-pub-3643806559525282, declared at /ads.txt) and clearly labeled direct advertising or sponsored content on the production domain only. Ads are never placed on admin, error, or empty pages, and we never encourage accidental clicks.'
+                : 'Để duy trì trải nghiệm đọc miễn phí, VISTA24 có thể hiển thị quảng cáo Google AdSense (mã nhà xuất bản ca-pub-3643806559525282, khai báo tại /ads.txt) và quảng cáo trực tiếp có gắn nhãn rõ "Tài trợ / Sponsored" trên tên miền chính thức. Không hiển thị quảng cáo trên trang quản trị, trang lỗi hay trang trống.'}
+            </p>
+          </>
+        )}
+
         {tab === 'privacy' && (
           <>
             <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-stone-100">

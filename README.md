@@ -32,6 +32,12 @@ bun run test:integration
 bun run build
 ```
 
+## Monetization & Google AdSense (V1.0)
+- **Publisher ID**: `ca-pub-3643806559525282` (configured via Admin > Monetization or `ADSENSE_CLIENT_ID` / `VITE_ADSENSE_CLIENT_ID`).
+- **Authorized Digital Sellers**: `GET /ads.txt` (HTTP `200`, `text/plain; charset=utf-8`) + static `public/ads.txt`.
+- **Production-Only Guard**: AdSense script loads **strictly once** and only on `vista24.asia` / `www.vista24.asia` outside `/admin`, `/cms`, and error pages.
+- **Honest Revenue Reporting**: Direct Advertising tracks real impressions/clicks; Google AdSense Management API shows `NOT CONNECTED` until server-side OAuth credentials are configured.
+
 ## Safety Defaults
 - `VISTA_ENABLE_BILLING=false`
 - `VISTA_ENABLE_AUTO_PUBLISH=false`
