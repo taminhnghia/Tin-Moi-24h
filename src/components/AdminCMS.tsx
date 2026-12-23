@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Banknote,
+  BarChart3,
+  BookOpenCheck,
   CheckCircle2,
   Clock,
   DollarSign,
@@ -9,7 +11,9 @@ import {
   FileText,
   Image as ImageIcon,
   Loader2,
+  Mail,
   Plus,
+  SearchCheck,
   RefreshCw,
   Rss,
   Save,
@@ -52,6 +56,8 @@ import { AutoEditorialPanel } from './AutoEditorialPanel';
 import { AutoAiBadgeIcon } from './AutoAiBadgeIcon';
 import { VistaControlCenterPanel } from './VistaControlCenterPanel';
 import { MonetizationCenter } from './MonetizationCenter';
+import { ContentStudioView } from './ContentStudioView';
+import { VistaAnalyticsDashboard } from './VistaAnalyticsDashboard';
 import { appendAuditLog } from '../lib/vistaPlatform';
 import {
   buildEditorialCoverUrl,
@@ -75,7 +81,18 @@ interface AdminCMSProps {
   onPreviewPlacementsOnSite?: () => void;
 }
 
-type CmsTab = 'posts' | 'auto_editorial' | 'royalties' | 'sources' | 'users' | 'adsense' | 'system';
+type CmsTab =
+  | 'posts'
+  | 'content_studio'
+  | 'auto_editorial'
+  | 'royalties'
+  | 'sources'
+  | 'users'
+  | 'newsletter'
+  | 'analytics'
+  | 'seo'
+  | 'adsense'
+  | 'system';
 
 const ALL_ROLES: UserRole[] = ['super_admin', 'administrator', 'editor', 'author', 'contributor', 'subscriber'];
 
@@ -915,6 +932,19 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
 
             <button
               type="button"
+              onClick={() => setActiveTab('content_studio')}
+              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'content_studio'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                  : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+              }`}
+            >
+              <BookOpenCheck className="w-4 h-4 shrink-0 text-[#047857]" />
+              <span>{lang === 'vi' ? 'Content Studio' : 'Content Studio'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('auto_editorial')}
               className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                 activeTab === 'auto_editorial'
@@ -967,6 +997,45 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                 >
                   <Users className="w-4 h-4 shrink-0" />
                   <span>{t(lang, 'cmsUsers')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('newsletter')}
+                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                    activeTab === 'newsletter'
+                      ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                      : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span>{lang === 'vi' ? 'Bản tin & Độc giả' : 'Newsletter'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('analytics')}
+                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                    activeTab === 'analytics'
+                      ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                      : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  <BarChart3 className="w-4 h-4 shrink-0" />
+                  <span>{lang === 'vi' ? 'Phân tích & Độc giả' : 'Analytics'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('seo')}
+                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                    activeTab === 'seo'
+                      ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                      : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  <SearchCheck className="w-4 h-4 shrink-0" />
+                  <span>{lang === 'vi' ? 'Chẩn đoán SEO' : 'SEO'}</span>
                 </button>
 
                 <button
@@ -1267,6 +1336,9 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
             </div>
           )}
 
+          {/* TAB 1.1: ORIGINAL CONTENT STUDIO V4.7 */}
+          {activeTab === 'content_studio' && <ContentStudioView lang={lang} user={user} />}
+
           {/* TAB 1.2: AUTO-EDITORIAL SYNTHESIS (2-3 articles/category/day) */}
           {activeTab === 'auto_editorial' && (
             <AutoEditorialPanel
@@ -1290,6 +1362,17 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
               onNotify={notify}
               onError={(msg) => setErrorMessage(msg)}
             />
+          )}
+
+          {/* TAB 1.6: NEWSLETTER, ANALYTICS & SEO V4.7 */}
+          {activeTab === 'newsletter' && roleMeta.canManageUsersAndAds && (
+            <VistaAnalyticsDashboard lang={lang} mode="newsletter" />
+          )}
+          {activeTab === 'analytics' && roleMeta.canManageUsersAndAds && (
+            <VistaAnalyticsDashboard lang={lang} mode="analytics" />
+          )}
+          {activeTab === 'seo' && roleMeta.canManageUsersAndAds && (
+            <VistaAnalyticsDashboard lang={lang} mode="seo" />
           )}
 
           {/* TAB 1.8: VISTA CONTROL CENTER V3 SYSTEM HEALTH, FLAGS, SOURCES & AUDIT LOG */}

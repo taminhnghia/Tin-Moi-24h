@@ -586,16 +586,60 @@
     },
     "NewsletterSubscriber": {
       "title": "NewsletterSubscriber",
-      "description": "PII-isolated newsletter subscription with explicit reader consent.",
+      "description": "PII-isolated newsletter subscription with explicit reader consent and optional V2 edition preferences.",
       "type": "object",
       "properties": {
         "email": { "type": "string", "format": "email", "maxLength": 254 },
         "lang": { "type": "string", "enum": ["vi", "en"] },
         "consentGiven": { "type": "boolean" },
         "source": { "type": "string", "maxLength": 40 },
+        "editions": { "type": "array", "description": "Up to 5 selected newsletter editions." },
+        "status": { "type": "string", "enum": ["pending_confirmation", "confirmed", "unsubscribed", "suppressed"] },
         "subscribedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "lang", "consentGiven", "source", "subscribedAt"]
+    },
+    "OriginalContent": {
+      "title": "OriginalContent",
+      "description": "VISTA24 Original Content Studio piece with workflow stage, citations, AI disclosure, and SEO fields.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "contentType": { "type": "string", "maxLength": 40 },
+        "originKind": { "type": "string", "enum": ["original", "aggregated_synthesis", "sponsored"] },
+        "stage": { "type": "string", "enum": ["research", "draft", "fact_check", "editorial_review", "approved", "scheduled", "published", "archived"] },
+        "titleVi": { "type": "string", "minLength": 4, "maxLength": 220 },
+        "titleEn": { "type": "string", "maxLength": 220 },
+        "summaryVi": { "type": "string", "maxLength": 600 },
+        "summaryEn": { "type": "string", "maxLength": 600 },
+        "bodyVi": { "type": "string", "maxLength": 40000 },
+        "bodyEn": { "type": "string", "maxLength": 40000 },
+        "category": { "type": "string", "maxLength": 40 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "aiAssisted": { "type": "boolean" },
+        "correctionNotice": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "contentType", "originKind", "stage", "titleVi", "category", "authorId", "authorName", "aiAssisted", "createdAt", "updatedAt"]
+    },
+    "ReaderPreferences": {
+      "title": "ReaderPreferences",
+      "description": "User-isolated audience personalization, followed topics/companies/sources, and notification preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "topics": { "type": "array", "description": "Up to 20 followed category/topic IDs." },
+        "companies": { "type": "array", "description": "Up to 20 followed company names." },
+        "industries": { "type": "array", "description": "Up to 20 followed industries." },
+        "alertFrequency": { "type": "string", "enum": ["instant", "digest_twice_daily", "daily", "weekly", "off"] },
+        "quietHoursStart": { "type": "string", "maxLength": 8 },
+        "quietHoursEnd": { "type": "string", "maxLength": 8 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "topics", "companies", "industries", "alertFrequency", "updatedAt"]
     },
     "AdAuditLog": {
       "title": "AdAuditLog",
@@ -663,6 +707,14 @@
     "/newsletterSubscribers/{subscriberId}": {
       "schema": { "$ref": "#/entities/NewsletterSubscriber" },
       "description": "PII-isolated newsletter subscriptions (public create with consent, admin-only read/delete)."
+    },
+    "/originalContent/{contentId}": {
+      "schema": { "$ref": "#/entities/OriginalContent" },
+      "description": "Original Content Studio articles; public reads allowed only when published."
+    },
+    "/readerPreferences/{userId}": {
+      "schema": { "$ref": "#/entities/ReaderPreferences" },
+      "description": "Owner-isolated audience personalization and notification preferences."
     },
     "/adAuditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AdAuditLog" },

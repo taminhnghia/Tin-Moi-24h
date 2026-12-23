@@ -334,6 +334,7 @@ export async function runAiGatewayJson<T>(
     if (process.env.GEMINI_API_KEY) {
       const model = GEMINI_MODEL_MAP[req.modelTier || 'fast'];
       try {
+        let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
         const aiRes = await Promise.race([
           getGeminiClient().interactions.create({
             model,
@@ -346,10 +347,13 @@ export async function runAiGatewayJson<T>(
             response_format: { type: 'text', mime_type: 'application/json' },
             store: false,
           }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Gemini request timeout')), timeoutMs),
-          ),
-        ]);
+          new Promise<never>((_, reject) => {
+            timeoutHandle = setTimeout(() => reject(new Error('Gemini request timeout')), timeoutMs);
+            if (typeof timeoutHandle.unref === 'function') timeoutHandle.unref();
+          }),
+        ]).finally(() => {
+          if (timeoutHandle) clearTimeout(timeoutHandle);
+        });
         const rawOut = String(aiRes?.output_text || '').slice(0, maxOutputChars);
         const parsed = parseGatewayJson<T>(rawOut);
         if (parsed) {

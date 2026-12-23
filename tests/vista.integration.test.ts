@@ -55,7 +55,11 @@ const mockRegularUser: VerifiedVistaUser = {
 
 before(async () => {
   const app = createApiApp({ isServerless: false });
-  server = http.createServer(app);
+  server = http.createServer((req, res) => {
+    res.setHeader('Connection', 'close');
+    app(req, res);
+  });
+  server.keepAliveTimeout = 0;
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
   if (addr && typeof addr !== 'string') {
@@ -65,8 +69,10 @@ before(async () => {
 
 after(async () => {
   setCustomTokenVerifierForTests(null);
+  if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
   if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  server.unref();
 });
 
 beforeEach(() => {
@@ -85,7 +91,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(h.status, 200);
     const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
     assert.equal(hj.brand, 'VISTA24');
-    assert.equal(hj.version, '4.6.0');
+    assert.equal(hj.version, '4.7.0');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
 
     const st = await fetch(`${baseUrl}/api/vista/status`);
@@ -94,7 +100,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
       version: string;
       integrations: Record<string, string>;
     };
-    assert.equal(stJson.version, '4.6.0');
+    assert.equal(stJson.version, '4.7.0');
     assert.equal(stJson.integrations.billing, 'DISABLED');
     assert.equal(stJson.integrations.autoPublish, 'DISABLED');
     assert.equal(stJson.integrations.backgroundPush, 'DISABLED');
@@ -637,10 +643,18 @@ describe('VISTA24 V4.6 Analytics, Newsletter & SSR SEO', () => {
     assert.ok(sumJson.returningVisits >= 1);
   });
 
-  it('fixes sitemap categories and returns 404 metadata status for invalid routes', async () => {
-    const sm = await fetch(`${baseUrl}/sitemap.xml`);
-    assert.equal(sm.status, 200);
-    const xml = await sm.text();
+  it('serves sitemap index + categories sub-sitemap and returns 404 metadata status for invalid routes', async () => {
+    const smIndex = await fetch(`${baseUrl}/sitemap.xml`);
+    assert.equal(smIndex.status, 200);
+    const idxXml = await smIndex.text();
+    assert.ok(idxXml.includes('<sitemapindex'));
+    assert.ok(idxXml.includes('/sitemap-categories.xml'));
+    assert.ok(idxXml.includes('/sitemap-articles.xml'));
+    assert.ok(idxXml.includes('/sitemap-original.xml'));
+
+    const smCat = await fetch(`${baseUrl}/sitemap-categories.xml`);
+    assert.equal(smCat.status, 200);
+    const xml = await smCat.text();
     assert.ok(xml.includes('/chuyen-muc/phap-luat'));
     assert.equal(xml.includes('/chuyen-muc/doi-song'), false);
 
@@ -657,5 +671,122 @@ describe('VISTA24 V4.6 Analytics, Newsletter & SSR SEO', () => {
     const missingArt = await fetch(`${baseUrl}/api/seo/meta?path=/tin/bai-viet-khong-ton-tai-xyz`);
     const missingArtJson = (await missingArt.json()) as { httpStatus: number };
     assert.equal(missingArtJson.httpStatus, 404);
+  });
+});
+
+describe('VISTA24 V4.7 Content Studio, Readiness, Dedup & Newsletter V2', () => {
+  it('exposes honest persistence degraded-mode status and Monetization Readiness endpoint', async () => {
+    const ps = await fetch(`${baseUrl}/api/vista/persistence/status`);
+    assert.equal(ps.status, 200);
+    const psJson = (await ps.json()) as { mode: string; deliveryProviderStatus: string };
+    assert.ok(['degraded_in_memory', 'redis_rest', 'firestore_rest'].includes(psJson.mode));
+    assert.equal(psJson.deliveryProviderStatus, 'disabled_missing_credentials');
+
+    const denied = await fetch(`${baseUrl}/api/monetization/readiness`, {
+      headers: { Authorization: 'Bearer valid-user' },
+    });
+    assert.equal(denied.status, 403);
+
+    const readyRes = await fetch(`${baseUrl}/api/monetization/readiness`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(readyRes.status, 200);
+    const readyJson = (await readyRes.json()) as { checks: unknown[]; revenueBuckets: Record<string, unknown> };
+    assert.ok(Array.isArray(readyJson.checks) && readyJson.checks.length >= 6);
+    assert.ok('collectedCashVnd' in readyJson.revenueBuckets);
+  });
+
+  it('deduplicates repeated analytics eventId and supports newsletter unsubscribe + deletion', async () => {
+    const ev1 = await fetch(`${baseUrl}/api/vista/analytics/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'page_view',
+        eventId: 'dedup-test-evt-1',
+        visitorHash: 'visitor-abc',
+        device: 'mobile',
+      }),
+    });
+    assert.equal(ev1.status, 202);
+    const j1 = (await ev1.json()) as { ok: boolean; deduplicated: boolean };
+    assert.equal(j1.ok, true);
+    assert.equal(j1.deduplicated, false);
+
+    const ev2 = await fetch(`${baseUrl}/api/vista/analytics/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'page_view',
+        eventId: 'dedup-test-evt-1',
+        visitorHash: 'visitor-abc',
+        device: 'mobile',
+      }),
+    });
+    assert.equal(ev2.status, 202);
+    const j2 = (await ev2.json()) as { ok: boolean; deduplicated: boolean };
+    assert.equal(j2.deduplicated, true);
+
+    const unsub = await fetch(`${baseUrl}/api/vista/newsletter/unsubscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'reader@example.com', suppress: true }),
+    });
+    assert.equal(unsub.status, 200);
+
+    const del = await fetch(`${baseUrl}/api/vista/newsletter/deletion-request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'reader@example.com', note: 'test erasure' }),
+    });
+    assert.equal(del.status, 202);
+  });
+
+  it('enforces RBAC, citation checks, and disabled auto-publish on Original Content Studio', async () => {
+    const denied = await fetch(`${baseUrl}/api/content-studio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-user' },
+      body: JSON.stringify({ titleVi: 'Unauthorized draft', contentType: 'business_analysis' }),
+    });
+    assert.equal(denied.status, 403);
+
+    const created = await fetch(`${baseUrl}/api/content-studio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({
+        titleVi: 'Phan tich kinh te vi mo Q4',
+        contentType: 'business_analysis',
+        stage: 'published',
+        summaryVi: 'Tom tat phan tich dua tren nguon kiem chung.',
+      }),
+    });
+    assert.equal(created.status, 201);
+    const createdJson = (await created.json()) as { item: { id: string; stage: string } };
+    // Auto-publish is disabled, so requesting published on create stays in editorial_review
+    assert.equal(createdJson.item.stage, 'editorial_review');
+
+    // Publishing without verified citation must be blocked
+    const noCit = await fetch(`${baseUrl}/api/content-studio/${createdJson.item.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({ stage: 'published' }),
+    });
+    assert.equal(noCit.status, 400);
+
+    // Adding valid citation allows publishing
+    const pub = await fetch(`${baseUrl}/api/content-studio/${createdJson.item.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({
+        stage: 'published',
+        citations: [{ title: 'SBV Report', publisher: 'SBV', url: 'https://sbv.gov.vn/report' }],
+      }),
+    });
+    assert.equal(pub.status, 200);
+
+    const del = await fetch(`${baseUrl}/api/content-studio/${createdJson.item.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(del.status, 200);
   });
 });

@@ -558,6 +558,102 @@ export function getMonetizationAuditLog(): MonetizationAuditEntry[] {
   return auditLog;
 }
 
+export interface ReadinessCheckItem {
+  id: string;
+  labelVi: string;
+  labelEn: string;
+  status: 'ready' | 'warning' | 'blocked';
+  detail: string;
+}
+
+export function getMonetizationReadiness() {
+  const diag = getMonetizationDiagnostics();
+  const rev = getRevenueSummary();
+  const checks: ReadinessCheckItem[] = [
+    {
+      id: 'publisher_id',
+      labelVi: 'Mã Google AdSense Publisher ID',
+      labelEn: 'Google AdSense Publisher ID',
+      status: diag.publisherIdValid ? 'ready' : 'blocked',
+      detail: diag.publisherIdValid ? `Configured: ${diag.publisherId}` : 'Invalid or missing ca-pub-XXXXXXXXXXXXXXXX',
+    },
+    {
+      id: 'ads_txt',
+      labelVi: 'Tệp /ads.txt hợp lệ',
+      labelEn: 'Valid /ads.txt entry',
+      status: diag.adsTxtHasGoogleEntry ? 'ready' : 'blocked',
+      detail: diag.adsTxtHasGoogleEntry ? 'Contains authorized google.com DIRECT entry' : 'Missing google.com entry',
+    },
+    {
+      id: 'global_switch',
+      labelVi: 'Công tắc quảng cáo toàn hệ thống',
+      labelEn: 'Global emergency ad switch',
+      status: diag.globalEnabled ? 'ready' : 'blocked',
+      detail: diag.globalEnabled ? 'Enabled (production host & consent gated)' : 'Emergency kill switch is PAUSED',
+    },
+    {
+      id: 'slot_ids',
+      labelVi: 'Mã Slot ID thực tế cho các vị trí bật',
+      labelEn: 'Real Slot IDs for enabled units',
+      status: diag.activePlacementsWithSlotId > 0 ? 'ready' : 'warning',
+      detail: `${diag.activePlacementsWithSlotId}/${diag.activePlacements} active placement(s) have numeric Slot IDs configured (empty slots stay safely unfilled).`,
+    },
+    {
+      id: 'cmp_script',
+      labelVi: 'CMP được Google chứng nhận (Funding Choices)',
+      labelEn: 'Google-certified CMP (Funding Choices)',
+      status:
+        configState.cmpScriptUrl && isAllowedCertifiedCmpUrl(configState.cmpScriptUrl) ? 'ready' : 'warning',
+      detail:
+        configState.cmpScriptUrl && isAllowedCertifiedCmpUrl(configState.cmpScriptUrl)
+          ? 'Certified Google Funding Choices URL configured; TCF v2.2 listener active.'
+          : 'No certified CMP script URL configured yet. Local banner is NOT an IAB TCF-certified CMP for EEA/UK.',
+    },
+    {
+      id: 'auto_ads_overlap',
+      labelVi: 'Kiểm tra chồng lấn Auto Ads & Manual Units',
+      labelEn: 'Auto Ads vs Manual overlap guard',
+      status: diag.overlapWarnings.length === 0 ? 'ready' : 'warning',
+      detail: diag.overlapWarnings.length === 0 ? 'No overlap detected' : diag.overlapWarnings[0],
+    },
+    {
+      id: 'adsense_oauth',
+      labelVi: 'Kết nối báo cáo AdSense Management API',
+      labelEn: 'AdSense Management API reporting',
+      status: diag.adsenseApiConnected ? 'ready' : 'warning',
+      detail: diag.adsenseApiConnected
+        ? 'Server OAuth env configured'
+        : 'Connect via Admin OAuth popup or configure server OAuth env vars to pull real AdSense revenue.',
+    },
+    {
+      id: 'route_exclusions',
+      labelVi: 'Loại trừ quảng cáo trên Admin/Auth/Policy/Error',
+      labelEn: 'Ad exclusions on Admin/Auth/Policy/Error',
+      status: 'ready',
+      detail: 'Strict guard blocks AdSense scripts & live ad requests on /admin, /cms, /policies, /404, /error and preview hosts.',
+    },
+  ];
+
+  const blockers = checks.filter((c) => c.status === 'blocked');
+  const warnings = checks.filter((c) => c.status === 'warning');
+
+  return {
+    overallStatus: blockers.length > 0 ? 'blocked' : warnings.length > 0 ? 'partial' : 'ready',
+    blockerCount: blockers.length,
+    warningCount: warnings.length,
+    checks,
+    revenueBuckets: {
+      directImpressions: rev.directAdvertising.totalImpressions,
+      directClicks: rev.directAdvertising.totalClicks,
+      estimatedAdSenseRevenueUsd: null as number | null,
+      contractedRevenueVnd: rev.directAdvertising.contractedRevenueVnd,
+      invoicedRevenueVnd: rev.directAdvertising.invoicedRevenueVnd,
+      collectedCashVnd: rev.directAdvertising.collectedRevenueVnd,
+    },
+    checkedAt: new Date().toISOString(),
+  };
+}
+
 export function resetMonetizationForTests() {
   configState = createInitialConfig();
   advertisers = [];

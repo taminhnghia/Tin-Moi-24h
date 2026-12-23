@@ -2,6 +2,24 @@
 
 All notable changes to VISTA24 are documented in this file.
 
+## [4.7.0] — 2026-12-23
+
+### Added
+- **Durable Persistence Status & Optional Redis REST Adapter (`server/vistaPersistence.ts`)**: Honest runtime mode reporting (`firestore_rest`, `redis_rest`, or `degraded_in_memory`) via `GET /api/vista/persistence/status`, plus optional Upstash Redis REST `SET NX EX` deduplication, counters, and bounded JSON cache.
+- **Original Content Studio (`server/vistaContentStudio.ts`, `src/components/ContentStudioView.tsx`, `/api/content-studio/*`)**: 10 content types, 8-stage workflow (`research` → `archived`), verified source/citation enforcement before publish, VI/EN fields, AI disclosure labels, correction notices, SEO preview, revision history, and `VISTA_ENABLE_AUTO_PUBLISH=false` safety gate.
+- **SEO Sitemap Index & Diagnostics**: `/sitemap.xml` now serves a `<sitemapindex>` linking `/sitemap-categories.xml`, `/sitemap-articles.xml`, and `/sitemap-original.xml`. Added `/bai-viet/:slug` SSR metadata (`Article`/`NewsArticle` + `BreadcrumbList` JSON-LD), `hreflang` alternates, configurable `VITE_GSC_VERIFICATION`, and Admin **SEO Diagnostics** (`/api/seo/diagnostics`).
+- **TCF v2.2 Consent Integration & Monetization Readiness**: Upgraded `src/lib/consent.ts` to listen to real `__tcfapi('addEventListener', 2, ...)` events (never treating mere `__tcfapi` presence as valid consent), added duplicate-banner suppression when Google Funding Choices is active, storage availability detection, and **Monetization Readiness** (`/api/monetization/readiness` + Diagnostics UI).
+- **Audience Growth, Newsletter V2 & Unified Analytics (`src/components/VistaAnalyticsDashboard.tsx`, `src/components/NewsletterPreferencesCard.tsx`)**: 5 newsletter editions, double opt-in state, suppression list (`/api/vista/newsletter/unsubscribe`), data erasure (`/api/vista/newsletter/deletion-request`), honest inactive email provider status, eventId deduplication, unique anonymous visitors, device breakdown, reading completion, date filters, comparison deltas, and formula-safe CSV export.
+- **Docs**: Added `docs/SEO_GUIDE.md`, `docs/AUDIENCE_GROWTH_GUIDE.md`, `docs/EDITORIAL_WORKFLOW.md`, `docs/DATA_ARCHITECTURE.md`.
+
+### Fixed
+- Cleared and `.unref()`'d `Promise.race` timeout handles in `server/vistaAiGateway.ts` and `server/apiApp.ts` so integration tests exit cleanly without hanging handles.
+- Added `@playwright/test` to `devDependencies`.
+
+### Changed
+- Bumped version to `4.7.0` (`package.json`, `src/lib/version.ts`, `server/vistaCore.ts`).
+- Extended `firebase-blueprint.json` and `firestore.rules` (ESLint clean, deployed) with `originalContent`, owner-isolated `readerPreferences`, and optional Newsletter V2 fields.
+
 ## [4.6.0] — 2026-12-23
 
 ### Added

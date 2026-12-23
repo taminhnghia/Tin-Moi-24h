@@ -175,6 +175,31 @@ function upsertCanonical(url: string) {
   link.setAttribute('href', url);
 }
 
+function upsertHreflang(hreflang: string, url: string) {
+  if (typeof document === 'undefined') return;
+  let link = document.head.querySelector(
+    `link[rel="alternate"][hreflang="${hreflang}"]`,
+  ) as HTMLLinkElement | null;
+  if (!link) {
+    link = document.createElement('link');
+    link.setAttribute('rel', 'alternate');
+    link.setAttribute('hreflang', hreflang);
+    document.head.appendChild(link);
+  }
+  link.setAttribute('href', url);
+}
+
+function applyConfiguredGscMeta() {
+  try {
+    const token = (
+      (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GSC_VERIFICATION || ''
+    ).trim();
+    if (token) upsertMeta('name', 'google-site-verification', token);
+  } catch {
+    // ignore outside Vite
+  }
+}
+
 function upsertJsonLd(payload: Record<string, unknown>) {
   if (typeof document === 'undefined') return;
   let script = document.getElementById(DYNAMIC_JSONLD_ID) as HTMLScriptElement | null;
@@ -213,6 +238,7 @@ export function applyDynamicSeo(params: {
   const { article, category, lang, searchQuery, visibleArticles } = params;
   const origin = getCanonicalOrigin();
   document.documentElement.lang = lang === 'en' ? 'en' : 'vi';
+  applyConfiguredGscMeta();
 
   // 1. Article Detail Page SEO + NewsArticle & BreadcrumbList Schema
   if (article) {
@@ -232,6 +258,10 @@ export function applyDynamicSeo(params: {
 
     document.title = pageTitle;
     upsertCanonical(canonicalUrl);
+    upsertHreflang('vi', canonicalUrl);
+    if (article.titleEn && article.titleEn.trim().length >= 8 && article.titleEn !== article.titleVi) {
+      upsertHreflang('en', `${canonicalUrl}?lang=en`);
+    }
     upsertMeta('name', 'description', summary || pageTitle);
     upsertMeta('property', 'og:type', 'article');
     upsertMeta('property', 'og:url', canonicalUrl);

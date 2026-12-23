@@ -55,6 +55,7 @@ import {
   getMonetizationAuditLog,
   getMonetizationConfig,
   getMonetizationDiagnostics,
+  getMonetizationReadiness,
   getPublicMonetizationPayload,
   getRevenueSummary,
   listAdvertisers,
@@ -72,12 +73,26 @@ import {
   normalizeAdSenseDateRange,
 } from './vistaAdSenseApi.js';
 import {
+  NEWSLETTER_EDITIONS,
   getAnalyticsSummary,
+  getNewsletterStats,
   listNewsletterSubscribers,
   recordAnalyticsEvent,
+  requestNewsletterDeletion,
   subscribeNewsletter,
+  unsubscribeNewsletter,
   type AnalyticsEventInput,
 } from './vistaAnalytics.js';
+import { getPersistenceStatus } from './vistaPersistence.js';
+import {
+  ORIGINAL_CONTENT_TYPES,
+  WORKFLOW_STAGES,
+  createOriginalContent,
+  deleteOriginalContent,
+  getOriginalContentByIdOrSlug,
+  listOriginalContent,
+  updateOriginalContent,
+} from './vistaContentStudio.js';
 
 // Lightweight zero-dependency Brotli / Gzip response compressor for JSON, XML, and text API payloads
 function createResponseCompressionMiddleware(): express.RequestHandler {
@@ -4250,7 +4265,10 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
             },
             store: false,
           }),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+          new Promise<null>((resolve) => {
+            const h = setTimeout(() => resolve(null), timeoutMs);
+            if (typeof h.unref === 'function') h.unref();
+          }),
         ]);
 
         const audio = interaction?.output_audio;
@@ -4489,7 +4507,10 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
             response_format: { type: 'text', mime_type: 'application/json' },
             store: false,
           }),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3800)),
+          new Promise<null>((resolve) => {
+            const h = setTimeout(() => resolve(null), 3800);
+            if (typeof h.unref === 'function') h.unref();
+          }),
         ]);
         const parsed = parseJsonSafe<Record<string, unknown>>(aiRes?.output_text);
         if (parsed && Array.isArray(parsed.dialogue) && parsed.dialogue.length >= 3) {
@@ -4884,8 +4905,88 @@ ${rssItems}
     }
   };
 
+  const handleSitemapIndexXml = (req: express.Request, res: express.Response) => {
+    const origin = resolveSiteOrigin(req);
+    const nowIso = new Date().toISOString();
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap>
+    <loc>${escapeXml(`${origin}/sitemap-categories.xml`)}</loc>
+    <lastmod>${nowIso}</lastmod>
+  </sitemap>
+  <sitemap>
+    <loc>${escapeXml(`${origin}/sitemap-articles.xml`)}</loc>
+    <lastmod>${nowIso}</lastmod>
+  </sitemap>
+  <sitemap>
+    <loc>${escapeXml(`${origin}/sitemap-original.xml`)}</loc>
+    <lastmod>${nowIso}</lastmod>
+  </sitemap>
+</sitemapindex>`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800');
+    return res.send(xml);
+  };
+
+  const handleSitemapCategoriesXml = (req: express.Request, res: express.Response) => {
+    const origin = resolveSiteOrigin(req);
+    const nowIso = new Date().toISOString();
+    const entries = SEO_CATEGORIES.map(
+      (cat) => `  <url>
+    <loc>${escapeXml(`${origin}/chuyen-muc/${cat}`)}</loc>
+    <lastmod>${nowIso}</lastmod>
+    <changefreq>hourly</changefreq>
+    <priority>0.85</priority>
+  </url>`,
+    ).join('\n');
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${escapeXml(`${origin}/`)}</loc>
+    <lastmod>${nowIso}</lastmod>
+    <changefreq>always</changefreq>
+    <priority>1.0</priority>
+  </url>
+${entries}
+</urlset>`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800');
+    return res.send(xml);
+  };
+
+  const handleSitemapOriginalXml = (req: express.Request, res: express.Response) => {
+    const origin = resolveSiteOrigin(req);
+    const published = listOriginalContent({ publishedOnly: true });
+    const entries = published
+      .map(
+        (item) => `  <url>
+    <loc>${escapeXml(`${origin}/bai-viet/${encodeURIComponent(item.slug)}`)}</loc>
+    <lastmod>${escapeXml(item.updatedAt)}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.90</priority>
+  </url>`,
+      )
+      .join('\n');
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${entries}
+</urlset>`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800');
+    return res.send(xml);
+  };
+
   router.get('/sitemap.xml', (req, res) => {
+    handleSitemapIndexXml(req, res);
+  });
+  router.get('/sitemap-categories.xml', (req, res) => {
+    handleSitemapCategoriesXml(req, res);
+  });
+  router.get('/sitemap-articles.xml', (req, res) => {
     void handleSitemapXml(req, res);
+  });
+  router.get('/sitemap-original.xml', (req, res) => {
+    handleSitemapOriginalXml(req, res);
   });
   router.get('/rss.xml', (req, res) => {
     void handleRssXml(req, res);
@@ -5498,55 +5599,274 @@ Trả về JSON thuần theo mẫu:
     return res.json(getMonetizationDiagnostics());
   });
 
+  router.get('/monetization/readiness', requireRole(['administrator', 'super_admin']), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getMonetizationReadiness());
+  });
+
+  router.get('/vista/persistence/status', (_req, res) => {
+    const status = getPersistenceStatus();
+    return res.json({
+      mode: status.mode,
+      durableAcrossInstances: status.durableAcrossInstances,
+      clientFirestoreDurable: status.clientFirestoreDurable,
+      degradedReason: status.degradedReason,
+      retentionPolicy: status.retentionPolicy,
+      deliveryProviderStatus: status.deliveryProvider.status,
+    });
+  });
+
   // First-party privacy-safe readership analytics (consent-gated on client, rate-limited on server)
   router.post('/vista/analytics/event', (req, res) => {
     const ip = getClientIpFromHeaders(req.headers);
     const rl = checkRateLimit(ip, 'write');
     if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded' });
     const body = (req.body || {}) as Partial<AnalyticsEventInput>;
-    if (body.type !== 'page_view' && body.type !== 'article_read' && body.type !== 'search') {
+    const allowed = new Set([
+      'page_view',
+      'article_read',
+      'reading_complete',
+      'search',
+      'newsletter_signup',
+    ]);
+    if (!body.type || !allowed.has(body.type)) {
       return res.status(400).json({ error: 'Invalid event type' });
     }
     const ok = recordAnalyticsEvent(body as AnalyticsEventInput);
-    return res.status(ok ? 202 : 400).json({ ok });
+    return res.status(202).json({ ok, deduplicated: !ok });
   });
 
-  router.get('/vista/analytics/summary', requireRole(['administrator', 'super_admin']), (_req, res) => {
+  router.get('/vista/analytics/summary', requireRole(['administrator', 'super_admin']), (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
-    return res.json(getAnalyticsSummary());
+    return res.json(getAnalyticsSummary(req.query.range));
   });
 
-  // Newsletter subscription intake with explicit consent check
+  // Newsletter V2: 5 editions, explicit consent, double opt-in state, unsubscribe & deletion
+  router.get('/vista/newsletter/editions', (_req, res) => {
+    return res.json({
+      editions: NEWSLETTER_EDITIONS,
+      deliveryProvider: getPersistenceStatus().deliveryProvider,
+    });
+  });
+
   router.post('/vista/newsletter', (req, res) => {
     const ip = getClientIpFromHeaders(req.headers);
     const rl = checkRateLimit(ip, 'write');
     if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded' });
-    const body = (req.body || {}) as { email?: string; lang?: 'vi' | 'en'; consentGiven?: boolean };
+    const body = (req.body || {}) as {
+      email?: string;
+      lang?: 'vi' | 'en';
+      consentGiven?: boolean;
+      editions?: unknown;
+      topics?: unknown;
+      source?: string;
+    };
     const result = subscribeNewsletter({
       email: String(body.email || ''),
       lang: body.lang === 'en' ? 'en' : 'vi',
       consentGiven: Boolean(body.consentGiven),
+      editions: body.editions,
+      topics: body.topics,
+      source: body.source,
     });
     if (!result.ok) return res.status(400).json({ error: result.error });
+    const persistence = getPersistenceStatus();
     return res.status(result.alreadySubscribed ? 200 : 201).json({
       ok: true,
       alreadySubscribed: Boolean(result.alreadySubscribed),
-      storageNote: 'per-instance server store (enable durable Firestore sync for multi-instance)',
+      status: result.record?.status || 'pending_confirmation',
+      deliveryProviderStatus: result.deliveryProviderStatus,
+      persistenceMode: persistence.mode,
+      storageNote: persistence.degradedReason || 'Durable backend active.',
     });
+  });
+
+  router.post('/vista/newsletter/unsubscribe', (req, res) => {
+    const ip = getClientIpFromHeaders(req.headers);
+    const rl = checkRateLimit(ip, 'write');
+    if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded' });
+    const result = unsubscribeNewsletter({
+      email: String(req.body?.email || ''),
+      suppress: Boolean(req.body?.suppress),
+    });
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.json(result);
+  });
+
+  router.post('/vista/newsletter/deletion-request', (req, res) => {
+    const ip = getClientIpFromHeaders(req.headers);
+    const rl = checkRateLimit(ip, 'write');
+    if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded' });
+    const result = requestNewsletterDeletion(
+      String(req.body?.email || ''),
+      String(req.body?.note || ''),
+    );
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.status(202).json(result);
   });
 
   router.get('/vista/newsletter', requireRole(['administrator', 'super_admin']), (_req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
-    return res.json({ subscribers: listNewsletterSubscribers() });
+    return res.json({
+      subscribers: listNewsletterSubscribers(),
+      stats: getNewsletterStats(),
+      persistence: getPersistenceStatus(),
+    });
   });
 
-  // SEO metadata snapshot endpoint for SSR/prerender audits
+  // Original Content Studio & Editorial Workflow routes
+  router.get('/content-studio/meta', (_req, res) => {
+    return res.json({
+      contentTypes: ORIGINAL_CONTENT_TYPES,
+      stages: WORKFLOW_STAGES,
+      autoPublishEnabled: getVistaFeatureFlags().autoPublishEnabled,
+    });
+  });
+
+  router.get('/content-studio', optionalAuth, (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const isStaff =
+      user &&
+      ['contributor', 'editor', 'administrator', 'super_admin'].includes(user.role);
+    const publishedOnly = !isStaff || req.query.publishedOnly === 'true';
+    return res.json({
+      items: listOriginalContent({
+        publishedOnly,
+        stage: typeof req.query.stage === 'string' ? req.query.stage : undefined,
+        contentType: typeof req.query.contentType === 'string' ? req.query.contentType : undefined,
+      }),
+      autoPublishEnabled: getVistaFeatureFlags().autoPublishEnabled,
+    });
+  });
+
+  router.get('/content-studio/:idOrSlug', optionalAuth, (req, res) => {
+    const item = getOriginalContentByIdOrSlug(String(req.params.idOrSlug || ''));
+    if (!item) return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+    const user = getAuthenticatedUser(req);
+    const isStaff =
+      user &&
+      ['contributor', 'editor', 'administrator', 'super_admin'].includes(user.role);
+    if (item.stage !== 'published' && !isStaff) {
+      return res.status(404).json({ error: 'Bài viết chưa xuất bản.' });
+    }
+    return res.json({ item });
+  });
+
+  router.post(
+    '/content-studio',
+    requireRole(['contributor', 'editor', 'administrator', 'super_admin']),
+    (req, res) => {
+      const user = getAuthenticatedUser(req);
+      const result = createOriginalContent(req.body || {}, {
+        uid: user?.uid || 'staff',
+        name: user?.name || user?.email || 'Biên tập viên',
+      });
+      if (!result.ok) return res.status(400).json({ error: result.error });
+      appendServerAuditLog({
+        event: 'content_studio.create',
+        outcome: 'allowed',
+        actorUid: user?.uid || null,
+        actorRole: user?.role || 'contributor',
+        route: '/api/content-studio',
+        method: 'POST',
+        ip: getClientIpFromHeaders(req.headers),
+        detail: `Created ${result.item?.contentType}: ${result.item?.titleVi.slice(0, 80)}`,
+      });
+      return res.status(201).json({ ok: true, item: result.item });
+    },
+  );
+
+  router.put(
+    '/content-studio/:id',
+    requireRole(['contributor', 'editor', 'administrator', 'super_admin']),
+    (req, res) => {
+      const user = getAuthenticatedUser(req);
+      const result = updateOriginalContent(String(req.params.id || ''), req.body || {}, {
+        uid: user?.uid || 'staff',
+        name: user?.name || user?.email || 'Biên tập viên',
+        role: user?.role || 'contributor',
+      });
+      if (!result.ok) return res.status(400).json({ error: result.error });
+      return res.json({ ok: true, item: result.item });
+    },
+  );
+
+  router.delete(
+    '/content-studio/:id',
+    requireRole(['editor', 'administrator', 'super_admin']),
+    (req, res) => {
+      const ok = deleteOriginalContent(String(req.params.id || ''));
+      return res.status(ok ? 200 : 404).json({ ok });
+    },
+  );
+
+  // SEO metadata snapshot endpoint & Admin SEO Diagnostics
   router.get('/seo/meta', async (req, res) => {
     const rawPath = String(req.query.path || '/').trim();
     const origin = resolveSiteOrigin(req);
     const meta = await resolveSsrMeta(rawPath, origin);
     res.setHeader('Cache-Control', buildSwrCacheHeader(120, 300));
     return res.status(meta.httpStatus).json(meta);
+  });
+
+  router.get('/seo/diagnostics', requireRole(['editor', 'administrator', 'super_admin']), async (req, res) => {
+    const origin = resolveSiteOrigin(req);
+    const live = await fetchLiveVietnameseFeeds();
+    const articles = (live.articles || []).slice(0, 120);
+    const originals = listOriginalContent();
+
+    const titleMap = new Map<string, number>();
+    const duplicateTitles: string[] = [];
+    const missingMetadata: { id: string; title: string; issue: string }[] = [];
+    const thinContent: { id: string; title: string; wordCount: number }[] = [];
+
+    for (const a of articles) {
+      const normTitle = String(a.titleVi || '').trim().toLowerCase();
+      if (normTitle) {
+        const nextCount = (titleMap.get(normTitle) || 0) + 1;
+        titleMap.set(normTitle, nextCount);
+        if (nextCount === 2) duplicateTitles.push(a.titleVi.slice(0, 100));
+      }
+      if (!a.summaryVi || a.summaryVi.trim().length < 25) {
+        missingMetadata.push({ id: a.id, title: a.titleVi.slice(0, 80), issue: 'Missing or short meta description (<25 chars)' });
+      }
+      if (!a.imageUrl || !/^https?:\/\//i.test(a.imageUrl)) {
+        missingMetadata.push({ id: a.id, title: a.titleVi.slice(0, 80), issue: 'Missing OpenGraph image URL' });
+      }
+      const words = `${a.summaryVi || ''} ${a.contentVi || ''}`.trim().split(/\s+/).filter(Boolean).length;
+      if (words < 25) {
+        thinContent.push({ id: a.id, title: a.titleVi.slice(0, 80), wordCount: words });
+      }
+    }
+
+    for (const o of originals) {
+      if (!o.seoDescription || o.seoDescription.length < 30) {
+        missingMetadata.push({ id: o.id, title: o.titleVi.slice(0, 80), issue: 'Original piece missing SEO description' });
+      }
+      const words = `${o.summaryVi} ${o.bodyVi}`.trim().split(/\s+/).filter(Boolean).length;
+      if (o.stage === 'published' && words < 120) {
+        thinContent.push({ id: o.id, title: o.titleVi.slice(0, 80), wordCount: words });
+      }
+    }
+
+    return res.json({
+      checkedAt: new Date().toISOString(),
+      origin,
+      gscVerificationConfigured: Boolean(String(process.env.VITE_GSC_VERIFICATION || process.env.GSC_VERIFICATION || '').trim()),
+      sitemapIndexUrl: `${origin}/sitemap.xml`,
+      subSitemaps: [
+        `${origin}/sitemap-categories.xml`,
+        `${origin}/sitemap-articles.xml`,
+        `${origin}/sitemap-original.xml`,
+      ],
+      robotsUrl: `${origin}/robots.txt`,
+      rssUrl: `${origin}/rss.xml`,
+      totalArticlesScanned: articles.length,
+      totalOriginalScanned: originals.length,
+      duplicateTitles: duplicateTitles.slice(0, 20),
+      missingMetadata: missingMetadata.slice(0, 30),
+      thinContent: thinContent.slice(0, 30),
+    });
   });
 
   // Google AdSense Management API v2 live report proxy (Admin-only, never logs OAuth tokens)
@@ -5578,7 +5898,16 @@ Trả về JSON thuần theo mẫu:
   });
 
   app.get('/sitemap.xml', (req, res) => {
+    handleSitemapIndexXml(req, res);
+  });
+  app.get('/sitemap-categories.xml', (req, res) => {
+    handleSitemapCategoriesXml(req, res);
+  });
+  app.get('/sitemap-articles.xml', (req, res) => {
     void handleSitemapXml(req, res);
+  });
+  app.get('/sitemap-original.xml', (req, res) => {
+    handleSitemapOriginalXml(req, res);
   });
   app.get('/rss.xml', (req, res) => {
     void handleRssXml(req, res);
@@ -5720,6 +6049,59 @@ export async function resolveSsrMeta(rawPathname: string, origin = 'https://vist
       httpStatus: 404,
       title: 'Không tìm thấy bài viết — VISTA24',
       canonicalUrl: `${origin}/`,
+    };
+  }
+
+  if (cleanPath.startsWith('/bai-viet/')) {
+    const slug = decodeURIComponent(cleanPath.slice('/bai-viet/'.length).split('/')[0] || '');
+    const original = getOriginalContentByIdOrSlug(slug);
+    if (!original || original.stage !== 'published') {
+      return {
+        ...defaultMeta,
+        httpStatus: 404,
+        title: 'Không tìm thấy bài phân tích — VISTA24',
+        canonicalUrl: `${origin}/`,
+      };
+    }
+    const canonical = `${origin}/bai-viet/${encodeURIComponent(original.slug)}`;
+    const imageUrl = original.ogImageUrl || defaultMeta.imageUrl;
+    return {
+      httpStatus: 200,
+      title: `${(original.seoTitle || original.titleVi).slice(0, 62)} — VISTA24`,
+      description: (original.seoDescription || original.summaryVi || original.titleVi).slice(0, 160),
+      canonicalUrl: canonical,
+      ogType: 'article',
+      imageUrl,
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@graph': [
+          {
+            '@type': original.originKind === 'original' ? 'Article' : 'NewsArticle',
+            mainEntityOfPage: { '@type': 'WebPage', '@id': canonical },
+            headline: original.titleVi.slice(0, 110),
+            description: (original.summaryVi || original.titleVi).slice(0, 160),
+            image: [imageUrl],
+            datePublished: original.publishedAt || original.createdAt,
+            dateModified: original.updatedAt,
+            author: { '@type': 'Person', name: original.authorName },
+            publisher: {
+              '@type': 'Organization',
+              name: 'VISTA24',
+              url: `${origin}/`,
+              logo: { '@type': 'ImageObject', url: `${origin}/logo-512.png`, width: 512, height: 512 },
+            },
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: `${origin}/` },
+              { '@type': 'ListItem', position: 2, name: original.category, item: `${origin}/chuyen-muc/${encodeURIComponent(original.category)}` },
+              { '@type': 'ListItem', position: 3, name: original.titleVi.slice(0, 80), item: canonical },
+            ],
+          },
+        ],
+      },
+      noscriptHtml: `<article><h1>${escapeHtmlAttr(original.titleVi)}</h1><p>${escapeHtmlAttr(original.summaryVi)}</p></article>`,
     };
   }
 

@@ -21,6 +21,7 @@ import {
 import type { Lang, NewsArticle } from '../types';
 import { loadWorkspaceState } from '../lib/vistaPlatform';
 import type { PulseSnapshotClient } from '../lib/vistaEntities';
+import { NewsletterPreferencesCard } from './NewsletterPreferencesCard';
 
 interface VistaMyDayViewProps {
   articles: NewsArticle[];
@@ -648,6 +649,7 @@ export const VistaMyDayView: React.FC<VistaMyDayViewProps> = ({
         {/* Customizable Right Rail */}
         <aside className="lg:col-span-4 space-y-6">
           {layout.order.map((secId) => renderSection(secId))}
+          <NewsletterPreferencesCard lang={lang} />
           <p className="text-[11px] text-stone-500 dark:text-stone-400 border-t border-stone-200 dark:border-stone-800 pt-3 leading-relaxed">
             {lang === 'en'
               ? 'Availability note: Scheduled push alerts require a verified background push server. Briefings refresh on demand while VISTA24 is open.'

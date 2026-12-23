@@ -915,13 +915,63 @@ service cloud.firestore {
 
     function isValidNewsletterSubscriber(data) {
       return data.keys().hasAll(['email', 'lang', 'consentGiven', 'source', 'subscribedAt']) &&
-        data.keys().hasOnly(['email', 'lang', 'consentGiven', 'source', 'subscribedAt']) &&
+        data.keys().hasOnly(['email', 'lang', 'consentGiven', 'source', 'editions', 'status', 'subscribedAt']) &&
         data.email is string && data.email.size() >= 5 && data.email.size() <= 254 &&
         data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
         data.lang is string && data.lang in ['vi', 'en'] &&
         data.consentGiven == true &&
         data.source is string && data.source.size() >= 1 && data.source.size() <= 40 &&
+        (!('editions' in data) || (
+          data.editions is list && data.editions.size() <= 5 &&
+          (data.editions.size() == 0 || data.editions[0] is string)
+        )) &&
+        (!('status' in data) || (
+          data.status is string && data.status in ['pending_confirmation', 'confirmed', 'unsubscribed', 'suppressed']
+        )) &&
         data.subscribedAt is timestamp;
+    }
+
+    function isValidOriginalContent(data, contentId) {
+      return data.keys().hasAll([
+          'id', 'slug', 'contentType', 'originKind', 'stage', 'titleVi',
+          'category', 'authorId', 'authorName', 'aiAssisted', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'slug', 'contentType', 'originKind', 'stage', 'titleVi', 'titleEn',
+          'summaryVi', 'summaryEn', 'bodyVi', 'bodyEn', 'category', 'authorId',
+          'authorName', 'aiAssisted', 'correctionNotice', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == contentId &&
+        data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 100 &&
+        data.contentType is string && data.contentType.size() >= 2 && data.contentType.size() <= 40 &&
+        data.originKind is string && data.originKind in ['original', 'aggregated_synthesis', 'sponsored'] &&
+        data.stage is string && data.stage in ['research', 'draft', 'fact_check', 'editorial_review', 'approved', 'scheduled', 'published', 'archived'] &&
+        data.titleVi is string && data.titleVi.size() >= 4 && data.titleVi.size() <= 220 &&
+        (!('titleEn' in data) || (data.titleEn is string && data.titleEn.size() <= 220)) &&
+        (!('summaryVi' in data) || (data.summaryVi is string && data.summaryVi.size() <= 600)) &&
+        (!('summaryEn' in data) || (data.summaryEn is string && data.summaryEn.size() <= 600)) &&
+        (!('bodyVi' in data) || (data.bodyVi is string && data.bodyVi.size() <= 40000)) &&
+        (!('bodyEn' in data) || (data.bodyEn is string && data.bodyEn.size() <= 40000)) &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 40 &&
+        isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.aiAssisted is bool &&
+        (!('correctionNotice' in data) || (data.correctionNotice is string && data.correctionNotice.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReaderPreferences(data, userId) {
+      return data.keys().hasAll(['userId', 'topics', 'companies', 'industries', 'alertFrequency', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'topics', 'companies', 'industries', 'alertFrequency', 'quietHoursStart', 'quietHoursEnd', 'updatedAt']) &&
+        isValidId(data.userId) && data.userId == userId &&
+        data.topics is list && data.topics.size() <= 20 && (data.topics.size() == 0 || data.topics[0] is string) &&
+        data.companies is list && data.companies.size() <= 20 && (data.companies.size() == 0 || data.companies[0] is string) &&
+        data.industries is list && data.industries.size() <= 20 && (data.industries.size() == 0 || data.industries[0] is string) &&
+        data.alertFrequency is string && data.alertFrequency in ['instant', 'digest_twice_daily', 'daily', 'weekly', 'off'] &&
+        (!('quietHoursStart' in data) || (data.quietHoursStart is string && data.quietHoursStart.size() <= 8)) &&
+        (!('quietHoursEnd' in data) || (data.quietHoursEnd is string && data.quietHoursEnd.size() <= 8)) &&
+        data.updatedAt is timestamp;
     }
 
     // Direct advertising contracts & invoices (admin only — contains financial & client data)
@@ -954,8 +1004,71 @@ service cloud.firestore {
       allow create: if isValidId(subscriberId) &&
         isValidNewsletterSubscriber(incoming()) &&
         incoming().subscribedAt == request.time;
-      allow update: if false;
+      allow update: if isValidId(subscriberId) &&
+        isAdmin() &&
+        isValidNewsletterSubscriber(incoming()) &&
+        incoming().subscribedAt == existing().subscribedAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'editions']);
       allow delete: if isValidId(subscriberId) && isAdmin();
+    }
+
+    // Original Content Studio (public read only when published; role-gated writes)
+    match /originalContent/{contentId} {
+      allow get: if isValidId(contentId) && (
+        (resource != null && existing().stage == 'published') ||
+        isEditor() ||
+        (resource != null && isVerified() && existing().authorId == request.auth.uid)
+      );
+      allow list: if existing().stage == 'published' || isEditor();
+      allow create: if isValidId(contentId) &&
+        isContributor() &&
+        isValidOriginalContent(incoming(), contentId) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isEditor() ||
+          incoming().stage in ['research', 'draft', 'fact_check', 'editorial_review']
+        );
+      allow update: if isValidId(contentId) &&
+        isContributor() &&
+        isValidOriginalContent(incoming(), contentId) &&
+        incoming().id == existing().id &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isEditor() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'slug', 'contentType', 'originKind', 'stage', 'titleVi', 'titleEn',
+            'summaryVi', 'summaryEn', 'bodyVi', 'bodyEn', 'category',
+            'authorName', 'aiAssisted', 'correctionNotice', 'updatedAt'
+          ])) ||
+          (existing().authorId == request.auth.uid &&
+            incoming().stage in ['research', 'draft', 'fact_check', 'editorial_review'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'slug', 'contentType', 'titleVi', 'titleEn', 'summaryVi', 'summaryEn',
+              'bodyVi', 'bodyEn', 'category', 'aiAssisted', 'stage', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(contentId) && isEditor();
+    }
+
+    // Reader personalization & notification preferences (strictly owner-isolated)
+    match /readerPreferences/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidReaderPreferences(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidReaderPreferences(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'topics', 'companies', 'industries', 'alertFrequency',
+          'quietHoursStart', 'quietHoursEnd', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
     }
 
     // Monetization audit logs (append-only for admins)

@@ -1,6 +1,8 @@
 import { getConsentSnapshot, readAnalyticsConsent } from './consent';
 
 const VISITOR_FLAG_KEY = 'tm24_visitor_seen_v1';
+const VISITOR_ID_KEY = 'tm24_anon_vid_v1';
+const SESSION_ID_KEY = 'tm24_anon_sid_v1';
 const GA4_LOADED_ATTR = 'data-vista24-ga4';
 
 function getGa4MeasurementId(): string {
@@ -15,6 +17,31 @@ function getGa4MeasurementId(): string {
 
 export function isGa4Configured(): boolean {
   return Boolean(getGa4MeasurementId());
+}
+
+function getOrCreateAnonId(storage: Storage | null, key: string): string {
+  if (!storage) return '';
+  try {
+    const existing = storage.getItem(key);
+    if (existing && existing.length >= 8) return existing;
+    const next = `id_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    storage.setItem(key, next);
+    return next;
+  } catch {
+    return '';
+  }
+}
+
+function makeEventId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function detectDeviceCategory(): 'desktop' | 'mobile' | 'tablet' {
+  if (typeof window === 'undefined') return 'desktop';
+  const w = window.innerWidth;
+  if (w < 640) return 'mobile';
+  if (w < 1024) return 'tablet';
+  return 'desktop';
 }
 
 /**
@@ -90,19 +117,24 @@ function detectChannel(): 'direct' | 'search' | 'social' | 'referral' {
 }
 
 function sendFirstPartyEvent(payload: {
-  type: 'page_view' | 'article_read' | 'search';
+  type: 'page_view' | 'article_read' | 'reading_complete' | 'search' | 'newsletter_signup';
   path?: string;
   articleId?: string;
   title?: string;
   category?: string;
   query?: string;
   engagementSec?: number;
+  completionPct?: number;
 }): void {
   if (typeof window === 'undefined') return;
   if (!readAnalyticsConsent()) return;
 
   const body = JSON.stringify({
     ...payload,
+    eventId: makeEventId(payload.type),
+    visitorHash: getOrCreateAnonId(window.localStorage, VISITOR_ID_KEY),
+    sessionId: getOrCreateAnonId(window.sessionStorage, SESSION_ID_KEY),
+    device: detectDeviceCategory(),
     channel: detectChannel(),
     returning: detectReturningVisitor(),
   });
@@ -156,6 +188,20 @@ export function trackArticleRead(params: {
     category: params.category.slice(0, 40),
     engagementSec: Math.max(0, Math.min(3600, Math.round(params.engagementSec || 0))),
   });
+}
+
+export function trackReadingComplete(articleId: string, completionPct = 100): void {
+  if (!readAnalyticsConsent()) return;
+  sendFirstPartyEvent({
+    type: 'reading_complete',
+    articleId: articleId.slice(0, 100),
+    completionPct: Math.max(0, Math.min(100, Math.round(completionPct))),
+  });
+}
+
+export function trackNewsletterSignup(): void {
+  if (!readAnalyticsConsent()) return;
+  sendFirstPartyEvent({ type: 'newsletter_signup' });
 }
 
 export function trackSearchQuery(query: string): void {

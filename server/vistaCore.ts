@@ -16,7 +16,7 @@
 
 import { getAuthRuntimeStatus } from './vistaAuth.js';
 
-export const VISTA_VERSION = '4.6.0';
+export const VISTA_VERSION = '4.7.0';
 export const VISTA_BRAND = 'VISTA24';
 export const VISTA_DEFAULT_SITE_URL = 'https://vista24.asia';
 
