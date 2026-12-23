@@ -23,11 +23,12 @@ import {
 import { evaluateArticleQuality, evaluateSeoDraft } from '../src/lib/editorialQuality.js';
 import { getImageDedupeStem, toVietnameseSeoSlug } from '../src/lib/seo.js';
 import { VISTA_MODULES } from '../src/lib/vistaPlatform.js';
+import { hasAdConsent, isAllowedCertifiedCmpUrl, isSafeExternalUrl as isSafeMonetizationUrl } from '../src/lib/monetization.js';
 import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
   assert.equal(VISTA_BRAND, 'VISTA24');
-  assert.equal(VISTA_VERSION, '4.5.0');
+  assert.equal(VISTA_VERSION, '4.6.0');
   assert.equal(VISTA_MODULES.length, 9);
 });
 
@@ -210,3 +211,26 @@ test('Editorial quality & SEO scoring evaluate complete drafts accurately', () =
   });
   assert.ok(seo.score >= 50);
 });
+
+test('Consent gating blocks unset/rejected and allows explicit ad consent only', () => {
+  assert.equal(hasAdConsent('unset'), false);
+  assert.equal(hasAdConsent('rejected'), false);
+  assert.equal(hasAdConsent('non_personalized'), true);
+  assert.equal(hasAdConsent('all'), true);
+});
+
+test('Monetization URL & certified CMP validators block unsafe schemes and unapproved hosts', () => {
+  assert.equal(isSafeMonetizationUrl('https://vista24.asia/promo'), true);
+  assert.equal(isSafeMonetizationUrl('http://example.com'), true);
+  assert.equal(isSafeMonetizationUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeMonetizationUrl('data:text/html,hi'), false);
+  assert.equal(isSafeMonetizationUrl(''), false);
+
+  assert.equal(
+    isAllowedCertifiedCmpUrl('https://fundingchoicesmessages.google.com/i/pub-3643806559525282?ers=1'),
+    true,
+  );
+  assert.equal(isAllowedCertifiedCmpUrl('https://evil.example.com/cmp.js'), false);
+  assert.equal(isAllowedCertifiedCmpUrl('http://fundingchoicesmessages.google.com/i/pub-1'), false);
+});
+

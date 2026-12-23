@@ -65,6 +65,7 @@ before(async () => {
 
 after(async () => {
   setCustomTokenVerifierForTests(null);
+  if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
@@ -84,7 +85,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(h.status, 200);
     const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
     assert.equal(hj.brand, 'VISTA24');
-    assert.equal(hj.version, '4.5.0');
+    assert.equal(hj.version, '4.6.0');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
 
     const st = await fetch(`${baseUrl}/api/vista/status`);
@@ -93,7 +94,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
       version: string;
       integrations: Record<string, string>;
     };
-    assert.equal(stJson.version, '4.5.0');
+    assert.equal(stJson.version, '4.6.0');
     assert.equal(stJson.integrations.billing, 'DISABLED');
     assert.equal(stJson.integrations.autoPublish, 'DISABLED');
     assert.equal(stJson.integrations.backgroundPush, 'DISABLED');
@@ -472,16 +473,39 @@ describe('VISTA24 Monetization & Google AdSense V1.0', () => {
     const campJson = (await campRes.json()) as { campaign: { id: string } };
     const cid = campJson.campaign.id;
 
+    const browserUa =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+    const botImp = await fetch(`${baseUrl}/api/monetization/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'curl/8.0.0' },
+      body: JSON.stringify({ campaignId: cid, event: 'impression', viewable: true }),
+    });
+    const botJson = (await botImp.json()) as { ok: boolean; status: string };
+    assert.equal(botJson.ok, false);
+    assert.equal(botJson.status, 'filtered_bot');
+
     const impRes = await fetch(`${baseUrl}/api/monetization/track`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ campaignId: cid, event: 'impression' }),
+      headers: { 'Content-Type': 'application/json', 'User-Agent': browserUa },
+      body: JSON.stringify({ campaignId: cid, event: 'impression', viewable: true }),
     });
     assert.equal(impRes.status, 200);
+    const impJson = (await impRes.json()) as { ok: boolean; status: string };
+    assert.equal(impJson.ok, true);
+
+    // Duplicate impression from same client within dedup window must not double-count
+    const dupImp = await fetch(`${baseUrl}/api/monetization/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': browserUa },
+      body: JSON.stringify({ campaignId: cid, event: 'impression', viewable: true }),
+    });
+    const dupJson = (await dupImp.json()) as { ok: boolean; status: string };
+    assert.equal(dupJson.status, 'deduplicated');
 
     const clkRes = await fetch(`${baseUrl}/api/monetization/track`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'User-Agent': browserUa },
       body: JSON.stringify({ campaignId: cid, event: 'click' }),
     });
     assert.equal(clkRes.status, 200);
@@ -515,6 +539,123 @@ describe('VISTA24 Monetization & Google AdSense V1.0', () => {
     assert.equal(json.status, 'not_connected');
     assert.equal(json.metrics, null);
   });
+
+  it('supports contracts ledger RBAC and separates contracted/invoiced/collected revenue', async () => {
+    const headers = { Authorization: 'Bearer valid-admin', 'Content-Type': 'application/json' };
+    const noAuth = await fetch(`${baseUrl}/api/monetization/contracts`);
+    assert.equal(noAuth.status, 401);
+
+    const createdResp = await fetch(`${baseUrl}/api/monetization/contracts`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        contractNumber: 'HD-2026-TEST',
+        title: 'Homepage Sponsor Q4',
+        advertiserName: 'Acme VN',
+        status: 'signed',
+        invoiceStatus: 'partially_paid',
+        contractedAmountVnd: 10000000,
+        invoicedAmountVnd: 6000000,
+        collectedAmountVnd: 3000000,
+      }),
+    });
+    assert.equal(createdResp.status, 201);
+    const { contract } = (await createdResp.json()) as { contract: { id: string } };
+
+    const revResp = await fetch(`${baseUrl}/api/monetization/revenue`, { headers });
+    const revJson = (await revResp.json()) as {
+      directAdvertising: {
+        contractedRevenueVnd: number;
+        invoicedRevenueVnd: number;
+        collectedRevenueVnd: number;
+      };
+    };
+    assert.equal(revJson.directAdvertising.contractedRevenueVnd, 10000000);
+    assert.equal(revJson.directAdvertising.invoicedRevenueVnd, 6000000);
+    assert.equal(revJson.directAdvertising.collectedRevenueVnd, 3000000);
+
+    await fetch(`${baseUrl}/api/monetization/contracts/${contract.id}`, { method: 'DELETE', headers });
+  });
 });
 
+describe('VISTA24 V4.6 Analytics, Newsletter & SSR SEO', () => {
+  it('validates explicit consent on newsletter and protects subscriber list with admin RBAC', async () => {
+    const badConsent = await fetch(`${baseUrl}/api/vista/newsletter`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'reader@example.com', consentGiven: false, lang: 'vi' }),
+    });
+    assert.equal(badConsent.status, 400);
 
+    const okSub = await fetch(`${baseUrl}/api/vista/newsletter`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'reader@example.com', consentGiven: true, lang: 'vi' }),
+    });
+    assert.equal(okSub.status, 201);
+
+    const listNoAuth = await fetch(`${baseUrl}/api/vista/newsletter`);
+    assert.equal(listNoAuth.status, 401);
+
+    const listUser = await fetch(`${baseUrl}/api/vista/newsletter`, {
+      headers: { Authorization: 'Bearer valid-user' },
+    });
+    assert.equal(listUser.status, 403);
+
+    const listAdmin = await fetch(`${baseUrl}/api/vista/newsletter`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(listAdmin.status, 200);
+  });
+
+  it('records first-party analytics events and restricts summary to admins', async () => {
+    const ev = await fetch(`${baseUrl}/api/vista/analytics/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'page_view',
+        path: '/chuyen-muc/cong-nghe',
+        category: 'cong-nghe',
+        channel: 'direct',
+        returning: true,
+        engagementSec: 45,
+      }),
+    });
+    assert.equal(ev.status, 202);
+
+    const denied = await fetch(`${baseUrl}/api/vista/analytics/summary`, {
+      headers: { Authorization: 'Bearer valid-user' },
+    });
+    assert.equal(denied.status, 403);
+
+    const sumRes = await fetch(`${baseUrl}/api/vista/analytics/summary`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(sumRes.status, 200);
+    const sumJson = (await sumRes.json()) as { pageViews: number; returningVisits: number };
+    assert.ok(sumJson.pageViews >= 1);
+    assert.ok(sumJson.returningVisits >= 1);
+  });
+
+  it('fixes sitemap categories and returns 404 metadata status for invalid routes', async () => {
+    const sm = await fetch(`${baseUrl}/sitemap.xml`);
+    assert.equal(sm.status, 200);
+    const xml = await sm.text();
+    assert.ok(xml.includes('/chuyen-muc/phap-luat'));
+    assert.equal(xml.includes('/chuyen-muc/doi-song'), false);
+
+    const homeMeta = await fetch(`${baseUrl}/api/seo/meta?path=/`);
+    assert.equal(homeMeta.status, 200);
+    const homeJson = (await homeMeta.json()) as { httpStatus: number; canonicalUrl: string };
+    assert.equal(homeJson.httpStatus, 200);
+    assert.ok(homeJson.canonicalUrl.startsWith('https://vista24.asia'));
+
+    const missingCat = await fetch(`${baseUrl}/api/seo/meta?path=/chuyen-muc/khong-ton-tai`);
+    const missingCatJson = (await missingCat.json()) as { httpStatus: number };
+    assert.equal(missingCatJson.httpStatus, 404);
+
+    const missingArt = await fetch(`${baseUrl}/api/seo/meta?path=/tin/bai-viet-khong-ton-tai-xyz`);
+    const missingArtJson = (await missingArt.json()) as { httpStatus: number };
+    assert.equal(missingArtJson.httpStatus, 404);
+  });
+});

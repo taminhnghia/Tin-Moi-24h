@@ -172,24 +172,7 @@
       })();
     </script>
     <meta name="google-adsense-account" content="ca-pub-3643806559525282" />
-    <script>
-      (function () {
-        try {
-          var host = (window.location.hostname || '').toLowerCase();
-          var path = (window.location.pathname || '/').toLowerCase();
-          var isProdHost = host === 'vista24.asia' || host === 'www.vista24.asia';
-          var isExcluded = path.indexOf('/admin') === 0 || path.indexOf('/cms') === 0 || path.indexOf('/error') === 0;
-          if (!isProdHost || isExcluded) return;
-          if (document.querySelector('script[data-vista24-adsense="true"], script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]')) return;
-          var s = document.createElement('script');
-          s.async = true;
-          s.crossOrigin = 'anonymous';
-          s.setAttribute('data-vista24-adsense', 'true');
-          s.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3643806559525282';
-          document.head.appendChild(s);
-        } catch (e) {}
-      })();
-    </script>
+    <!-- AdSense runtime script is strictly loaded after explicit consent via src/lib/monetization.ts (never unconditionally in <head>). -->
   </head>
   <body class="bg-[#F8F6F2] text-[#141210] dark:bg-[#0C0B0A] dark:text-[#F4F2ED] antialiased selection:bg-[#B91C1C] selection:text-white">
     <div id="root"></div>

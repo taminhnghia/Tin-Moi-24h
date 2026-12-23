@@ -3,6 +3,8 @@ import {
   DEFAULT_PUBLISHER_ID,
   GOOGLE_ADSENSE_CERT_ID,
   detectAutoAdsOverlap,
+  isAllowedCertifiedCmpUrl,
+  isSafeExternalUrl,
   isValidPublisherId,
   isWithinSchedule,
   toAdsTxtPublisherNumber,
@@ -10,6 +12,7 @@ import {
   type AdPlacementId,
   type AdsTxtPartner,
   type DirectAdCampaign,
+  type DirectAdContract,
   type DirectAdvertiser,
   type MonetizationAuditEntry,
   type MonetizationConfig,
@@ -48,9 +51,22 @@ function createInitialConfig(): MonetizationConfig {
 let configState: MonetizationConfig = createInitialConfig();
 let advertisers: DirectAdvertiser[] = [];
 let campaigns: DirectAdCampaign[] = [];
+let contracts: DirectAdContract[] = [];
 let auditLog: MonetizationAuditEntry[] = [];
+const recentTrackEvents = new Map<string, number>();
 
 const MAX_AUDIT = 200;
+const MAX_TRACK_KEYS = 5000;
+const IMPRESSION_DEDUP_MS = 30 * 60 * 1000;
+const CLICK_DEDUP_MS = 5 * 60 * 1000;
+const BOT_UA_RE =
+  /\b(bot|crawl|spider|slurp|mediapartners|facebookexternalhit|bingpreview|lighthouse|headlesschrome|puppeteer|playwright|curl|wget|python-requests|go-http-client|axios|node-fetch|postman|uptime|monitor)\b/i;
+
+export function isBotUserAgent(userAgent?: string | null): boolean {
+  const ua = String(userAgent || '').trim();
+  if (!ua || ua.length < 12) return true;
+  return BOT_UA_RE.test(ua);
+}
 
 function recordAudit(actor: string, action: string, detail: string) {
   auditLog.unshift({
@@ -120,6 +136,17 @@ export function updateMonetizationSettings(
         .filter((pt) => pt.domain && pt.publisherId && !/[\r\n,]/.test(pt.domain) && !/[\r\n,]/.test(pt.publisherId))
     : configState.adsTxtPartners;
 
+  const nextCmpScriptUrl =
+    patch.cmpScriptUrl !== undefined
+      ? String(patch.cmpScriptUrl || '').trim()
+      : configState.cmpScriptUrl || '';
+  if (nextCmpScriptUrl && !isAllowedCertifiedCmpUrl(nextCmpScriptUrl)) {
+    return {
+      ok: false,
+      error: 'Certified CMP script URL must use https://fundingchoicesmessages.google.com/.',
+    };
+  }
+
   configState = {
     ...configState,
     globalEnabled: patch.globalEnabled !== undefined ? Boolean(patch.globalEnabled) : configState.globalEnabled,
@@ -129,6 +156,7 @@ export function updateMonetizationSettings(
     allowInPreview: false,
     inFeedFrequency: nextFreq,
     cmpEnabled: patch.cmpEnabled !== undefined ? Boolean(patch.cmpEnabled) : configState.cmpEnabled,
+    cmpScriptUrl: nextCmpScriptUrl,
     disabledCategories: Array.isArray(patch.disabledCategories)
       ? Array.from(new Set(patch.disabledCategories.map((c) => String(c).trim().slice(0, 40)).filter(Boolean)))
       : configState.disabledCategories,
@@ -255,12 +283,12 @@ export function upsertCampaign(
   const title = String(input.title || '').trim().slice(0, 140);
   if (title.length < 3) return { ok: false, error: 'Campaign title is required.' };
   const targetUrl = String(input.targetUrl || '').trim().slice(0, 400);
-  if (targetUrl && !/^https?:\/\//i.test(targetUrl)) {
-    return { ok: false, error: 'Target URL must start with http:// or https://.' };
+  if (targetUrl && !isSafeExternalUrl(targetUrl)) {
+    return { ok: false, error: 'Target URL must be a valid public http(s) URL (no javascript:/private IPs).' };
   }
   const imageUrl = String(input.imageUrl || '').trim().slice(0, 400);
-  if (imageUrl && !/^https?:\/\//i.test(imageUrl)) {
-    return { ok: false, error: 'Image URL must start with http:// or https://.' };
+  if (imageUrl && !isSafeExternalUrl(imageUrl)) {
+    return { ok: false, error: 'Image URL must be a valid public http(s) URL.' };
   }
 
   const validPlacement = configState.placements.some((p) => p.id === input.placementId);
@@ -313,29 +341,127 @@ export function deleteCampaign(id: string, actor: string): boolean {
   return false;
 }
 
-export function recordDirectAdEvent(campaignId: string, event: 'impression' | 'click'): boolean {
+export function listContracts(): DirectAdContract[] {
+  return contracts;
+}
+
+export function upsertContract(
+  input: Partial<DirectAdContract>,
+  actor: string,
+): { ok: boolean; error?: string; contract?: DirectAdContract } {
+  const title = String(input.title || '').trim().slice(0, 140);
+  if (title.length < 3) return { ok: false, error: 'Contract title is required.' };
+  const adv = advertisers.find((a) => a.id === input.advertiserId);
+  const now = new Date().toISOString();
+  const id = input.id ? String(input.id).slice(0, 64) : `ctr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const idx = contracts.findIndex((c) => c.id === id);
+
+  const contractedAmountVnd = Math.max(0, Math.min(100_000_000_000, Math.round(Number(input.contractedAmountVnd) || 0)));
+  const invoicedAmountVnd = Math.max(0, Math.min(contractedAmountVnd || 100_000_000_000, Math.round(Number(input.invoicedAmountVnd) || 0)));
+  const collectedAmountVnd = Math.max(0, Math.min(invoicedAmountVnd || contractedAmountVnd || 100_000_000_000, Math.round(Number(input.collectedAmountVnd) || 0)));
+
+  const status: DirectAdContract['status'] =
+    input.status === 'signed' ||
+    input.status === 'active' ||
+    input.status === 'completed' ||
+    input.status === 'cancelled'
+      ? input.status
+      : 'draft';
+
+  const invoiceStatus: DirectAdContract['invoiceStatus'] =
+    input.invoiceStatus === 'invoiced' ||
+    input.invoiceStatus === 'partially_paid' ||
+    input.invoiceStatus === 'paid' ||
+    input.invoiceStatus === 'overdue'
+      ? input.invoiceStatus
+      : 'unbilled';
+
+  const record: DirectAdContract = {
+    id,
+    advertiserId: String(input.advertiserId || '').slice(0, 64),
+    advertiserName: String(adv?.name || input.advertiserName || 'Sponsor').slice(0, 120),
+    contractNumber: String(input.contractNumber || `HD-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`).slice(0, 48),
+    title,
+    status,
+    invoiceStatus,
+    contractedAmountVnd,
+    invoicedAmountVnd,
+    collectedAmountVnd,
+    startDate: String(input.startDate || '').slice(0, 20),
+    endDate: String(input.endDate || '').slice(0, 20),
+    notes: String(input.notes || '').trim().slice(0, 500),
+    createdAt: idx >= 0 ? contracts[idx].createdAt : now,
+    updatedAt: now,
+  };
+
+  if (idx >= 0) contracts[idx] = record;
+  else contracts.unshift(record);
+  recordAudit(actor, idx >= 0 ? 'UPDATE_CONTRACT' : 'CREATE_CONTRACT', `${record.contractNumber} [${record.status}/${record.invoiceStatus}] ${record.contractedAmountVnd} VND`);
+  return { ok: true, contract: record };
+}
+
+export function deleteContract(id: string, actor: string): boolean {
+  const before = contracts.length;
+  contracts = contracts.filter((c) => c.id !== id);
+  if (contracts.length < before) {
+    recordAudit(actor, 'DELETE_CONTRACT', id);
+    return true;
+  }
+  return false;
+}
+
+export function recordDirectAdEvent(
+  campaignId: string,
+  event: 'impression' | 'click',
+  meta?: { ip?: string; userAgent?: string; viewable?: boolean },
+): { ok: boolean; status: 'recorded' | 'deduplicated' | 'filtered_bot' | 'not_viewable' | 'not_found' } {
   const camp = campaigns.find((c) => c.id === campaignId);
-  if (!camp || camp.status !== 'active') return false;
-  if (!isWithinSchedule(camp.startDate, camp.endDate)) return false;
+  if (!camp || camp.status !== 'active') return { ok: false, status: 'not_found' };
+  if (!isWithinSchedule(camp.startDate, camp.endDate)) return { ok: false, status: 'not_found' };
+
+  if (meta?.userAgent !== undefined && isBotUserAgent(meta.userAgent)) {
+    return { ok: false, status: 'filtered_bot' };
+  }
+  if (event === 'impression' && meta?.viewable === false) {
+    return { ok: false, status: 'not_viewable' };
+  }
+
+  const now = Date.now();
+  const dedupWindow = event === 'impression' ? IMPRESSION_DEDUP_MS : CLICK_DEDUP_MS;
+  if (meta?.ip) {
+    const key = `${event}:${campaignId}:${meta.ip}`;
+    const lastTs = recentTrackEvents.get(key);
+    if (lastTs && now - lastTs < dedupWindow) {
+      return { ok: true, status: 'deduplicated' };
+    }
+    if (recentTrackEvents.size >= MAX_TRACK_KEYS) {
+      const oldest = recentTrackEvents.keys().next().value;
+      if (oldest) recentTrackEvents.delete(oldest);
+    }
+    recentTrackEvents.set(key, now);
+  }
+
   if (event === 'impression') camp.impressions += 1;
   else camp.clicks += 1;
-  return true;
+  return { ok: true, status: 'recorded' };
 }
 
 export function getPublicMonetizationPayload() {
   const activeCampaigns = campaigns
-    .filter((c) => c.status === 'active' && isWithinSchedule(c.startDate, c.endDate))
+    .filter((c) => c.status === 'active' && isWithinSchedule(c.startDate, c.endDate) && isSafeExternalUrl(c.targetUrl))
     .map((c) => ({
       id: c.id,
       advertiserName: c.advertiserName,
       title: c.title,
       type: c.type,
       placementId: c.placementId,
-      imageUrl: c.imageUrl,
+      imageUrl: isSafeExternalUrl(c.imageUrl) ? c.imageUrl : '',
       targetUrl: c.targetUrl,
       sponsorLabel: c.sponsorLabel,
       summary: c.summary,
       categories: c.categories,
+      startDate: c.startDate,
+      endDate: c.endDate,
     }));
 
   return {
@@ -345,6 +471,7 @@ export function getPublicMonetizationPayload() {
     testMode: configState.testMode,
     inFeedFrequency: configState.inFeedFrequency,
     cmpEnabled: configState.cmpEnabled,
+    cmpScriptUrl: isAllowedCertifiedCmpUrl(configState.cmpScriptUrl) ? configState.cmpScriptUrl : '',
     disabledCategories: configState.disabledCategories,
     disabledDevices: configState.disabledDevices,
     placements: configState.placements,
@@ -359,12 +486,22 @@ export function getRevenueSummary(): RevenueApiStatus {
   const totalClicks = campaigns.reduce((acc, c) => acc + c.clicks, 0);
   const totalBudgetVnd = campaigns.reduce((acc, c) => acc + c.budgetVnd, 0);
   const totalContractValueVnd = advertisers.reduce((acc, a) => acc + a.contractValueVnd, 0);
+  const contractedRevenueVnd =
+    contracts.length > 0
+      ? contracts.filter((c) => c.status !== 'cancelled').reduce((acc, c) => acc + c.contractedAmountVnd, 0)
+      : totalContractValueVnd;
+  const invoicedRevenueVnd = contracts
+    .filter((c) => c.status !== 'cancelled')
+    .reduce((acc, c) => acc + c.invoicedAmountVnd, 0);
+  const collectedRevenueVnd = contracts
+    .filter((c) => c.status !== 'cancelled')
+    .reduce((acc, c) => acc + c.collectedAmountVnd, 0);
 
   return {
     adsenseManagementApi: {
       status: 'not_connected',
       reason: hasOAuth
-        ? 'Server-side AdSense OAuth credentials are configured. Query GET /api/monetization/adsense/report to load live earnings, RPM, and CTR.'
+        ? 'Server-side AdSense OAuth credentials are configured. Query GET /api/monetization/adsense/report to verify account ownership and load live earnings, RPM, and CTR.'
         : 'Chưa kết nối tài khoản Google AdSense. Bấm "Kết nối Google AdSense" trong tab Doanh thu (quyền chỉ đọc) hoặc cấu hình OAuth server-side trên Vercel để xem số liệu thực tế.',
       requiredEnvVars: [
         'ADSENSE_OAUTH_CLIENT_ID',
@@ -377,8 +514,12 @@ export function getRevenueSummary(): RevenueApiStatus {
     directAdvertising: {
       advertiserCount: advertisers.length,
       campaignCount: campaigns.length,
+      contractCount: contracts.length,
       activeCampaigns: campaigns.filter((c) => c.status === 'active' && isWithinSchedule(c.startDate, c.endDate)).length,
       totalContractValueVnd,
+      contractedRevenueVnd,
+      invoicedRevenueVnd,
+      collectedRevenueVnd,
       totalBudgetVnd,
       totalImpressions,
       totalClicks,
@@ -421,5 +562,7 @@ export function resetMonetizationForTests() {
   configState = createInitialConfig();
   advertisers = [];
   campaigns = [];
+  contracts = [];
   auditLog = [];
+  recentTrackEvents.clear();
 }

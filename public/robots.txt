@@ -2,8 +2,11 @@ User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /admin
+Disallow: /cms
 Allow: /api/sitemap.xml
 Allow: /api/rss.xml
+Allow: /sitemap.xml
+Allow: /rss.xml
 Allow: /ads.txt
 
 # Google News & Discover

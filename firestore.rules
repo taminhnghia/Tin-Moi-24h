@@ -725,7 +725,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'globalEnabled', 'publisherId', 'autoAdsEnabled', 'testMode', 'allowInPreview',
-          'inFeedFrequency', 'cmpEnabled', 'disabledCategories', 'disabledDevices',
+          'inFeedFrequency', 'cmpEnabled', 'cmpScriptUrl', 'disabledCategories', 'disabledDevices',
           'placements', 'adsTxtPartners', 'updatedBy', 'updatedAt'
         ]) &&
         data.globalEnabled is bool &&
@@ -735,6 +735,7 @@ service cloud.firestore {
         data.allowInPreview == false &&
         data.inFeedFrequency is int && data.inFeedFrequency >= 2 && data.inFeedFrequency <= 20 &&
         data.cmpEnabled is bool &&
+        (!('cmpScriptUrl' in data) || (data.cmpScriptUrl is string && data.cmpScriptUrl.size() <= 300)) &&
         data.disabledCategories is list && data.disabledCategories.size() <= 20 &&
         (data.disabledCategories.size() == 0 || (data.disabledCategories[0] is string && data.disabledCategories[0].size() <= 40)) &&
         data.disabledDevices is list && data.disabledDevices.size() <= 3 &&
@@ -829,7 +830,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'globalEnabled', 'publisherId', 'autoAdsEnabled', 'testMode', 'allowInPreview',
-          'inFeedFrequency', 'cmpEnabled', 'disabledCategories', 'disabledDevices',
+          'inFeedFrequency', 'cmpEnabled', 'cmpScriptUrl', 'disabledCategories', 'disabledDevices',
           'placements', 'adsTxtPartners', 'updatedBy', 'updatedAt'
         ]);
       allow delete: if false;
@@ -882,6 +883,79 @@ service cloud.firestore {
           'impressions', 'clicks', 'updatedAt'
         ]);
       allow delete: if isValidId(campaignId) && isAdmin();
+    }
+
+    function isValidAdContract(data, contractId) {
+      return data.keys().hasAll([
+          'id', 'advertiserId', 'advertiserName', 'contractNumber', 'title',
+          'status', 'invoiceStatus', 'contractedAmountVnd', 'invoicedAmountVnd',
+          'collectedAmountVnd', 'startDate', 'endDate', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'advertiserId', 'advertiserName', 'contractNumber', 'title',
+          'status', 'invoiceStatus', 'contractedAmountVnd', 'invoicedAmountVnd',
+          'collectedAmountVnd', 'startDate', 'endDate', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == contractId &&
+        data.advertiserId is string && data.advertiserId.size() <= 64 &&
+        data.advertiserName is string && data.advertiserName.size() <= 120 &&
+        data.contractNumber is string && data.contractNumber.size() <= 60 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.status is string && data.status in ['draft', 'signed', 'active', 'completed', 'cancelled'] &&
+        data.invoiceStatus is string && data.invoiceStatus in ['unbilled', 'invoiced', 'partially_paid', 'paid', 'overdue'] &&
+        data.contractedAmountVnd is int && data.contractedAmountVnd >= 0 && data.contractedAmountVnd <= 100000000000 &&
+        data.invoicedAmountVnd is int && data.invoicedAmountVnd >= 0 && data.invoicedAmountVnd <= 100000000000 &&
+        data.collectedAmountVnd is int && data.collectedAmountVnd >= 0 && data.collectedAmountVnd <= 100000000000 &&
+        data.startDate is string && data.startDate.size() <= 20 &&
+        data.endDate is string && data.endDate.size() <= 20 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNewsletterSubscriber(data) {
+      return data.keys().hasAll(['email', 'lang', 'consentGiven', 'source', 'subscribedAt']) &&
+        data.keys().hasOnly(['email', 'lang', 'consentGiven', 'source', 'subscribedAt']) &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 254 &&
+        data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        data.lang is string && data.lang in ['vi', 'en'] &&
+        data.consentGiven == true &&
+        data.source is string && data.source.size() >= 1 && data.source.size() <= 40 &&
+        data.subscribedAt is timestamp;
+    }
+
+    // Direct advertising contracts & invoices (admin only — contains financial & client data)
+    match /adContracts/{contractId} {
+      allow get: if isValidId(contractId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(contractId) &&
+        isAdmin() &&
+        isValidAdContract(incoming(), contractId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(contractId) &&
+        isAdmin() &&
+        isValidAdContract(incoming(), contractId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'advertiserId', 'advertiserName', 'contractNumber', 'title',
+          'status', 'invoiceStatus', 'contractedAmountVnd', 'invoicedAmountVnd',
+          'collectedAmountVnd', 'startDate', 'endDate', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(contractId) && isAdmin();
+    }
+
+    // Newsletter subscriptions (public create with explicit consent; PII isolated to admins)
+    match /newsletterSubscribers/{subscriberId} {
+      allow get: if isValidId(subscriberId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(subscriberId) &&
+        isValidNewsletterSubscriber(incoming()) &&
+        incoming().subscribedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(subscriberId) && isAdmin();
     }
 
     // Monetization audit logs (append-only for admins)

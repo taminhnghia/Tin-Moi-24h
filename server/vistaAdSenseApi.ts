@@ -21,8 +21,13 @@ export interface AdSenseDailyRow {
   ctrPercent: number;
 }
 
+export type AdSenseLiveState =
+  | 'connected'
+  | 'pending_approval'
+  | 'zero_revenue';
+
 export interface AdSenseLiveReport {
-  status: 'connected';
+  status: AdSenseLiveState;
   authSource: 'user_oauth' | 'server_refresh_token';
   dateRange: AdSenseDateRange;
   currencyCode: string;
@@ -37,14 +42,24 @@ export interface AdSenseLiveReport {
   };
   byDate: AdSenseDailyRow[];
   fetchedAt: string;
+  note?: string;
 }
+
+export type AdSenseFailureStatus =
+  | 'not_connected'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'quota_exceeded'
+  | 'account_mismatch'
+  | 'unavailable'
+  | 'error';
 
 export type AdSenseReportResult =
   | { ok: true; report: AdSenseLiveReport }
   | {
       ok: false;
       httpStatus: number;
-      status: 'not_connected' | 'unauthorized' | 'forbidden' | 'error';
+      status: AdSenseFailureStatus;
       error: string;
     };
 
@@ -105,17 +120,25 @@ async function fetchServerRefreshAccessToken(): Promise<string | null> {
   return json.access_token;
 }
 
+function sanitizeErrorMessage(raw: string): string {
+  return String(raw || '')
+    .replace(/ya29\.[A-Za-z0-9._-]+/g, '[REDACTED]')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .slice(0, 260);
+}
+
 function parseGoogleApiError(status: number, body: unknown): {
-  status: 'unauthorized' | 'forbidden' | 'error';
+  status: AdSenseFailureStatus;
   message: string;
 } {
-  const errMsg =
+  const errMsg = sanitizeErrorMessage(
     body &&
-    typeof body === 'object' &&
-    'error' in body &&
-    typeof (body as { error?: { message?: unknown } }).error?.message === 'string'
-      ? String((body as { error: { message: string } }).error.message).slice(0, 260)
-      : `Google AdSense API returned HTTP ${status}`;
+      typeof body === 'object' &&
+      'error' in body &&
+      typeof (body as { error?: { message?: unknown } }).error?.message === 'string'
+      ? String((body as { error: { message: string } }).error.message)
+      : `Google AdSense API returned HTTP ${status}`,
+  );
 
   if (status === 401) {
     return {
@@ -123,10 +146,22 @@ function parseGoogleApiError(status: number, body: unknown): {
       message: 'Phiên kết nối Google AdSense đã hết hạn hoặc không hợp lệ. Vui lòng kết nối lại.',
     };
   }
+  if (status === 429) {
+    return {
+      status: 'quota_exceeded',
+      message: 'Đã chạm giới hạn quota Google AdSense API (HTTP 429). Vui lòng thử lại sau ít phút.',
+    };
+  }
   if (status === 403) {
     return {
       status: 'forbidden',
       message: `Không có quyền truy cập AdSense Management API (${errMsg}). Kiểm tra quyền tài khoản và bật AdSense Management API trong Google Cloud Console.`,
+    };
+  }
+  if (status >= 500) {
+    return {
+      status: 'unavailable',
+      message: `Google AdSense Management API tạm thời không phản hồi (HTTP ${status}).`,
     };
   }
   return { status: 'error', message: errMsg };
@@ -201,20 +236,34 @@ export async function fetchAdSenseLiveReport(options: {
         ? envAccountId
         : `accounts/${envAccountId.replace(/^ca-/, '')}`
       : '';
-    const pubSuffix = (options.preferredPublisherId || '').replace(/^ca-/, '');
+    const expectedPubSuffix = (options.preferredPublisherId || '').replace(/^ca-/, '').trim();
+    const expectedAccountName = normalizedEnvAccount || (expectedPubSuffix ? `accounts/${expectedPubSuffix}` : '');
 
-    const selected =
-      (normalizedEnvAccount && accounts.find((a) => a.name === normalizedEnvAccount)) ||
-      (pubSuffix && accounts.find((a) => a.name === `accounts/${pubSuffix}`)) ||
-      accounts[0];
-
-    if (!selected?.name || !SAFE_ACCOUNT_NAME_RE.test(selected.name)) {
+    if (!expectedAccountName || !SAFE_ACCOUNT_NAME_RE.test(expectedAccountName)) {
       return {
         ok: false,
-        httpStatus: 404,
-        status: 'error',
-        error:
-          'Tài khoản Google này chưa có tài khoản AdSense hợp lệ. Hãy kiểm tra lại email quản trị AdSense.',
+        httpStatus: 400,
+        status: 'account_mismatch',
+        error: 'Chưa cấu hình Publisher ID / ADSENSE_ACCOUNT_ID hợp lệ để xác minh quyền sở hữu tài khoản AdSense.',
+      };
+    }
+
+    // Strict ownership verification: NEVER silently fall back to accounts[0]
+    const selected = accounts.find((a) => a.name === expectedAccountName);
+
+    if (!selected?.name || !SAFE_ACCOUNT_NAME_RE.test(selected.name)) {
+      const foundList = accounts
+        .map((a) => a.name)
+        .filter((n): n is string => typeof n === 'string' && SAFE_ACCOUNT_NAME_RE.test(n))
+        .slice(0, 3)
+        .join(', ');
+      return {
+        ok: false,
+        httpStatus: 403,
+        status: 'account_mismatch',
+        error: foundList
+          ? `Tài khoản Google này không sở hữu ${expectedAccountName} (chỉ tìm thấy: ${foundList}). Đã chặn fallback sang tài khoản khác để bảo vệ tính toàn vẹn báo cáo.`
+          : `Tài khoản Google này chưa có quyền truy cập ${expectedAccountName}. Hãy đăng nhập bằng email quản trị AdSense chính thức.`,
       };
     }
 
@@ -224,6 +273,37 @@ export async function fetchAdSenseLiveReport(options: {
       state: String(selected.state || 'UNKNOWN'),
       timeZone: String(selected.timeZone?.id || 'UTC'),
     };
+
+    const normalizedState = accountInfo.state.toUpperCase();
+    const isPendingApproval =
+      normalizedState === 'GETTING_READY' ||
+      normalizedState === 'NEEDS_ATTENTION' ||
+      normalizedState === 'PENDING' ||
+      normalizedState === 'REQUIRES_REVIEW';
+
+    if (isPendingApproval) {
+      return {
+        ok: true,
+        report: {
+          status: 'pending_approval',
+          authSource,
+          dateRange,
+          currencyCode: 'USD',
+          account: accountInfo,
+          totals: {
+            estimatedEarnings: 0,
+            pageViews: 0,
+            adImpressions: 0,
+            pageRpm: 0,
+            impressionRpm: 0,
+            ctrPercent: 0,
+          },
+          byDate: [],
+          fetchedAt: new Date().toISOString(),
+          note: `Tài khoản AdSense ${accountInfo.name} đang ở trạng thái ${accountInfo.state} (chưa sẵn sàng phát sinh doanh thu).`,
+        },
+      };
+    }
 
     // 2. Generate verified report from AdSense Management API v2
     const params = new URLSearchParams({ dateRange });
@@ -313,10 +393,13 @@ export async function fetchAdSenseLiveReport(options: {
           : 0,
     };
 
+    const finalStatus: AdSenseLiveState =
+      totals.adImpressions === 0 && totals.estimatedEarnings === 0 ? 'zero_revenue' : 'connected';
+
     return {
       ok: true,
       report: {
-        status: 'connected',
+        status: finalStatus,
         authSource,
         dateRange,
         currencyCode,
@@ -324,6 +407,9 @@ export async function fetchAdSenseLiveReport(options: {
         totals,
         byDate,
         fetchedAt: new Date().toISOString(),
+        ...(finalStatus === 'zero_revenue'
+          ? { note: 'Đã xác minh tài khoản AdSense nhưng chưa ghi nhận lượt hiển thị hoặc doanh thu trong giai đoạn này.' }
+          : {}),
       },
     };
   } catch (err) {
@@ -331,12 +417,14 @@ export async function fetchAdSenseLiveReport(options: {
     return {
       ok: false,
       httpStatus: isTimeout ? 504 : 502,
-      status: 'error',
+      status: 'unavailable',
       error: isTimeout
         ? 'Google AdSense API phản hồi quá lâu (timeout 10s). Vui lòng thử lại.'
-        : err instanceof Error
-          ? err.message
-          : 'Failed to reach Google AdSense Management API',
+        : sanitizeErrorMessage(
+            err instanceof Error
+              ? err.message
+              : 'Failed to reach Google AdSense Management API',
+          ),
     };
   }
 }

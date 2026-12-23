@@ -79,6 +79,13 @@ import {
 import { EditorialImage } from './components/EditorialImage';
 import { AdSenseSlot, type ActiveDirectCampaignLite } from './components/AdSenseSlot';
 import { ConsentBanner } from './components/ConsentBanner';
+import { openConsentPreferences, CONSENT_CHANGED_EVENT } from './lib/consent';
+import { ensureGa4LoadedWithConsent, trackArticleRead, trackPageView, trackSearchQuery } from './lib/analytics';
+import {
+  isProductionAdHost,
+  loadCertifiedCmpScriptOnce,
+  type AdPlacementConfig,
+} from './lib/monetization';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { BrandLogo } from './components/BrandLogo';
 import { DailyUtilitiesBar } from './components/DailyUtilitiesBar';
@@ -459,14 +466,31 @@ export default function App() {
   const notifiedWatchIdsRef = useRef<Set<string>>(new Set());
   const watchSeededRef = useRef(false);
 
-  // Google AdSense & Monetization V1.0 Settings
+  // Google AdSense & Monetization V1.1 Settings
   const [adSenseConfig, setAdSenseConfig] = useState<AdSenseSettings>(DEFAULT_ADSENSE_SETTINGS);
   const [monetizationPublic, setMonetizationPublic] = useState<{
+    globalEnabled: boolean;
+    autoAdsEnabled: boolean;
     cmpEnabled: boolean;
+    cmpScriptUrl: string;
     disabledCategories: string[];
     disabledDevices: ('desktop' | 'mobile' | 'tablet')[];
+    placements: AdPlacementConfig[];
     activeCampaigns: ActiveDirectCampaignLite[];
-  }>({ cmpEnabled: true, disabledCategories: [], disabledDevices: [], activeCampaigns: [] });
+  }>({
+    globalEnabled: true,
+    autoAdsEnabled: true,
+    cmpEnabled: true,
+    cmpScriptUrl: '',
+    disabledCategories: [],
+    disabledDevices: [],
+    placements: [],
+    activeCampaigns: [],
+  });
+  const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterConsent, setNewsletterConsent] = useState(false);
+  const [newsletterStatus, setNewsletterStatus] = useState<string | null>(null);
+  const [newsletterSubmitting, setNewsletterSubmitting] = useState(false);
   const [adminAdPreview, setAdminAdPreview] = useState<boolean>(() => {
     try {
       return localStorage.getItem('tm24_admin_ad_preview_v1') === '1';
@@ -494,9 +518,13 @@ export default function App() {
       .then((data) => {
         if (!data) return;
         setMonetizationPublic({
+          globalEnabled: data.globalEnabled !== false,
+          autoAdsEnabled: data.autoAdsEnabled !== false,
           cmpEnabled: data.cmpEnabled !== false,
+          cmpScriptUrl: typeof data.cmpScriptUrl === 'string' ? data.cmpScriptUrl : '',
           disabledCategories: Array.isArray(data.disabledCategories) ? data.disabledCategories : [],
           disabledDevices: Array.isArray(data.disabledDevices) ? data.disabledDevices : [],
+          placements: Array.isArray(data.placements) ? data.placements : [],
           activeCampaigns: Array.isArray(data.activeCampaigns) ? data.activeCampaigns : [],
         });
       })
@@ -504,6 +532,80 @@ export default function App() {
         // Keep safe defaults
       });
   }, []);
+
+  // Load Google-certified CMP (Funding Choices) only on production host when configured
+  useEffect(() => {
+    if (monetizationPublic.cmpScriptUrl && isProductionAdHost()) {
+      loadCertifiedCmpScriptOnce(monetizationPublic.cmpScriptUrl);
+    }
+  }, [monetizationPublic.cmpScriptUrl]);
+
+  // Initialize consent-gated GA4 & re-evaluate when user updates cookie preferences
+  useEffect(() => {
+    ensureGa4LoadedWithConsent();
+    const onConsentChange = () => {
+      ensureGa4LoadedWithConsent();
+    };
+    window.addEventListener(CONSENT_CHANGED_EVENT, onConsentChange);
+    return () => window.removeEventListener(CONSENT_CHANGED_EVENT, onConsentChange);
+  }, []);
+
+  // Consent-gated first-party pageview tracking (never fires without analytics consent)
+  useEffect(() => {
+    trackPageView(window.location.pathname, selectedCategory !== 'all' ? selectedCategory : undefined);
+  }, [selectedCategory, activeView]);
+
+  // Debounced consent-gated search tracking
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) return;
+    const timer = window.setTimeout(() => {
+      trackSearchQuery(trimmed);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const handleNewsletterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNewsletterStatus(null);
+    if (!newsletterEmail.trim() || !newsletterConsent) {
+      setNewsletterStatus(
+        lang === 'vi'
+          ? 'Vui lòng nhập email hợp lệ và tick đồng ý nhận bản tin.'
+          : 'Enter a valid email and tick the consent checkbox.',
+      );
+      return;
+    }
+    setNewsletterSubmitting(true);
+    try {
+      const resp = await fetch('/api/vista/newsletter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: newsletterEmail.trim(),
+          lang,
+          consentGiven: true,
+          source: 'footer',
+        }),
+      });
+      const body = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!resp.ok || !body.ok) {
+        setNewsletterStatus(body.error || (lang === 'vi' ? 'Không thể đăng ký lúc này.' : 'Subscription failed.'));
+        return;
+      }
+      setNewsletterEmail('');
+      setNewsletterConsent(false);
+      setNewsletterStatus(
+        lang === 'vi'
+          ? 'Đã ghi nhận đăng ký bản tin VISTA24. Cảm ơn bạn!'
+          : 'Subscribed to the VISTA24 briefing. Thank you!',
+      );
+    } catch {
+      setNewsletterStatus(lang === 'vi' ? 'Lỗi kết nối.' : 'Network error.');
+    } finally {
+      setNewsletterSubmitting(false);
+    }
+  };
 
   // Theme, Online, Push
   const { preference: themePref, cycleTheme } = useAutoTheme();
@@ -655,14 +757,17 @@ export default function App() {
             // Keep defaults if offline
           });
 
-        // Non-blocking durable Monetization V1.0 config & active direct campaigns load
+        // Non-blocking durable Monetization V1.1 config & active direct campaigns load
         getDoc(doc(db, 'settings', 'monetization'))
           .then((snap) => {
             if (!active || !snap.exists()) return;
             const data = snap.data();
             setMonetizationPublic((prev) => ({
               ...prev,
+              globalEnabled: data.globalEnabled !== false,
+              autoAdsEnabled: data.autoAdsEnabled !== false,
               cmpEnabled: data.cmpEnabled !== false,
+              cmpScriptUrl: typeof data.cmpScriptUrl === 'string' ? data.cmpScriptUrl : prev.cmpScriptUrl,
               disabledCategories: Array.isArray(data.disabledCategories)
                 ? data.disabledCategories.map((c: unknown) => String(c))
                 : prev.disabledCategories,
@@ -672,6 +777,7 @@ export default function App() {
                       d === 'desktop' || d === 'mobile' || d === 'tablet',
                   )
                 : prev.disabledDevices,
+              placements: Array.isArray(data.placements) ? (data.placements as AdPlacementConfig[]) : prev.placements,
             }));
           })
           .catch(() => {
@@ -706,6 +812,8 @@ export default function App() {
                 sponsorLabel: String(c.sponsorLabel || 'Tài trợ / Sponsored'),
                 summary: String(c.summary || ''),
                 categories: Array.isArray(c.categories) ? c.categories.map((x: unknown) => String(x)) : [],
+                startDate,
+                endDate,
               });
             });
             setMonetizationPublic((prev) => ({
@@ -1577,6 +1685,11 @@ export default function App() {
       pushSeoPath(buildArticleSeoPath(article));
       void recordHistory(article);
       setReadingStreak(recordArticleReadForStreak(article.id));
+      trackArticleRead({
+        articleId: article.id,
+        title: lang === 'en' ? article.titleEn || article.titleVi : article.titleVi,
+        category: article.category,
+      });
 
       // Increment view counter on Firestore CMS published articles for verified users
       if (article.origin === 'cms' && userProfile) {
@@ -3149,6 +3262,7 @@ export default function App() {
             user={userProfile}
             authReady={authReady}
             onSignIn={handleSignIn}
+            globalAdsEnabled={monetizationPublic.globalEnabled}
             onClose={() => {
               setSelectedArticle(null);
               setReaderZenMode(false);
@@ -3408,6 +3522,7 @@ export default function App() {
               config={adSenseConfig}
               placement="homepage_top"
               category={selectedCategory !== 'all' ? selectedCategory : undefined}
+              globalEnabled={monetizationPublic.globalEnabled}
               disabledCategories={monetizationPublic.disabledCategories}
               disabledDevices={monetizationPublic.disabledDevices}
               directCampaign={monetizationPublic.activeCampaigns.find((c) => c.placementId === 'homepage_top') || null}
@@ -3897,6 +4012,7 @@ export default function App() {
                                 config={adSenseConfig}
                                 placement={selectedCategory === 'all' ? 'homepage_infeed' : 'category_infeed'}
                                 category={selectedCategory !== 'all' ? selectedCategory : undefined}
+                                globalEnabled={monetizationPublic.globalEnabled}
                                 disabledCategories={monetizationPublic.disabledCategories}
                                 disabledDevices={monetizationPublic.disabledDevices}
                                 directCampaign={
@@ -4158,6 +4274,7 @@ export default function App() {
                       config={adSenseConfig}
                       placement="desktop_sidebar"
                       category={selectedCategory !== 'all' ? selectedCategory : undefined}
+                      globalEnabled={monetizationPublic.globalEnabled}
                       disabledCategories={monetizationPublic.disabledCategories}
                       disabledDevices={monetizationPublic.disabledDevices}
                       directCampaign={
@@ -4365,6 +4482,7 @@ export default function App() {
               config={adSenseConfig}
               placement="mobile_responsive"
               category={selectedCategory !== 'all' ? selectedCategory : undefined}
+              globalEnabled={monetizationPublic.globalEnabled}
               disabledCategories={monetizationPublic.disabledCategories}
               disabledDevices={monetizationPublic.disabledDevices}
               directCampaign={
@@ -4378,6 +4496,7 @@ export default function App() {
             config={adSenseConfig}
             placement="footer_banner"
             category={selectedCategory !== 'all' ? selectedCategory : undefined}
+            globalEnabled={monetizationPublic.globalEnabled}
             disabledCategories={monetizationPublic.disabledCategories}
             disabledDevices={monetizationPublic.disabledDevices}
             directCampaign={
@@ -4438,10 +4557,50 @@ export default function App() {
             <button type="button" onClick={() => setActiveView('policies')} className="hover:text-stone-900 dark:hover:text-stone-100">
               {lang === 'vi' ? 'Quyền riêng tư & Chính sách' : 'Policies & Privacy'}
             </button>
+            <button type="button" onClick={() => openConsentPreferences()} className="hover:text-stone-900 dark:hover:text-stone-100 cursor-pointer">
+              {lang === 'vi' ? 'Cài đặt Cookie' : 'Cookie Preferences'}
+            </button>
             <button type="button" onClick={() => setActiveView('cms')} className="hover:text-stone-900 dark:hover:text-stone-100">
               {t(lang, 'navCMS')}
             </button>
           </div>
+        </div>
+        <div className="max-w-7xl mx-auto px-6 mt-4 pt-3 border-t border-stone-200/70 dark:border-stone-800/70 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="text-stone-600 dark:text-stone-400">
+            <strong className="text-stone-900 dark:text-stone-100">
+              {lang === 'vi' ? 'Bản tin VISTA24' : 'VISTA24 Briefing'}
+            </strong>{' '}
+            · {lang === 'vi' ? 'Điểm tin chọn lọc mỗi sáng (tùy chọn).' : 'Optional morning digest.'}
+          </div>
+          <form onSubmit={(e) => void handleNewsletterSubmit(e)} className="flex flex-wrap items-center gap-2">
+            <input
+              type="email"
+              required
+              value={newsletterEmail}
+              onChange={(e) => setNewsletterEmail(e.target.value)}
+              placeholder={lang === 'vi' ? 'email@cuaban.com' : 'you@example.com'}
+              className="px-2.5 py-1.5 rounded border border-stone-300 dark:border-stone-700 bg-transparent text-xs w-48"
+            />
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-600 dark:text-stone-400 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={newsletterConsent}
+                onChange={(e) => setNewsletterConsent(e.target.checked)}
+                className="accent-[#B91C1C]"
+              />
+              {lang === 'vi' ? 'Đồng ý nhận bản tin' : 'I consent'}
+            </label>
+            <button
+              type="submit"
+              disabled={newsletterSubmitting}
+              className="px-3 py-1.5 rounded bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] font-semibold text-xs disabled:opacity-50 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Đăng ký' : 'Subscribe'}
+            </button>
+            {newsletterStatus && (
+              <span className="text-[11px] text-emerald-700 dark:text-emerald-400">{newsletterStatus}</span>
+            )}
+          </form>
         </div>
       </footer>
       )}
@@ -4456,6 +4615,22 @@ export default function App() {
                 ? 'Tin tức 24h đa nguồn · Đọc báo AI song ngữ'
                 : '24h Vietnamese Press · Bilingual AI News'}
             </p>
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setActiveView('policies')}
+                className="underline hover:text-stone-900 dark:hover:text-stone-100"
+              >
+                {lang === 'vi' ? 'Chính sách' : 'Policies'}
+              </button>
+              <button
+                type="button"
+                onClick={() => openConsentPreferences()}
+                className="underline hover:text-stone-900 dark:hover:text-stone-100"
+              >
+                {lang === 'vi' ? 'Cài đặt Cookie' : 'Cookie Preferences'}
+              </button>
+            </div>
             <p className="font-mono text-[10px] font-medium text-stone-600 dark:text-stone-300">
               {lang === 'vi' ? 'Phiên bản' : 'Version'} {APP_VERSION}
             </p>

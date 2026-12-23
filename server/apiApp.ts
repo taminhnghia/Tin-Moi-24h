@@ -50,6 +50,7 @@ import {
 import {
   deleteAdvertiser,
   deleteCampaign,
+  deleteContract,
   generateAdsTxtContent,
   getMonetizationAuditLog,
   getMonetizationConfig,
@@ -58,16 +59,25 @@ import {
   getRevenueSummary,
   listAdvertisers,
   listCampaigns,
+  listContracts,
   recordDirectAdEvent,
   updateMonetizationSettings,
   upsertAdvertiser,
   upsertCampaign,
+  upsertContract,
   upsertPlacement,
 } from './vistaMonetization.js';
 import {
   fetchAdSenseLiveReport,
   normalizeAdSenseDateRange,
 } from './vistaAdSenseApi.js';
+import {
+  getAnalyticsSummary,
+  listNewsletterSubscribers,
+  recordAnalyticsEvent,
+  subscribeNewsletter,
+  type AnalyticsEventInput,
+} from './vistaAnalytics.js';
 
 // Lightweight zero-dependency Brotli / Gzip response compressor for JSON, XML, and text API payloads
 function createResponseCompressionMiddleware(): express.RequestHandler {
@@ -4756,15 +4766,15 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     'thoi-su',
     'the-gioi',
     'kinh-doanh',
+    'bat-dong-san',
     'cong-nghe',
+    'xe',
     'the-thao',
     'giai-tri',
-    'suc-khoe',
+    'phap-luat',
     'giao-duc',
+    'suc-khoe',
     'du-lich',
-    'bat-dong-san',
-    'xe',
-    'doi-song',
   ];
 
   const handleSitemapXml = async (req: express.Request, res: express.Response) => {
@@ -5361,17 +5371,22 @@ Trả về JSON thuần theo mẫu:
     return res.json(getPublicMonetizationPayload());
   });
 
-  // Real impression/click tracking for direct advertising campaigns only
+  // Real viewability-based impression/click tracking for direct advertising campaigns only
   router.post('/monetization/track', (req, res) => {
     const ip = getClientIpFromHeaders(req.headers);
-    const rl = checkRateLimit(ip, 'default');
+    const rl = checkRateLimit(ip, 'write');
     if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded' });
-    const body = (req.body || {}) as { campaignId?: string; event?: string };
+    const body = (req.body || {}) as { campaignId?: string; event?: string; viewable?: boolean };
     const campaignId = String(body.campaignId || '').trim().slice(0, 64);
     const event = body.event === 'click' ? 'click' : body.event === 'impression' ? 'impression' : null;
     if (!campaignId || !event) return res.status(400).json({ error: 'campaignId and event (impression|click) required' });
-    const ok = recordDirectAdEvent(campaignId, event);
-    return res.status(ok ? 200 : 404).json({ ok });
+    const result = recordDirectAdEvent(campaignId, event, {
+      ip,
+      userAgent: String(req.headers['user-agent'] || ''),
+      viewable: event === 'impression' ? body.viewable !== false : true,
+    });
+    if (result.status === 'not_found') return res.status(404).json({ ok: false, status: result.status });
+    return res.status(200).json({ ok: result.ok, status: result.status });
   });
 
   // Admin-only Monetization Management Center APIs (RBAC enforced)
@@ -5380,6 +5395,7 @@ Trả về JSON thuần theo mẫu:
       config: getMonetizationConfig(),
       advertisers: listAdvertisers(),
       campaigns: listCampaigns(),
+      contracts: listContracts(),
       revenue: getRevenueSummary(),
       diagnostics: getMonetizationDiagnostics(),
       auditLog: getMonetizationAuditLog(),
@@ -5457,12 +5473,80 @@ Trả về JSON thuần theo mẫu:
     return res.status(ok ? 200 : 404).json({ ok });
   });
 
+  router.get('/monetization/contracts', requireRole(['administrator', 'super_admin']), (_req, res) => {
+    return res.json({ contracts: listContracts() });
+  });
+
+  router.post('/monetization/contracts', requireRole(['administrator', 'super_admin']), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const result = upsertContract(req.body || {}, user?.email || user?.uid || 'admin');
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.status(201).json({ ok: true, contract: result.contract });
+  });
+
+  router.delete('/monetization/contracts/:id', requireRole(['administrator', 'super_admin']), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const ok = deleteContract(String(req.params.id || ''), user?.email || user?.uid || 'admin');
+    return res.status(ok ? 200 : 404).json({ ok });
+  });
+
   router.get('/monetization/revenue', requireRole(['administrator', 'super_admin']), (_req, res) => {
     return res.json(getRevenueSummary());
   });
 
   router.get('/monetization/diagnostics', requireRole(['administrator', 'super_admin']), (_req, res) => {
     return res.json(getMonetizationDiagnostics());
+  });
+
+  // First-party privacy-safe readership analytics (consent-gated on client, rate-limited on server)
+  router.post('/vista/analytics/event', (req, res) => {
+    const ip = getClientIpFromHeaders(req.headers);
+    const rl = checkRateLimit(ip, 'write');
+    if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded' });
+    const body = (req.body || {}) as Partial<AnalyticsEventInput>;
+    if (body.type !== 'page_view' && body.type !== 'article_read' && body.type !== 'search') {
+      return res.status(400).json({ error: 'Invalid event type' });
+    }
+    const ok = recordAnalyticsEvent(body as AnalyticsEventInput);
+    return res.status(ok ? 202 : 400).json({ ok });
+  });
+
+  router.get('/vista/analytics/summary', requireRole(['administrator', 'super_admin']), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getAnalyticsSummary());
+  });
+
+  // Newsletter subscription intake with explicit consent check
+  router.post('/vista/newsletter', (req, res) => {
+    const ip = getClientIpFromHeaders(req.headers);
+    const rl = checkRateLimit(ip, 'write');
+    if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded' });
+    const body = (req.body || {}) as { email?: string; lang?: 'vi' | 'en'; consentGiven?: boolean };
+    const result = subscribeNewsletter({
+      email: String(body.email || ''),
+      lang: body.lang === 'en' ? 'en' : 'vi',
+      consentGiven: Boolean(body.consentGiven),
+    });
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.status(result.alreadySubscribed ? 200 : 201).json({
+      ok: true,
+      alreadySubscribed: Boolean(result.alreadySubscribed),
+      storageNote: 'per-instance server store (enable durable Firestore sync for multi-instance)',
+    });
+  });
+
+  router.get('/vista/newsletter', requireRole(['administrator', 'super_admin']), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ subscribers: listNewsletterSubscribers() });
+  });
+
+  // SEO metadata snapshot endpoint for SSR/prerender audits
+  router.get('/seo/meta', async (req, res) => {
+    const rawPath = String(req.query.path || '/').trim();
+    const origin = resolveSiteOrigin(req);
+    const meta = await resolveSsrMeta(rawPath, origin);
+    res.setHeader('Cache-Control', buildSwrCacheHeader(120, 300));
+    return res.status(meta.httpStatus).json(meta);
   });
 
   // Google AdSense Management API v2 live report proxy (Admin-only, never logs OAuth tokens)
@@ -5514,3 +5598,131 @@ Trả về JSON thuần theo mẫu:
 
   return app;
 }
+
+export interface SsrMetaResult {
+  httpStatus: number;
+  title: string;
+  description: string;
+  canonicalUrl: string;
+  ogType: 'website' | 'article';
+  imageUrl: string;
+  jsonLd: Record<string, unknown> | null;
+  noscriptHtml: string;
+}
+
+const VALID_SSR_CATEGORIES = new Set([
+  'thoi-su',
+  'the-gioi',
+  'kinh-doanh',
+  'bat-dong-san',
+  'cong-nghe',
+  'xe',
+  'the-thao',
+  'giai-tri',
+  'phap-luat',
+  'giao-duc',
+  'suc-khoe',
+  'du-lich',
+]);
+
+function escapeHtmlAttr(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export async function resolveSsrMeta(rawPathname: string, origin = 'https://vista24.asia'): Promise<SsrMetaResult> {
+  const cleanPath = String(rawPathname || '/').split('?')[0].replace(/\/+$/, '') || '/';
+  const defaultMeta: SsrMetaResult = {
+    httpStatus: 200,
+    title: 'VISTA24 — Nền Tảng Thông Tin & Phân Tích AI Song Ngữ VI/EN',
+    description:
+      'VISTA24 tổng hợp tin tức thời gian thực từ các nguồn báo chí uy tín Việt Nam tích hợp AI phân tích, tóm tắt 60s, Business Radar và song ngữ VI/EN.',
+    canonicalUrl: `${origin}/`,
+    ogType: 'website',
+    imageUrl: `${origin}/og-thumbnail.jpg`,
+    jsonLd: null,
+    noscriptHtml: '',
+  };
+
+  if (cleanPath === '/' || cleanPath === '/chinh-sach' || cleanPath === '/policies') {
+    return {
+      ...defaultMeta,
+      canonicalUrl: `${origin}${cleanPath === '/' ? '/' : cleanPath}`,
+    };
+  }
+
+  if (cleanPath.startsWith('/chuyen-muc/')) {
+    const cat = cleanPath.slice('/chuyen-muc/'.length).split('/')[0];
+    if (!VALID_SSR_CATEGORIES.has(cat)) {
+      return {
+        ...defaultMeta,
+        httpStatus: 404,
+        title: 'Không tìm thấy chuyên mục — VISTA24',
+        canonicalUrl: `${origin}/`,
+      };
+    }
+    return {
+      ...defaultMeta,
+      title: `Chuyên mục ${cat} — Tin mới nhất 24h | VISTA24`,
+      description: `Cập nhật nhanh tin tức chuyên mục ${cat} từ các báo uy tín Việt Nam kèm tóm tắt AI và dịch song ngữ VI/EN.`,
+      canonicalUrl: `${origin}/chuyen-muc/${encodeURIComponent(cat)}`,
+    };
+  }
+
+  if (cleanPath.startsWith('/tin/')) {
+    const rest = cleanPath.slice('/tin/'.length);
+    const sep = rest.lastIndexOf('--');
+    const articleId = sep >= 0 ? decodeURIComponent(rest.slice(sep + 2)) : decodeURIComponent(rest);
+    try {
+      const live = await fetchLiveVietnameseFeeds();
+      const found = (live.articles || []).find((a) => a.id === articleId);
+      if (found) {
+        const canonical = `${origin}/tin/${toServerSeoSlug(found.titleVi)}--${encodeURIComponent(found.id)}`;
+        const imageUrl = found.imageUrl && /^https?:\/\//i.test(found.imageUrl) ? found.imageUrl : defaultMeta.imageUrl;
+        const summary = (found.summaryVi || found.titleVi).slice(0, 160);
+        return {
+          httpStatus: 200,
+          title: `${found.titleVi.slice(0, 62)} — VISTA24`,
+          description: summary,
+          canonicalUrl: canonical,
+          ogType: 'article',
+          imageUrl,
+          jsonLd: {
+            '@context': 'https://schema.org',
+            '@type': 'NewsArticle',
+            mainEntityOfPage: { '@type': 'WebPage', '@id': canonical },
+            headline: found.titleVi.slice(0, 110),
+            description: summary,
+            image: [imageUrl],
+            datePublished: found.publishedAt,
+            dateModified: found.publishedAt,
+            author: { '@type': 'Organization', name: found.sourceName || 'VISTA24' },
+            publisher: {
+              '@type': 'Organization',
+              name: 'VISTA24',
+              url: `${origin}/`,
+              logo: { '@type': 'ImageObject', url: `${origin}/logo-512.png`, width: 512, height: 512 },
+            },
+          },
+          noscriptHtml: `<article><h1>${escapeHtmlAttr(found.titleVi)}</h1><p>${escapeHtmlAttr(summary)}</p><p>Nguồn: <a href="${escapeHtmlAttr(found.sourceUrl || origin)}">${escapeHtmlAttr(found.sourceName || 'VISTA24')}</a></p></article>`,
+        };
+      }
+    } catch {
+      // Keep graceful 200 fallback if feed cache is cold
+      return defaultMeta;
+    }
+    return {
+      ...defaultMeta,
+      httpStatus: 404,
+      title: 'Không tìm thấy bài viết — VISTA24',
+      canonicalUrl: `${origin}/`,
+    };
+  }
+
+  return defaultMeta;
+}
+

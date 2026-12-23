@@ -2,6 +2,12 @@ import React, { useState } from 'react';
 import { ArrowLeft, Download, ShieldCheck, Trash2, Send } from 'lucide-react';
 import type { Lang } from '../types';
 import { clearLocalUserData, exportLocalUserDataJson } from '../lib/vistaPlatform';
+import {
+  openConsentPreferences,
+  setAnalyticsConsentOnly,
+  useConsentState,
+  withdrawAllConsent,
+} from '../lib/consent';
 
 interface VistaPoliciesViewProps {
   lang: Lang;
@@ -32,13 +38,8 @@ export const VistaPoliciesView: React.FC<VistaPoliciesViewProps> = ({
   getIdToken,
 }) => {
   const [tab, setTab] = useState<PolicyTab>('privacy');
-  const [analyticsConsent, setAnalyticsConsent] = useState(() => {
-    try {
-      return localStorage.getItem('tm24_consent_analytics') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const consentState = useConsentState();
+  const analyticsConsent = consentState.analytics;
   const [complaintType, setComplaintType] = useState<'correction' | 'retraction' | 'clarification' | 'complaint'>('correction');
   const [complaintUrl, setComplaintUrl] = useState('');
   const [complaintSummary, setComplaintSummary] = useState('');
@@ -63,13 +64,7 @@ export const VistaPoliciesView: React.FC<VistaPoliciesViewProps> = ({
   ];
 
   const handleToggleConsent = () => {
-    const next = !analyticsConsent;
-    setAnalyticsConsent(next);
-    try {
-      localStorage.setItem('tm24_consent_analytics', String(next));
-    } catch {
-      // ignore
-    }
+    setAnalyticsConsentOnly(!analyticsConsent);
   };
 
   const handleExport = () => {
@@ -245,23 +240,42 @@ export const VistaPoliciesView: React.FC<VistaPoliciesViewProps> = ({
             </h2>
             <p>
               {lang === 'en'
-                ? 'VISTA24 uses essential browser storage for reading preferences, bookmarks, theme, and language. When advertising is active on production (vista24.asia), third-party partners such as Google AdSense may use cookies to serve personalized or non-personalized ads according to your consent and regional regulations (EEA/UK/US/VN).'
-                : 'VISTA24 sử dụng bộ nhớ trình duyệt thiết yếu cho giao diện, ngôn ngữ và bài đã lưu. Khi quảng cáo hoạt động trên production (vista24.asia), đối tác như Google AdSense có thể dùng cookie để hiển thị quảng cáo cá nhân hóa hoặc không cá nhân hóa theo lựa chọn đồng thuận của bạn.'}
+                ? 'VISTA24 uses essential browser storage for reading preferences, bookmarks, theme, and language. Advertising scripts (Google AdSense) and optional analytics remain blocked until you explicitly grant consent.'
+                : 'VISTA24 sử dụng bộ nhớ trình duyệt thiết yếu cho giao diện, ngôn ngữ và bài đã lưu. Mã quảng cáo (Google AdSense) và phân tích tùy chọn luôn bị chặn cho đến khi bạn chủ động đồng ý.'}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                try {
-                  localStorage.removeItem('tm24_consent_ads_v1');
-                  window.dispatchEvent(new CustomEvent('vista24:consent-changed'));
-                } catch {
-                  // ignore
-                }
-              }}
-              className="px-4 py-2 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-md hover:bg-stone-100 dark:hover:bg-stone-800"
-            >
-              {lang === 'en' ? 'Reset cookie consent preferences' : 'Đặt lại tùy chọn đồng thuận Cookie'}
-            </button>
+            <div className="p-3.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-xs space-y-1">
+              <div className="font-mono">
+                {lang === 'en' ? 'Ad consent status:' : 'Trạng thái đồng thuận quảng cáo:'}{' '}
+                <strong className="uppercase">{consentState.ads}</strong> ·{' '}
+                {lang === 'en' ? 'Analytics:' : 'Phân tích:'}{' '}
+                <strong>{consentState.analytics ? 'ON' : 'OFF'}</strong>
+              </div>
+              <p className="text-stone-500 dark:text-stone-400">
+                {consentState.certifiedCmpDetected
+                  ? lang === 'en'
+                    ? 'A Google-certified CMP framework (__tcfapi) was detected on this page.'
+                    : 'Đã phát hiện khung CMP đạt chứng nhận (__tcfapi) trên trang.'
+                  : lang === 'en'
+                    ? 'Note: The built-in preference banner stores choices locally on your browser and is not a Google-certified TCF v2.2 CMP.'
+                    : 'Lưu ý: Hộp thoại mặc định chỉ lưu lựa chọn trên trình duyệt của bạn, chưa phải CMP đạt chứng nhận Google TCF v2.2.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => openConsentPreferences()}
+                className="px-4 py-2 text-xs font-semibold bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] rounded-md cursor-pointer"
+              >
+                {lang === 'en' ? 'Manage cookie preferences' : 'Mở tùy chọn Cookie'}
+              </button>
+              <button
+                type="button"
+                onClick={() => withdrawAllConsent()}
+                className="px-4 py-2 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-md hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+              >
+                {lang === 'en' ? 'Withdraw all consent' : 'Rút lại toàn bộ đồng thuận'}
+              </button>
+            </div>
           </>
         )}
 

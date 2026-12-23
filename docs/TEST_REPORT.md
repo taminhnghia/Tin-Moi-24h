@@ -1,31 +1,25 @@
-# VISTA24 V4.0 — Test & Verification Report
+# VISTA24 V4.6.0 — Test & Verification Report
 
-**Version**: `4.0.0`  
-**Date**: 2026-12-21
+**Version**: `4.6.0`  
+**Date**: 2026-12-23
 
-## Automated Tests Executed
+## Automated Verification Summary
 
-| Suite / Command | Result | Details |
+| Check / Suite | Result | Details |
 | :--- | :--- | :--- |
-| `npm test` (`tests/vista.test.ts`) | **PASS (12/12)** | Identity/version (`4.0.0`), default-OFF flags, entitlements matrix, canonical URL normalization, SSRF guards, internal route sanitization, prompt-injection defense, rate limiter, SWR/quota helpers, source health, SEO slug/image dedup, editorial scoring. |
-| `npm run test:integration` (`tests/vista.integration.test.ts`) | **PASS (14/14)** | Public routes without auth, `401` on missing token, `403` for regular user on admin/editor routes, authorized admin audit log & editorial pins, CORS allowlist, corrections validation/intake, SSRF IP blocking, secret redaction (including short JWT signatures), `MemoryLruCacheStore` TTL/eviction, circuit breaker `closed -> open -> half-open -> closed`, exponential backoff retry, AI Gateway quota & honest `NO_PROVIDER`, Event Graph clustering/citations, CSV formula neutralization. |
-| `npm run lint` (`tsc --noEmit`) | **PASS (0 errors)** | Verified after CORS tightening and cache snapshot cleanup. |
-| `npm run build` (`vite build`) | **PASS** | Production bundle compiles cleanly. |
-| Live smoke check (`127.0.0.1:3000`) | **PASS** | `200` on `/`, `/api/health` (`v4.0.0`), `/api/vista/status`, `/api/vista/sources` (`65`), `/api/vista/events` (`18` events / `55` articles), `/api/vista/ai-usage`, `/api/vista/corrections`, `/sitemap.xml` (`15.4 KB`), `/rss.xml` (`27.0 KB`). `401` without auth on `/api/vista/audit-logs`, `/api/account/delete-request`, `/api/cms/auto-editorial`, `/api/news/sync-sources`, `/api/cms/seo-titles`. CORS rejects `https://evil.vercel.app` (`403`) and allows `https://vista24.asia` (`200`). |
-| `bun audit` | **3 moderate (build-time only)** | Transitive advisories in `glob`/`minimatch` pulled by `vite-plugin-pwa`, `eslint`, and `@firebase/eslint-plugin-security-rules`; no runtime app-code vulnerabilities reported. |
+| `npx eslint firestore.rules` | **PASS (exit 0)** | Zero errors/warnings after adding optional `cmpScriptUrl`, admin-only `adContracts`, and PII-isolated `newsletterSubscribers`. |
+| `deploy_firebase` (`firestore.rules`) | **DEPLOYED** | Rules deployed to project `gen-lang-client-0963983235` / database `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f`. |
+| `npm run lint` (`tsc --noEmit`) | **PASS (0 errors)** | Clean TypeScript compile across client and server. |
+| `compile_applet` (`vite build`) | **PASS** | Production client bundle compiled cleanly. |
+| `npm test` (`tests/vista.test.ts`) | **PASS (14/14)** | Includes V4.6 tests for `hasAdConsent` (`unset`/`rejected` blocked), `isSafeExternalUrl`, and `isAllowedCertifiedCmpUrl`. |
+| `tests/vista.integration.test.ts` | **PASS (26/26)** | Executed via `timeout 60 npx tsx --test --test-force-exit tests/vista.integration.test.ts`. Covers RBAC, bot filtering (`filtered_bot`), impression deduplication (`deduplicated`), contracts CRUD & separated revenue ledger, newsletter consent + RBAC, first-party analytics summary + RBAC, sitemap (`phap-luat`), and `GET /api/seo/meta` (`200` / `404`). |
+| `e2e/vista.spec.ts` (Playwright) | **NOT EXECUTED** | Playwright/Chromium binaries are not installed in this container (`PLAYWRIGHT_NOT_INSTALLED`). Spec is updated for `4.6.0`, `/ads.txt`, `/sitemap.xml`, `/rss.xml`, and mobile overflow check. Run `npx playwright test` in CI or locally. |
 
-**Total executed automated tests**: **26/26 passed** (`0` failed, `0` skipped).
+**Total executed automated tests**: **40/40 passed** (`0` failed).
 
-## Issues Found & Fixed During Verification
-1. `tests/vista.test.ts:30`: Expected version `'3.0.0'` after V4.0 bump → updated assertion to `'4.0.0'` (**resolved, 12/12 pass**).
-2. `tsconfig.json`: Included `e2e/vista.spec.ts` and `playwright.config.ts` without `@playwright/test` installed → added to `exclude` (**resolved**).
-3. `src/App.tsx`: `getIdToken` referenced non-existent auth property → updated to `rt.lib.auth.currentUser` (**resolved**).
-4. `tests/vista.integration.test.ts` (`redacts sensitive tokens and API keys from error strings`): Short JWT signature was not matched by `{10,}` regex in `server/vistaAuth.ts` → tightened regex to `{6,}\.{6,}\.{4,}` (**resolved, 14/14 pass**).
-5. `server/vistaAuth.ts`: Scoped CORS preview matching from any `*.vercel.app` / `*.run.app` host to exact configured env hosts (`VERCEL_URL`, `VERCEL_BRANCH_URL`, `APP_URL`, `VISTA_ALLOWED_ORIGINS`) and VISTA24 preview prefixes (**resolved & live-verified: `evil.vercel.app -> 403`**).
-6. `server/vistaCache.ts`: Avoided redundant `getSnapshots()` calls inside `getStorageStatusSnapshot()` (**resolved**).
-
-## Not Executed / Honest Gaps
-- **Playwright E2E (`e2e/vista.spec.ts`)**: Authored and ready (`playwright.config.ts`), **NOT executed** in this container because `@playwright/test` and Chromium browser binaries are not installed.
-- **`npm ci`**: **NOT executed** because this repository uses `bun.lock` and does not contain a `package-lock.json`. GitHub Actions CI (`.github/workflows/ci.yml`) is configured with `bun install --frozen-lockfile`.
-- **Live Firebase IAM revocation & Auth deletion tests**: Require an upgraded Firebase project with IAM service account credentials; not exercised on Starter Tier.
-- **External AI provider live latency tests**: Not run without production keys; `NO_PROVIDER` fallback behavior is covered by integration tests.
+## Honest Unverified / External Items
+- **Google AdSense approval & live fill**: Cannot be verified from inside the sandbox; must be checked inside Google AdSense console on `https://vista24.asia/`.
+- **Google Funding Choices TCF v2.2 CMP**: Optional `cmpScriptUrl` field is ready; the default built-in banner is local browser storage only and **is NOT TCF v2.2 certified**.
+- **Google AdSense Management API live earnings**: Requires user OAuth sign-in or Vercel server-side `ADSENSE_OAUTH_*` environment variables.
+- **Persistent multi-instance analytics & newsletter**: Currently backed by per-instance bounded server memory (and `newsletterSubscribers` Firestore rules are ready for durable client/Admin SDK persistence); requires Redis/Firestore server adapter credentials for cross-instance aggregation.
+- **Playwright E2E & Vercel production SSR check**: Run `npx playwright test` in CI and verify `curl -I https://vista24.asia/ads.txt` and `curl -I https://vista24.asia/tin/does-not-exist` after deployment.

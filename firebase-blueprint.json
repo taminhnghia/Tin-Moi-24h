@@ -476,6 +476,7 @@
         "allowInPreview": { "type": "boolean" },
         "inFeedFrequency": { "type": "integer" },
         "cmpEnabled": { "type": "boolean" },
+        "cmpScriptUrl": { "type": "string", "maxLength": 300 },
         "disabledCategories": { "type": "array", "description": "Up to 20 disabled category IDs." },
         "disabledDevices": { "type": "array", "description": "Up to 3 disabled device types." },
         "placements": { "type": "array", "description": "Up to 12 ad placement configuration objects." },
@@ -556,6 +557,46 @@
         "impressions", "clicks", "createdAt", "updatedAt"
       ]
     },
+    "AdContract": {
+      "title": "AdContract",
+      "description": "Admin-only direct advertising contract and invoice tracking ledger.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "advertiserId": { "type": "string", "maxLength": 64 },
+        "advertiserName": { "type": "string", "maxLength": 120 },
+        "contractNumber": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "status": { "type": "string", "enum": ["draft", "signed", "active", "completed", "cancelled"] },
+        "invoiceStatus": { "type": "string", "enum": ["unbilled", "invoiced", "partially_paid", "paid", "overdue"] },
+        "contractedAmountVnd": { "type": "integer" },
+        "invoicedAmountVnd": { "type": "integer" },
+        "collectedAmountVnd": { "type": "integer" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "advertiserId", "advertiserName", "contractNumber", "title", "status", "invoiceStatus",
+        "contractedAmountVnd", "invoicedAmountVnd", "collectedAmountVnd",
+        "startDate", "endDate", "notes", "createdAt", "updatedAt"
+      ]
+    },
+    "NewsletterSubscriber": {
+      "title": "NewsletterSubscriber",
+      "description": "PII-isolated newsletter subscription with explicit reader consent.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "lang": { "type": "string", "enum": ["vi", "en"] },
+        "consentGiven": { "type": "boolean" },
+        "source": { "type": "string", "maxLength": 40 },
+        "subscribedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "lang", "consentGiven", "source", "subscribedAt"]
+    },
     "AdAuditLog": {
       "title": "AdAuditLog",
       "description": "Append-only admin audit log for monetization changes.",
@@ -614,6 +655,14 @@
     "/adCampaigns/{campaignId}": {
       "schema": { "$ref": "#/entities/AdCampaign" },
       "description": "Direct ad campaigns; public reads allowed only for active status."
+    },
+    "/adContracts/{contractId}": {
+      "schema": { "$ref": "#/entities/AdContract" },
+      "description": "Admin-only direct advertising contracts, invoices, and payment collection tracking."
+    },
+    "/newsletterSubscribers/{subscriberId}": {
+      "schema": { "$ref": "#/entities/NewsletterSubscriber" },
+      "description": "PII-isolated newsletter subscriptions (public create with consent, admin-only read/delete)."
     },
     "/adAuditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AdAuditLog" },

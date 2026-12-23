@@ -18,6 +18,8 @@ export type AdProvider = 'adsense' | 'direct' | 'hybrid';
 export type AdDeviceTarget = 'all' | 'desktop' | 'mobile' | 'tablet';
 export type CampaignType = 'banner' | 'sponsored_article';
 export type CampaignStatus = 'draft' | 'active' | 'paused' | 'ended';
+export type ContractStatus = 'draft' | 'signed' | 'active' | 'completed' | 'cancelled';
+export type InvoiceStatus = 'unbilled' | 'invoiced' | 'partially_paid' | 'paid' | 'overdue';
 
 export interface AdPlacementConfig {
   id: AdPlacementId;
@@ -81,6 +83,24 @@ export interface DirectAdCampaign {
   updatedAt: string;
 }
 
+export interface DirectAdContract {
+  id: string;
+  advertiserId: string;
+  advertiserName: string;
+  contractNumber: string;
+  title: string;
+  status: ContractStatus;
+  invoiceStatus: InvoiceStatus;
+  contractedAmountVnd: number;
+  invoicedAmountVnd: number;
+  collectedAmountVnd: number;
+  startDate: string;
+  endDate: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface MonetizationConfig {
   globalEnabled: boolean;
   publisherId: string;
@@ -89,6 +109,7 @@ export interface MonetizationConfig {
   allowInPreview: false;
   inFeedFrequency: number;
   cmpEnabled: boolean;
+  cmpScriptUrl?: string;
   disabledCategories: string[];
   disabledDevices: ('desktop' | 'mobile' | 'tablet')[];
   placements: AdPlacementConfig[];
@@ -107,7 +128,16 @@ export interface MonetizationAuditEntry {
 
 export interface RevenueApiStatus {
   adsenseManagementApi: {
-    status: 'connected' | 'not_connected';
+    status:
+      | 'connected'
+      | 'not_connected'
+      | 'unauthorized'
+      | 'forbidden'
+      | 'quota_exceeded'
+      | 'account_mismatch'
+      | 'pending_approval'
+      | 'zero_revenue'
+      | 'unavailable';
     reason: string;
     requiredEnvVars: string[];
     metrics: null | {
@@ -126,7 +156,11 @@ export interface RevenueApiStatus {
     advertiserCount: number;
     campaignCount: number;
     activeCampaigns: number;
+    contractCount?: number;
     totalContractValueVnd: number;
+    contractedRevenueVnd: number;
+    invoicedRevenueVnd: number;
+    collectedRevenueVnd: number;
     totalBudgetVnd: number;
     totalImpressions: number;
     totalClicks: number;
@@ -339,11 +373,82 @@ export function isWithinSchedule(startDate?: string, endDate?: string, nowMs = D
   return true;
 }
 
-export function loadAdSenseScriptOnce(publisherId: string): boolean {
+export function isSafeExternalUrl(raw: string | undefined | null): boolean {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return false;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedCertifiedCmpUrl(raw: string | undefined | null): boolean {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return false;
+  try {
+    const parsed = new URL(cleaned);
+    return parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === 'fundingchoicesmessages.google.com';
+  } catch {
+    return false;
+  }
+}
+
+export function loadCertifiedCmpScriptOnce(cmpScriptUrl: string): boolean {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  if (!isProductionAdHost(window.location.hostname)) return false;
+  if (isAdminOrExcludedPath(window.location.pathname)) return false;
+  if (!isAllowedCertifiedCmpUrl(cmpScriptUrl)) return false;
+
+  const existing = document.querySelector('script[data-vista24-cmp="true"]');
+  if (existing) return true;
+
+  const script = document.createElement('script');
+  script.async = true;
+  script.dataset.vista24Cmp = 'true';
+  script.src = cmpScriptUrl.trim();
+  document.head.appendChild(script);
+  return true;
+}
+
+export type ConsentChoice = 'all' | 'non_personalized' | 'rejected' | 'unset';
+
+export const CONSENT_STORAGE_KEY = 'tm24_consent_ads_v1';
+
+export function hasAdConsent(choice: ConsentChoice): boolean {
+  return choice === 'all' || choice === 'non_personalized';
+}
+
+export function loadAdSenseScriptOnce(
+  publisherId: string,
+  options?: { consent?: ConsentChoice; globalEnabled?: boolean },
+): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  if (options?.globalEnabled === false) return false;
   if (!isValidPublisherId(publisherId)) return false;
   if (!isProductionAdHost(window.location.hostname)) return false;
   if (isAdminOrExcludedPath(window.location.pathname)) return false;
+
+  const effectiveConsent = options?.consent ?? readConsentChoice();
+  // Strictly refuse to load AdSense when consent is 'unset' or 'rejected'
+  if (!hasAdConsent(effectiveConsent)) return false;
 
   const existing = document.querySelector<HTMLScriptElement>(
     'script[data-vista24-adsense="true"], script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]',
@@ -360,10 +465,6 @@ export function loadAdSenseScriptOnce(publisherId: string): boolean {
   document.head.appendChild(script);
   return true;
 }
-
-export type ConsentChoice = 'all' | 'non_personalized' | 'rejected' | 'unset';
-
-export const CONSENT_STORAGE_KEY = 'tm24_consent_ads_v1';
 
 export function readConsentChoice(): ConsentChoice {
   try {

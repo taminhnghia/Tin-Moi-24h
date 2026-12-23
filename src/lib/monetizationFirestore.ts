@@ -17,13 +17,17 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   DEFAULT_AD_PLACEMENTS,
   DEFAULT_PUBLISHER_ID,
+  isAllowedCertifiedCmpUrl,
   isValidPublisherId,
   isWithinSchedule,
   type AdPlacementConfig,
   type AdPlacementId,
   type AdsTxtPartner,
+  type ContractStatus,
   type DirectAdCampaign,
+  type DirectAdContract,
   type DirectAdvertiser,
+  type InvoiceStatus,
   type MonetizationAuditEntry,
   type MonetizationConfig,
 } from './monetization';
@@ -116,6 +120,9 @@ export function normalizeMonetizationDoc(data: Record<string, unknown>): Monetiz
     allowInPreview: false,
     inFeedFrequency: Math.max(2, Math.min(20, Math.round(Number(data.inFeedFrequency) || 4))),
     cmpEnabled: data.cmpEnabled !== false,
+    cmpScriptUrl: isAllowedCertifiedCmpUrl(String(data.cmpScriptUrl || '').trim())
+      ? String(data.cmpScriptUrl || '').trim().slice(0, 300)
+      : '',
     disabledCategories,
     disabledDevices,
     placements: sanitizePlacements((data.placements as AdPlacementConfig[]) || DEFAULT_AD_PLACEMENTS),
@@ -149,6 +156,9 @@ export async function saveMonetizationConfigToFirestore(
     allowInPreview: false as const,
     inFeedFrequency: Math.max(2, Math.min(20, Math.round(Number(config.inFeedFrequency) || 4))),
     cmpEnabled: Boolean(config.cmpEnabled),
+    cmpScriptUrl: isAllowedCertifiedCmpUrl(String(config.cmpScriptUrl || '').trim())
+      ? String(config.cmpScriptUrl || '').trim().slice(0, 300)
+      : '',
     disabledCategories: Array.from(
       new Set((config.disabledCategories || []).map((c) => String(c).trim().slice(0, 40)).filter(Boolean)),
     ).slice(0, 20),
@@ -409,4 +419,109 @@ export async function appendAdAuditLogToFirestore(
 
 export function filterActiveScheduledCampaigns(campaigns: DirectAdCampaign[]): DirectAdCampaign[] {
   return campaigns.filter((c) => c.status === 'active' && isWithinSchedule(c.startDate, c.endDate));
+}
+
+const VALID_CONTRACT_STATUSES = new Set<ContractStatus>(['draft', 'signed', 'active', 'completed', 'cancelled']);
+const VALID_INVOICE_STATUSES = new Set<InvoiceStatus>(['unbilled', 'invoiced', 'partially_paid', 'paid', 'overdue']);
+
+export async function fetchContractsFromFirestore(): Promise<DirectAdContract[]> {
+  const path = 'adContracts';
+  try {
+    const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const rawStatus = String(data.status || 'draft') as ContractStatus;
+      const rawInvoice = String(data.invoiceStatus || 'unbilled') as InvoiceStatus;
+      return {
+        id: String(data.id || d.id),
+        advertiserId: String(data.advertiserId || ''),
+        advertiserName: String(data.advertiserName || ''),
+        contractNumber: String(data.contractNumber || ''),
+        title: String(data.title || ''),
+        status: VALID_CONTRACT_STATUSES.has(rawStatus) ? rawStatus : 'draft',
+        invoiceStatus: VALID_INVOICE_STATUSES.has(rawInvoice) ? rawInvoice : 'unbilled',
+        contractedAmountVnd: Math.max(0, Math.round(Number(data.contractedAmountVnd) || 0)),
+        invoicedAmountVnd: Math.max(0, Math.round(Number(data.invoicedAmountVnd) || 0)),
+        collectedAmountVnd: Math.max(0, Math.round(Number(data.collectedAmountVnd) || 0)),
+        startDate: String(data.startDate || ''),
+        endDate: String(data.endDate || ''),
+        notes: String(data.notes || ''),
+        createdAt: toIsoString(data.createdAt),
+        updatedAt: toIsoString(data.updatedAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createContractInFirestore(
+  input: Omit<DirectAdContract, 'id' | 'createdAt' | 'updatedAt'>,
+  explicitId?: string,
+): Promise<DirectAdContract> {
+  const id = explicitId && SAFE_ID_RE.test(explicitId) ? explicitId : makeSafeId('ctr');
+  const path = `adContracts/${id}`;
+  const clampVnd = (n: number) => Math.max(0, Math.min(100000000000, Math.round(Number(n) || 0)));
+  const payload = {
+    id,
+    advertiserId: String(input.advertiserId || '').slice(0, 64),
+    advertiserName: String(input.advertiserName || '').trim().slice(0, 120),
+    contractNumber: String(input.contractNumber || '').trim().slice(0, 60),
+    title: String(input.title || '').trim().slice(0, 140),
+    status: VALID_CONTRACT_STATUSES.has(input.status) ? input.status : ('draft' as ContractStatus),
+    invoiceStatus: VALID_INVOICE_STATUSES.has(input.invoiceStatus) ? input.invoiceStatus : ('unbilled' as InvoiceStatus),
+    contractedAmountVnd: clampVnd(input.contractedAmountVnd),
+    invoicedAmountVnd: clampVnd(input.invoicedAmountVnd),
+    collectedAmountVnd: clampVnd(input.collectedAmountVnd),
+    startDate: String(input.startDate || '').slice(0, 20),
+    endDate: String(input.endDate || '').slice(0, 20),
+    notes: String(input.notes || '').trim().slice(0, 500),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'adContracts', id), payload);
+    const nowIso = new Date().toISOString();
+    return {
+      ...payload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateContractInFirestore(
+  id: string,
+  patch: Partial<Pick<DirectAdContract, 'status' | 'invoiceStatus' | 'invoicedAmountVnd' | 'collectedAmountVnd' | 'notes'>>,
+): Promise<void> {
+  if (!SAFE_ID_RE.test(id)) return;
+  const path = `adContracts/${id}`;
+  const updateData: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (patch.status && VALID_CONTRACT_STATUSES.has(patch.status)) updateData.status = patch.status;
+  if (patch.invoiceStatus && VALID_INVOICE_STATUSES.has(patch.invoiceStatus)) updateData.invoiceStatus = patch.invoiceStatus;
+  if (typeof patch.invoicedAmountVnd === 'number') {
+    updateData.invoicedAmountVnd = Math.max(0, Math.min(100000000000, Math.round(patch.invoicedAmountVnd)));
+  }
+  if (typeof patch.collectedAmountVnd === 'number') {
+    updateData.collectedAmountVnd = Math.max(0, Math.min(100000000000, Math.round(patch.collectedAmountVnd)));
+  }
+  if (typeof patch.notes === 'string') updateData.notes = patch.notes.trim().slice(0, 500);
+  try {
+    await updateDoc(doc(db, 'adContracts', id), updateData);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteContractFromFirestore(id: string): Promise<void> {
+  if (!SAFE_ID_RE.test(id)) return;
+  const path = `adContracts/${id}`;
+  try {
+    await deleteDoc(doc(db, 'adContracts', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }

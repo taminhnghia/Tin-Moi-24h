@@ -66,13 +66,65 @@ async function startServer() {
         },
       })
     );
-    app.get('*', (_req, res) => {
+    app.get('*', async (req, res) => {
       const indexFile = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexFile)) {
+      if (!fs.existsSync(indexFile)) {
+        return res.status(404).send('Build output not found. Run npm run build first.');
+      }
+      try {
+        const htmlRaw = fs.readFileSync(indexFile, 'utf8');
+        const { resolveSsrMeta } = await import('./server/apiApp.js');
+        const meta = await resolveSsrMeta(req.path, process.env.APP_URL || 'https://vista24.asia');
+        const esc = (v: string) =>
+          String(v || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        let html = htmlRaw
+          .replace(/<title>[^<]*<\/title>/i, `<title>${esc(meta.title)}</title>`)
+          .replace(
+            /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+            `<meta name="description" content="${esc(meta.description)}" />`,
+          )
+          .replace(
+            /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
+            `<link rel="canonical" href="${esc(meta.canonicalUrl)}" />`,
+          )
+          .replace(
+            /<meta\s+property="og:type"\s+content="[^"]*"\s*\/?>/i,
+            `<meta property="og:type" content="${meta.ogType}" />`,
+          )
+          .replace(
+            /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
+            `<meta property="og:url" content="${esc(meta.canonicalUrl)}" />`,
+          )
+          .replace(
+            /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+            `<meta property="og:title" content="${esc(meta.title)}" />`,
+          )
+          .replace(
+            /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+            `<meta property="og:description" content="${esc(meta.description)}" />`,
+          )
+          .replace(
+            /<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,
+            `<meta property="og:image" content="${esc(meta.imageUrl)}" />`,
+          );
+        if (meta.jsonLd) {
+          html = html.replace(
+            '</head>',
+            `<script type="application/ld+json">${JSON.stringify(meta.jsonLd).replace(/</g, '\\u003c')}</script></head>`,
+          );
+        }
+        if (meta.noscriptHtml) {
+          html = html.replace('<div id="root"></div>', `<div id="root"></div><noscript>${meta.noscriptHtml}</noscript>`);
+        }
         res.setHeader('Cache-Control', 'no-cache');
-        res.sendFile(indexFile);
-      } else {
-        res.status(404).send('Build output not found. Run npm run build first.');
+        return res.status(meta.httpStatus).type('text/html; charset=utf-8').send(html);
+      } catch {
+        res.setHeader('Cache-Control', 'no-cache');
+        return res.sendFile(indexFile);
       }
     });
   }

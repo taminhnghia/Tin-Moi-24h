@@ -2,6 +2,29 @@
 
 All notable changes to VISTA24 are documented in this file.
 
+## [4.6.0] — 2026-12-23
+
+### Added
+- **Reactive Centralized Consent Store (`src/lib/consent.ts`)**: Replaced ad-hoc localStorage reads with reactive state (`useConsentState()`), synced `gtag('consent', 'update', ...)`, withdraw-all action, and footer Cookie Preferences trigger (`openConsentPreferences()`).
+- **Consent-Gated Analytics & Newsletter (`src/lib/analytics.ts`, `server/vistaAnalytics.ts`)**: Added optional GA4 Consent Mode v2 loader (`VITE_GA4_MEASUREMENT_ID`), privacy-safe first-party readership summary (`GET /api/vista/analytics/summary`, admin RBAC), and newsletter subscription (`POST/GET /api/vista/newsletter`) requiring explicit consent.
+- **Monetization Center V1.1 (`src/components/MonetizationCenter.tsx`)**: Added Global Emergency Ad Disable Switch (`globalEnabled`), optional Google Funding Choices CMP script URL (`cmpScriptUrl`), **Contracts & Invoices** tab (`adContracts` Firestore collection + `/api/monetization/contracts`), **Sponsored Articles** tab, separated Estimated / Contracted / Invoiced / Collected revenue ledger, all 9 AdSense Management API states, and live first-party readership summary.
+- **Viewable Ad Tracking & Hardening**: Switched direct campaign impressions to `IntersectionObserver` (`threshold: 0.5`, ≥1000ms), added bot User-Agent filtering (`filtered_bot`) and bounded TTL deduplication (`deduplicated`), plus safe URL validation (`isSafeExternalUrl`, `isAllowedCertifiedCmpUrl`).
+- **SSR Metadata & SEO Status Codes (`server/apiApp.ts`, `server.ts`)**: Added `resolveSsrMeta()` & `GET /api/seo/meta`, dynamic `NewsArticle` JSON-LD / OpenGraph / `<noscript>` excerpt injection in production `server.ts`, proper `404` status for unknown `/chuyen-muc/*` and `/tin/*` routes, fixed `phap-luat` in `SEO_CATEGORIES` (replaced `doi-song`), and updated `public/robots.txt`.
+- **Docs**: Added `docs/MONETIZATION_GUIDE.md` and `docs/PRODUCTION_CHECKLIST.md`; updated `CHANGELOG.md` and `docs/TEST_REPORT.md`.
+
+### Fixed
+- Removed unconditional inline `adsbygoogle.js` loader from `index.html` (now loaded strictly once on production hosts when permitted by consent).
+- Fixed `consent=unset` bug in `AdSenseSlot.tsx` (`hasAdConsent()` now blocks both `'unset'` and `'rejected'`).
+- Removed silent `accounts[0]` fallback in `server/vistaAdSenseApi.ts`; strictly enforces account/publisher match (`403 account_mismatch`) and redacts tokens from errors.
+- Wired `globalEnabled` emergency kill switch across all 8 placements in `src/App.tsx` and `src/components/ArticleReader.tsx`.
+- Fixed duplicate `previewAdsInAdmin` JSX prop and `trackArticleRead()` argument shape.
+- Added honest disclaimers that the built-in consent banner is local storage only and NOT a Google-certified TCF v2.2 CMP.
+
+### Changed
+- Renamed package from `react-example` to `vista24` and bumped version to `4.6.0` (`package.json`, `src/lib/version.ts`, `server/vistaCore.ts`).
+- Extended `firebase-blueprint.json` and `firestore.rules` (ESLint clean, deployed) with optional `cmpScriptUrl`, admin-only `adContracts`, and PII-isolated `newsletterSubscribers`.
+- Updated `tests/vista.test.ts` (14/14 pass), `tests/vista.integration.test.ts` (26/26 pass), and `e2e/vista.spec.ts` (ready for CI/local Playwright).
+
 ## [4.5.0] — 2026-12-22
 
 ### Added

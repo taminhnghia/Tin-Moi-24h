@@ -1,17 +1,20 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { AdSenseSettings, Lang } from '../types';
 import { t } from '../lib/i18n';
+import { useConsentState } from '../lib/consent';
 import {
   DEFAULT_AD_PLACEMENTS,
   LEGACY_TO_PLACEMENT_ID,
   detectClientDevice,
+  hasAdConsent,
   isAdminOrExcludedPath,
   isProductionAdHost,
+  isSafeExternalUrl,
   isValidPublisherId,
   isValidSlotId,
+  isWithinSchedule,
   loadAdSenseScriptOnce,
-  readConsentChoice,
   type AdPlacementId,
   type LegacyPlacementKey,
 } from '../lib/monetization';
@@ -27,6 +30,8 @@ export interface ActiveDirectCampaignLite {
   sponsorLabel: string;
   summary: string;
   categories?: string[];
+  startDate?: string;
+  endDate?: string;
 }
 
 interface AdSenseSlotProps {
@@ -37,6 +42,7 @@ interface AdSenseSlotProps {
   category?: string;
   directCampaign?: ActiveDirectCampaignLite | null;
   previewInAdmin?: boolean;
+  globalEnabled?: boolean;
   slotIdOverride?: string;
   enabledOverride?: boolean;
   disabledCategories?: string[];
@@ -58,14 +64,21 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
   category,
   directCampaign = null,
   previewInAdmin = false,
+  globalEnabled = true,
   slotIdOverride,
   enabledOverride,
   disabledCategories = [],
   disabledDevices = [],
   pageExclusions = [],
 }) => {
-  const pushedRef = useRef(false);
+  const insRef = useRef<HTMLModElement | null>(null);
+  const directCardRef = useRef<HTMLElement | null>(null);
   const trackedImpRef = useRef<string | null>(null);
+  const [adUnfilled, setAdUnfilled] = useState(false);
+
+  // Reactive centralized consent state — never fires ads when consent is 'unset' or 'rejected'
+  const consentSnapshot = useConsentState();
+  const consent = consentSnapshot.ads;
 
   const placementId: AdPlacementId = useMemo(() => {
     if (placement in LEGACY_TO_PLACEMENT_ID) {
@@ -94,7 +107,6 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
   const isProdHost = typeof window !== 'undefined' ? isProductionAdHost(window.location.hostname) : false;
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
   const device = detectClientDevice();
-  const consent = typeof window !== 'undefined' ? readConsentChoice() : 'unset';
 
   const isExcluded =
     !previewInAdmin &&
@@ -103,49 +115,112 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
       disabledDevices.includes(device) ||
       (meta.deviceTarget !== 'all' && meta.deviceTarget !== device));
 
-  const slotEnabled = (enabledOverride ?? true) && config.enabled && !isExcluded;
+  // Global emergency kill switch disables BOTH direct and AdSense units immediately
+  const slotEnabled = globalEnabled && (enabledOverride ?? true) && config.enabled && !isExcluded;
 
-  const hasDirectAd =
+  const hasSafeDirectCampaign =
     slotEnabled &&
     directCampaign &&
     directCampaign.placementId === placementId &&
+    isWithinSchedule(directCampaign.startDate, directCampaign.endDate) &&
+    isSafeExternalUrl(directCampaign.targetUrl) &&
     (!directCampaign.categories?.length || !category || directCampaign.categories.includes(category));
 
   const isLiveAdSense =
     !previewInAdmin &&
-    !hasDirectAd &&
+    !hasSafeDirectCampaign &&
     slotEnabled &&
     isProdHost &&
     !config.testMode &&
     isValidPublisherId(config.publisherId) &&
     isValidSlotId(slotId) &&
-    consent !== 'rejected';
+    hasAdConsent(consent);
 
+  // Reset unfilled state when navigating to a different slot
   useEffect(() => {
-    if (!hasDirectAd || !directCampaign || previewInAdmin) return;
-    if (trackedImpRef.current === directCampaign.id) return;
-    trackedImpRef.current = directCampaign.id;
-    void fetch('/api/monetization/track', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ campaignId: directCampaign.id, event: 'impression' }),
-    }).catch(() => {
-      // ignore network error
-    });
-  }, [hasDirectAd, directCampaign, previewInAdmin]);
+    setAdUnfilled(false);
+  }, [placementId, slotId]);
 
+  // Viewability-based impression tracking for Direct Campaigns (>=50% visible for >=1000ms)
+  useEffect(() => {
+    if (!hasSafeDirectCampaign || !directCampaign || previewInAdmin) return;
+    if (trackedImpRef.current === directCampaign.id) return;
+    const node = directCardRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+
+    let timer: number | null = null;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+          if (timer === null) {
+            timer = window.setTimeout(() => {
+              if (trackedImpRef.current === directCampaign.id) return;
+              trackedImpRef.current = directCampaign.id;
+              void fetch('/api/monetization/track', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  campaignId: directCampaign.id,
+                  event: 'impression',
+                  viewable: true,
+                }),
+              }).catch(() => {
+                // ignore network error
+              });
+              observer.disconnect();
+            }, 1000);
+          }
+        } else if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+      },
+      { threshold: [0.5] },
+    );
+
+    observer.observe(node);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [hasSafeDirectCampaign, directCampaign, previewInAdmin]);
+
+  // Load AdSense once with explicit consent & guard against duplicate pushes during React navigation
   useEffect(() => {
     if (!isLiveAdSense) return;
-    loadAdSenseScriptOnce(config.publisherId);
-    if (!pushedRef.current) {
+    const loaded = loadAdSenseScriptOnce(config.publisherId, { consent, globalEnabled });
+    if (!loaded) return;
+
+    const insEl = insRef.current;
+    if (!insEl) return;
+
+    // Observe AdSense unfilled attribute to collapse cleanly without layout jitter
+    const observer = new MutationObserver(() => {
+      if (insEl.getAttribute('data-ad-status') === 'unfilled') {
+        setAdUnfilled(true);
+      }
+    });
+    observer.observe(insEl, { attributes: true, attributeFilter: ['data-ad-status'] });
+
+    const alreadyInitialized =
+      insEl.dataset.vistaPushed === slotId ||
+      insEl.getAttribute('data-adsbygoogle-status') === 'done';
+
+    if (!alreadyInitialized) {
       try {
         (window.adsbygoogle = window.adsbygoogle || []).push({});
-        pushedRef.current = true;
+        insEl.dataset.vistaPushed = slotId;
       } catch {
         // Safely deferred if Google script hasn't finished initializing
       }
     }
-  }, [isLiveAdSense, config.publisherId, slotId]);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [isLiveAdSense, config.publisherId, slotId, consent, globalEnabled]);
 
   const handleDirectClick = () => {
     if (!directCampaign || previewInAdmin) return;
@@ -159,32 +234,44 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
     });
   };
 
-  // Never render fake placeholders or ads on dev/preview/admin/excluded pages
-  if (!hasDirectAd && !isLiveAdSense && !previewInAdmin) {
+  // Never render fake placeholders or ads on dev/preview/admin/excluded/unfilled pages
+  if ((!hasSafeDirectCampaign && !isLiveAdSense && !previewInAdmin) || (isLiveAdSense && adUnfilled)) {
     return null;
   }
 
-  if (hasDirectAd && directCampaign) {
+  if (hasSafeDirectCampaign && directCampaign) {
+    const isSponsored = directCampaign.type === 'sponsored_article';
+    const safeImg = directCampaign.imageUrl && isSafeExternalUrl(directCampaign.imageUrl) ? directCampaign.imageUrl : '';
     return (
       <aside
+        ref={directCardRef}
         aria-label={directCampaign.sponsorLabel || (lang === 'vi' ? 'Nội dung tài trợ' : 'Sponsored')}
         style={{ minHeight: `${meta.minHeightPx}px` }}
         className={`border border-amber-300/70 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/15 rounded-xl p-3.5 flex flex-col gap-2 ${className}`}
       >
         <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider font-semibold text-amber-800 dark:text-amber-300">
-          <span>{directCampaign.sponsorLabel || (lang === 'vi' ? 'Tài trợ · Sponsored' : 'Sponsored')}</span>
-          <span>{directCampaign.advertiserName}</span>
+          <span>
+            {directCampaign.sponsorLabel ||
+              (isSponsored
+                ? lang === 'vi'
+                  ? 'Bài viết tài trợ · Sponsored'
+                  : 'Sponsored Article'
+                : lang === 'vi'
+                  ? 'Quảng cáo tài trợ'
+                  : 'Sponsored')}
+          </span>
+          <span className="truncate">{directCampaign.advertiserName}</span>
         </div>
         <a
-          href={directCampaign.targetUrl || '#'}
+          href={directCampaign.targetUrl}
           target="_blank"
-          rel="noopener noreferrer sponsored"
+          rel="noopener noreferrer sponsored nofollow"
           onClick={handleDirectClick}
           className="flex flex-col sm:flex-row items-start gap-3 group"
         >
-          {directCampaign.imageUrl && (
+          {safeImg && (
             <img
-              src={directCampaign.imageUrl}
+              src={safeImg}
               alt={directCampaign.title}
               loading="lazy"
               className="w-full sm:w-36 h-24 object-cover rounded-lg border border-stone-200 dark:border-stone-800 shrink-0"
@@ -220,6 +307,7 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
         </div>
         <div className="my-1.5 overflow-hidden">
           <ins
+            ref={insRef}
             className="adsbygoogle block"
             data-ad-client={config.publisherId}
             data-ad-slot={slotId}
@@ -232,7 +320,7 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
     );
   }
 
-  // Strictly Admin-only preview box
+  // Strictly Admin-only wireframe preview (never fires network/ad requests)
   return (
     <aside
       aria-label={t(lang, 'sponsoredAd')}
@@ -240,7 +328,11 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
       className={`border border-dashed border-stone-300 dark:border-stone-700 bg-stone-100/60 dark:bg-stone-900/50 rounded-xl p-4 flex flex-col justify-between ${className}`}
     >
       <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider text-stone-500 dark:text-stone-400">
-        <span>{lang === 'vi' ? 'Xem trước Admin · Không hiển thị ở Dev/Preview' : 'Admin Preview · Hidden in Dev/Preview'}</span>
+        <span>
+          {lang === 'vi'
+            ? 'Xem trước Admin · Không gửi yêu cầu AdSense'
+            : 'Admin Wireframe · Zero AdSense Requests'}
+        </span>
         <span className="font-mono">{placementId}</span>
       </div>
       <div className="text-center py-3">
@@ -248,7 +340,7 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
           {lang === 'vi' ? meta.labelVi : meta.labelEn} ({meta.responsiveSize})
         </p>
         <p className="text-[11px] font-mono text-stone-500 dark:text-stone-400 mt-1">
-          {config.publisherId || 'Unset'} · slot:{slotId || 'auto/unset'}
+          {config.publisherId || 'Unset'} · slot:{slotId || 'unset'} · global:{globalEnabled ? 'ON' : 'OFF'}
         </p>
       </div>
     </aside>
