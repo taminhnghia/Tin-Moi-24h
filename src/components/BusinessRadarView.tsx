@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Lang, NewsArticle } from '../types';
 import { addNoteToWorkspace, loadWorkspaceState, saveWorkspaceState } from '../lib/vistaPlatform';
+import { BUSINESS_RADAR_TEMPLATES, type BusinessRadarTemplate } from '../lib/vistaEntities';
 
 interface BusinessRadarViewProps {
   lang: Lang;
@@ -58,7 +59,21 @@ export const BusinessRadarView: React.FC<BusinessRadarViewProps> = ({
   const [newCompany, setNewCompany] = useState('');
   const [newIndustry, setNewIndustry] = useState('');
   const [activeLens, setActiveLens] = useState<'all' | 'risk' | 'opportunity' | 'policy'>('all');
+  const [activeTemplateId, setActiveTemplateId] = useState<string>('');
   const [savedNotice, setSavedNotice] = useState('');
+
+  const applyTemplate = (tpl: BusinessRadarTemplate) => {
+    setActiveTemplateId(tpl.id);
+    const nextCompanies = Array.from(new Set(tpl.companies)).slice(0, 20);
+    const nextIndustries = Array.from(new Set([tpl.labelVi, ...tpl.keywords.slice(0, 4)])).slice(0, 18);
+    persistLists(nextCompanies, nextIndustries);
+    setSavedNotice(
+      lang === 'vi'
+        ? `Đã áp dụng mẫu "${tpl.labelVi}" (${tpl.reportCadence}). Bạn có thể chỉnh sửa tự do.`
+        : `Loaded "${tpl.labelEn}" template (${tpl.reportCadence}). You can edit all fields.`,
+    );
+    window.setTimeout(() => setSavedNotice(''), 3500);
+  };
 
   const fetchMarkets = async () => {
     setLoadingMarkets(true);
@@ -244,6 +259,42 @@ export const BusinessRadarView: React.FC<BusinessRadarViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* 10 Editable Industry Monitoring Templates */}
+      <section className="space-y-2.5 border-b border-stone-200 dark:border-stone-800 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-stone-500 dark:text-stone-400">
+            {lang === 'vi' ? '10 mẫu theo dõi ngành (có thể chỉnh sửa)' : '10 Editable Industry Templates'}
+          </h2>
+          {activeTemplateId && (
+            <span className="text-[11px] font-mono text-stone-500 dark:text-stone-400">
+              {BUSINESS_RADAR_TEMPLATES.find((t) => t.id === activeTemplateId)?.reportCadence}
+            </span>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {BUSINESS_RADAR_TEMPLATES.map((tpl) => {
+            const active = activeTemplateId === tpl.id;
+            return (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => applyTemplate(tpl)}
+                className={`text-left px-3 py-2 text-xs border transition-colors cursor-pointer ${
+                  active
+                    ? 'border-[#B91C1C] bg-[#B91C1C]/8 text-[#B91C1C] dark:text-red-300 font-semibold'
+                    : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#191614] text-stone-700 dark:text-stone-300 hover:border-stone-400 dark:hover:border-stone-600'
+                }`}
+              >
+                <div className="truncate">{lang === 'vi' ? tpl.labelVi : tpl.labelEn}</div>
+                <div className="text-[10px] font-normal text-stone-500 dark:text-stone-400 truncate">
+                  {tpl.reportCadence} · {tpl.companies.length} {lang === 'vi' ? 'DN' : 'co.'}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Verified Market Snapshot Grid with explicit source, unit, timestamp & delay label */}
       <section className="space-y-2">

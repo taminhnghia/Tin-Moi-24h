@@ -15,6 +15,25 @@ interface VistaStatusResponse {
   brand: string;
   version: string;
   runtimeMode: string;
+  auth?: {
+    enforcing: boolean;
+    mode: string;
+    serverAuthStrictMode: boolean;
+    revocationCheckActive: boolean;
+    note: string;
+  };
+  storage?: {
+    activePrimary: string;
+    circuitBreakers: { totalTracked: number; openCount: number; halfOpenCount: number };
+  };
+  aiGateway?: {
+    quotaScope: string;
+    globalUsed: number;
+    globalDailyCap: number;
+    cacheHits: number;
+    dedupHits: number;
+    providersConfigured: { gemini: boolean; groq: boolean; openrouter: boolean };
+  };
   featureFlags: Record<string, boolean>;
   entitlements: Record<
     string,
@@ -79,6 +98,7 @@ interface SourceRegistryResponse {
 export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
   const [status, setStatus] = useState<VistaStatusResponse | null>(null);
   const [sources, setSources] = useState<SourceRegistryResponse | null>(null);
+  const [corrections, setCorrections] = useState<{ id: string; type: string; status: string; summary: string; createdAt: string }[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => loadAuditLogs());
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -87,10 +107,18 @@ export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
     setLoading(true);
     setErr('');
     try {
-      const [stRes, srcRes] = await Promise.all([fetch('/api/vista/status'), fetch('/api/vista/sources')]);
+      const [stRes, srcRes, corrRes] = await Promise.all([
+        fetch('/api/vista/status'),
+        fetch('/api/vista/sources'),
+        fetch('/api/vista/corrections'),
+      ]);
       if (!stRes.ok || !srcRes.ok) throw new Error('Failed to load platform status');
       setStatus((await stRes.json()) as VistaStatusResponse);
       setSources((await srcRes.json()) as SourceRegistryResponse);
+      if (corrRes.ok) {
+        const corrJson = (await corrRes.json()) as { records?: typeof corrections };
+        setCorrections(Array.isArray(corrJson.records) ? corrJson.records : []);
+      }
       setAuditLogs(loadAuditLogs());
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Unable to reach /api/vista/status');
@@ -109,8 +137,8 @@ export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
         <div>
           <h3 className="font-serif text-lg font-bold text-[#141210] dark:text-[#F4F2ED]">
             {lang === 'vi'
-              ? 'VISTA Control Center — Trạng thái Hệ thống & Quy chuẩn V3.0'
-              : 'VISTA Control Center — System Health & V3.0 Governance'}
+              ? 'VISTA Control Center — Trạng thái Hệ thống & Quy chuẩn V4.0'
+              : 'VISTA Control Center — System Health & V4.0 Governance'}
           </h3>
           <p className="text-xs text-stone-500 dark:text-stone-400">
             {status
@@ -298,6 +326,72 @@ export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
           </div>
         </div>
       )}
+
+      {/* V4 Auth, Cache Circuit Breakers & AI Gateway Summary */}
+      {status && (status.auth || status.storage || status.aiGateway) && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div className="p-4 border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] space-y-1">
+            <div className="font-bold uppercase tracking-wider text-stone-500 text-[11px]">
+              {lang === 'vi' ? 'Xác thực máy chủ' : 'Server Auth'}
+            </div>
+            <div className="font-mono font-semibold text-stone-900 dark:text-stone-100">
+              {status.auth?.mode || '—'} · strict:{String(Boolean(status.auth?.serverAuthStrictMode))}
+            </div>
+            <div className="text-[11px] text-stone-500">
+              revocationCheck: {String(Boolean(status.auth?.revocationCheckActive))}
+            </div>
+          </div>
+          <div className="p-4 border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] space-y-1">
+            <div className="font-bold uppercase tracking-wider text-stone-500 text-[11px]">
+              {lang === 'vi' ? 'Bộ nhớ đệm & Circuit Breaker' : 'Cache & Circuit Breakers'}
+            </div>
+            <div className="font-mono font-semibold text-stone-900 dark:text-stone-100 tabular-nums">
+              {status.storage?.activePrimary || 'memory-lru'} · open:{status.storage?.circuitBreakers.openCount ?? 0}
+            </div>
+            <div className="text-[11px] text-stone-500 tabular-nums">
+              tracked: {status.storage?.circuitBreakers.totalTracked ?? 0} · half-open:{' '}
+              {status.storage?.circuitBreakers.halfOpenCount ?? 0}
+            </div>
+          </div>
+          <div className="p-4 border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] space-y-1">
+            <div className="font-bold uppercase tracking-wider text-stone-500 text-[11px]">
+              AI Gateway ({status.aiGateway?.quotaScope || 'per-instance'})
+            </div>
+            <div className="font-mono font-semibold text-stone-900 dark:text-stone-100 tabular-nums">
+              {status.aiGateway?.globalUsed ?? 0}/{status.aiGateway?.globalDailyCap ?? 0} · cache:{status.aiGateway?.cacheHits ?? 0}
+            </div>
+            <div className="text-[11px] text-stone-500">
+              G:{status.aiGateway?.providersConfigured.gemini ? 'Y' : 'N'} · Groq:{status.aiGateway?.providersConfigured.groq ? 'Y' : 'N'} · OR:{status.aiGateway?.providersConfigured.openrouter ? 'Y' : 'N'}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Corrections & Legal Complaints Log */}
+      <div className="border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] overflow-hidden">
+        <div className="px-4 py-3 border-b border-stone-200 dark:border-stone-800 text-xs font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300">
+          {lang === 'vi' ? `Đính chính & Khiếu nại (${corrections.length})` : `Corrections & Complaints (${corrections.length})`}
+        </div>
+        {corrections.length === 0 ? (
+          <div className="p-4 text-xs text-stone-500">
+            {lang === 'vi' ? 'Chưa có yêu cầu đính chính hoặc khiếu nại nào.' : 'No corrections or complaints submitted.'}
+          </div>
+        ) : (
+          <div className="divide-y divide-stone-100 dark:divide-stone-800 max-h-48 overflow-y-auto text-xs">
+            {corrections.map((c) => (
+              <div key={c.id} className="px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-mono text-[#B91C1C] mr-2">[{c.type}/{c.status}]</span>
+                  <span className="text-stone-700 dark:text-stone-300">{c.summary}</span>
+                </div>
+                <span className="font-mono text-[10px] text-stone-400 tabular-nums">
+                  {new Date(c.createdAt).toLocaleString('vi-VN')}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Session Audit Log */}
       <div className="border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] overflow-hidden">

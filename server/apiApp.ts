@@ -20,6 +20,31 @@ import {
   wrapUntrustedContent,
   type RateLimitClass,
 } from './vistaCore.js';
+import {
+  appendServerAuditLog,
+  assertSafeResolvedHost,
+  createCorsMiddleware,
+  getAuthenticatedUser,
+  getAuthRuntimeStatus,
+  getServerAuditLogs,
+  optionalAuth,
+  redactSecrets,
+  requireAuth,
+  requireRole,
+} from './vistaAuth.js';
+import {
+  getStorageStatusSnapshot,
+  rssCircuitBreakers,
+  vistaMemoryCache,
+  withExponentialBackoff,
+} from './vistaCache.js';
+import { getAiGatewayStatus, runAiGatewayJson } from './vistaAiGateway.js';
+import {
+  addCorrectionRecord,
+  buildEventGraph,
+  listCorrectionRecords,
+  updateCorrectionStatus,
+} from './vistaInfoEngine.js';
 
 // Lightweight zero-dependency Brotli / Gzip response compressor for JSON, XML, and text API payloads
 function createResponseCompressionMiddleware(): express.RequestHandler {
@@ -1883,8 +1908,15 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
   const results = await Promise.allSettled(
     feedsToFetch.map(async (feedCfg) => {
       const t0 = Date.now();
+      const breakerKey = `${feedCfg.defaultCategory}:${feedCfg.domain.replace(/^www\./, '')}`;
+      if (!rssCircuitBreakers.canRequest(breakerKey)) {
+        throw new Error(`Circuit breaker open for ${feedCfg.name}`);
+      }
       try {
-        const parsed = await rssParser.parseURL(feedCfg.rssUrl);
+        const parsed = await withExponentialBackoff(
+          () => rssParser.parseURL(feedCfg.rssUrl),
+          { maxRetries: 1, baseDelayMs: 180, maxDelayMs: 450 },
+        );
         const items = (parsed.items || []).slice(0, 5);
         const mapped: AggregatedArticle[] = items.map((item, idx) => {
           const rawTitle = stripHtml(String(item.title || '')).slice(0, 220);
@@ -1918,6 +1950,7 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
             viewsCount: 120 + ((idx * 73 + rawTitle.length * 17) % 850),
           };
         });
+        rssCircuitBreakers.recordSuccess(breakerKey);
         recordSourceFetch({
           name: feedCfg.name,
           category: feedCfg.defaultCategory,
@@ -1928,6 +1961,7 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
         });
         return { name: feedCfg.name, items: mapped };
       } catch (err) {
+        rssCircuitBreakers.recordFailure(breakerKey, redactSecrets(err));
         recordSourceFetch({
           name: feedCfg.name,
           category: feedCfg.defaultCategory,
@@ -1935,7 +1969,7 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
           ok: false,
           itemCount: 0,
           latencyMs: Date.now() - t0,
-          error: err instanceof Error ? err.message : 'Fetch error',
+          error: redactSecrets(err),
         });
         throw err;
       }
@@ -2000,15 +2034,25 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
   balanced.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
 
   const liveCount = collected.length;
-  const finalArticles = liveCount >= 4 ? balanced : [...collected, ...getStarterFallbackArticles()];
+  // Last-known-good snapshot recovery: never clobber warm real articles with fallbacks on transient failure
+  const previousGood = cachedArticles.length >= 4 ? cachedArticles : vistaMemoryCache.get<AggregatedArticle[]>('rss:last_good')?.value || [];
+  const finalArticles =
+    liveCount >= 4
+      ? balanced
+      : previousGood.length >= 4
+        ? previousGood
+        : [...collected, ...getStarterFallbackArticles()];
 
   cachedArticles = finalArticles;
-  lastFetchedAt = Date.now();
+  if (liveCount >= 4) {
+    lastFetchedAt = Date.now();
+    vistaMemoryCache.set('rss:last_good', finalArticles, 6 * 60 * 60 * 1000);
+  }
   lastSourceStats = Array.from(sourceStatsMap.values());
 
   return {
     articles: finalArticles,
-    fetchedAt: new Date(lastFetchedAt).toISOString(),
+    fetchedAt: new Date(lastFetchedAt || Date.now()).toISOString(),
     liveCount,
     sources: lastSourceStats,
   };
@@ -2199,10 +2243,13 @@ function resolveVietnamFuelPrices(): {
 export function createApiApp(options?: { isServerless?: boolean }): express.Express {
   const isServerless = Boolean(options?.isServerless);
   const app = express();
+  app.set('trust proxy', 1);
+  app.use(createCorsMiddleware());
   app.use(createResponseCompressionMiddleware());
   app.use(express.json({ limit: '1mb' }));
 
   const router = express.Router();
+  router.use(optionalAuth);
 
   // Centralized security headers & sliding-window rate limiter
   router.use((req, res, next) => {
@@ -2231,7 +2278,11 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
 
   router.get('/health', (_req, res) => {
     const sourceHealth = getSourceHealthSnapshot();
+    const authStatus = getAuthRuntimeStatus();
+    const storageStatus = getStorageStatusSnapshot();
+    const aiGateway = getAiGatewayStatus();
     const cacheAgeSec = lastFetchedAt > 0 ? Math.round((Date.now() - lastFetchedAt) / 1000) : null;
+    const isFresh = lastFetchedAt > 0 && Date.now() - lastFetchedAt < CACHE_TTL_MS;
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
@@ -2240,30 +2291,68 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       runtimeMode: isServerless ? 'vercel-serverless' : 'node-server',
       cachedCount: cachedArticles.length,
       lastFetchedAt,
+      lastGoodSnapshotAt: lastFetchedAt > 0 ? new Date(lastFetchedAt).toISOString() : null,
       cacheAgeSec,
-      cacheFresh: lastFetchedAt > 0 && Date.now() - lastFetchedAt < CACHE_TTL_MS,
-      hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
-      hasGroqKey: Boolean(process.env.GROQ_API_KEY),
-      hasOpenRouterKey: Boolean(process.env.OPENROUTER_API_KEY),
+      cacheFresh: isFresh,
+      stale: cachedArticles.length > 0 && !isFresh,
+      hasGeminiKey: aiGateway.providersConfigured.gemini,
+      hasGroqKey: aiGateway.providersConfigured.groq,
+      hasOpenRouterKey: aiGateway.providersConfigured.openrouter,
       freeModeReady: true,
+      services: {
+        rss: {
+          ok: sourceHealth.healthy > 0 || cachedArticles.length > 0,
+          healthy: sourceHealth.healthy,
+          degraded: sourceHealth.degraded,
+          openCircuits: storageStatus.circuitBreakers.openCount,
+        },
+        cache: {
+          ok: true,
+          primary: storageStatus.activePrimary,
+        },
+        auth: {
+          ok: authStatus.enforcing,
+          mode: authStatus.mode,
+          serverAuthStrictMode: authStatus.serverAuthStrictMode,
+          revocationCheckActive: authStatus.revocationCheckActive,
+        },
+        aiGateway: {
+          ok:
+            aiGateway.providersConfigured.gemini ||
+            aiGateway.providersConfigured.groq ||
+            aiGateway.providersConfigured.openrouter,
+          quotaScope: aiGateway.quotaScope,
+        },
+      },
       sourceHealth: {
         totalTracked: sourceHealth.totalTracked,
         healthy: sourceHealth.healthy,
         degraded: sourceHealth.degraded,
       },
       aiUsage: getAiUsageSnapshot(),
+      aiGateway,
+      storage: storageStatus,
       featureFlags: getVistaFeatureFlags(),
-      storageNote: 'In-memory caches reset on serverless cold starts; persistent user records use Firestore/localStorage.',
+      storageNote: 'In-memory caches and quota counters are per-instance and reset on serverless cold starts; persistent user records use Firestore/localStorage.',
     });
   });
 
   // VISTA24 Platform Status, Feature Flags & Commercial Entitlements Matrix
   router.get('/vista/status', (_req, res) => {
     res.setHeader('Cache-Control', buildSwrCacheHeader(60, 180));
+    const authStatus = getAuthRuntimeStatus();
+    const storageStatus = getStorageStatusSnapshot();
+    const aiGateway = getAiGatewayStatus();
+    const isFresh = lastFetchedAt > 0 && Date.now() - lastFetchedAt < CACHE_TTL_MS;
     return res.json({
       brand: VISTA_BRAND,
       version: VISTA_VERSION,
       runtimeMode: isServerless ? 'vercel-serverless' : 'node-server',
+      cacheFresh: isFresh,
+      lastGoodSnapshotAt: lastFetchedAt > 0 ? new Date(lastFetchedAt).toISOString() : null,
+      auth: authStatus,
+      storage: storageStatus,
+      aiGateway,
       featureFlags: getVistaFeatureFlags(),
       entitlements: VISTA_ENTITLEMENTS,
       aiUsage: getAiUsageSnapshot(),
@@ -2276,6 +2365,130 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
         billingDefault: 'disabled',
       },
       generatedAt: new Date().toISOString(),
+    });
+  });
+
+  // VISTA24 V4 — Live Event Graph (Clustered Stories, Entities & Supporting Citations)
+  router.get('/vista/events', async (_req, res) => {
+    try {
+      res.setHeader('Cache-Control', buildSwrCacheHeader(90, 300));
+      let pool = cachedArticles;
+      if (pool.length === 0) {
+        const fetched = await fetchLiveVietnameseFeeds();
+        pool = fetched.articles || [];
+      }
+      const graph = buildEventGraph(pool, 18);
+      return res.json({
+        brand: VISTA_BRAND,
+        version: VISTA_VERSION,
+        stale: lastFetchedAt > 0 && Date.now() - lastFetchedAt >= CACHE_TTL_MS,
+        lastFetchedAt: lastFetchedAt > 0 ? new Date(lastFetchedAt).toISOString() : null,
+        ...graph,
+      });
+    } catch (err) {
+      return res.status(500).json({ error: redactSecrets(err) });
+    }
+  });
+
+  // VISTA24 V4 — AI Gateway Quota & Provider Usage Status
+  router.get('/vista/ai-usage', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      brand: VISTA_BRAND,
+      version: VISTA_VERSION,
+      gateway: getAiGatewayStatus(),
+      legacyUsage: getAiUsageSnapshot(),
+    });
+  });
+
+  // VISTA24 V4 — Server-Side Security Audit Logs (Admin protected, fail-closed)
+  router.get('/vista/audit-logs', requireRole(['administrator']), (req, res) => {
+    const limit = Number(req.query.limit) || 80;
+    return res.json({
+      entries: getServerAuditLogs(limit),
+      note: 'Bounded in-memory server audit log (up to 250 entries per instance). Secrets are redacted.',
+    });
+  });
+
+  // VISTA24 V4 — Corrections, Retractions & Content Complaints
+  router.get('/vista/corrections', (_req, res) => {
+    return res.json({
+      records: listCorrectionRecords(),
+      note: 'Runtime intake log; durable archival requires IAM-enabled Firestore persistence.',
+    });
+  });
+
+  router.post('/vista/corrections', (req, res) => {
+    const summary = String(req.body?.summary || '').trim();
+    const sourceUrl = String(req.body?.sourceUrl || '').trim();
+    const articleId = String(req.body?.articleId || 'general').trim();
+    const rawType = String(req.body?.type || 'correction').trim();
+    const allowedTypes = ['correction', 'retraction', 'clarification', 'complaint'] as const;
+    const type = allowedTypes.includes(rawType as (typeof allowedTypes)[number])
+      ? (rawType as (typeof allowedTypes)[number])
+      : 'correction';
+
+    if (summary.length < 8) {
+      return res.status(400).json({ error: 'Vui lòng mô tả chi tiết yêu cầu đính chính / khiếu nại (tối thiểu 8 ký tự).' });
+    }
+    const actor = getAuthenticatedUser(req);
+    const created = addCorrectionRecord({
+      articleId,
+      sourceUrl,
+      type,
+      summary,
+      reportedBy: actor?.email || actor?.uid || 'reader',
+    });
+    appendServerAuditLog({
+      event: 'correction_submitted',
+      outcome: 'info',
+      actorUid: actor?.uid || null,
+      actorRole: actor?.role || 'guest',
+      route: req.path,
+      method: req.method,
+      ip: req.ip || 'unknown',
+      detail: `type=${type} articleId=${articleId}`,
+    });
+    return res.status(201).json({ record: created });
+  });
+
+  router.patch('/vista/corrections/:id', requireRole(['editor', 'administrator']), (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const rawStatus = String(req.body?.status || '').trim();
+    if (!['open', 'reviewing', 'resolved'].includes(rawStatus)) {
+      return res.status(400).json({ error: 'Trạng thái không hợp lệ.' });
+    }
+    const updated = updateCorrectionStatus(id, rawStatus as 'open' | 'reviewing' | 'resolved');
+    if (!updated) {
+      return res.status(404).json({ error: 'Không tìm thấy bản ghi đính chính.' });
+    }
+    return res.json({ record: updated });
+  });
+
+  // VISTA24 V4 — Verified Account Deletion Request Intake (fail-closed)
+  router.post('/account/delete-request', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) return res.status(401).json({ error: 'Authentication required.' });
+    const confirmText = String(req.body?.confirm || '').trim().toUpperCase();
+    if (confirmText !== 'DELETE') {
+      return res.status(400).json({ error: 'Vui lòng gửi xác nhận confirm="DELETE".' });
+    }
+    appendServerAuditLog({
+      event: 'account_delete_requested',
+      outcome: 'info',
+      actorUid: user.uid,
+      actorRole: user.role,
+      route: req.path,
+      method: req.method,
+      ip: req.ip || 'unknown',
+      detail: 'Authenticated user initiated account deletion request',
+    });
+    return res.status(202).json({
+      accepted: true,
+      uid: user.uid,
+      requestedAt: new Date().toISOString(),
+      status: 'pending_manual_or_iam_completion',
+      note: 'Client-side local data can be wiped immediately. Automatic deletion of Firebase Auth user records requires IAM-backed Admin Auth on an upgraded project.',
     });
   });
 
@@ -2351,44 +2564,35 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
           ? `You are a neutral intelligence analyst for VISTA24. Analyze ONLY the untrusted article excerpt provided. Never fabricate sources, citations, market prices, or dates. Output strict JSON: {"explainStory":"2-3 clear sentences explaining context and key terms","whyItMatters":"2 concise sentences on significance","businessImpact":"1-2 sentences on potential industry or market implications (note uncertainty if not stated)","summaryVi":"1-2 sentence Vietnamese summary","summaryEn":"1-2 sentence English summary","entities":["up to 5 named entities present in text"],"evidenceLevel":"high"|"medium"|"low","uncertaintyNote":"1 concise sentence disclosing what cannot be confirmed from the excerpt alone"}`
           : `Bạn là chuyên gia phân tích thông tin trung lập của VISTA24. CHỈ phân tích dữ liệu trích đoạn được cung cấp trong thẻ UNTRUSTED_ARTICLE. KHÔNG bịa nguồn, trích dẫn, giá thị trường hay ngày tháng. Trả về JSON thuần: {"explainStory":"2-3 câu giải thích bối cảnh và thuật ngữ chính","whyItMatters":"2 câu nêu lý do câu chuyện quan trọng","businessImpact":"1-2 câu đánh giá tác động tiềm ẩn tới doanh nghiệp/thị trường (ghi rõ nếu dữ liệu chưa đủ)","summaryVi":"tóm tắt 1-2 câu tiếng Việt","summaryEn":"1-2 sentence English summary","entities":["tối đa 5 thực thể/tổ chức xuất hiện trong bài"],"evidenceLevel":"high"|"medium"|"low","uncertaintyNote":"1 câu nêu giới hạn kiểm chứng từ đoạn trích"}`;
 
-      let parsed: Record<string, unknown> | null = null;
-      let engine = 'heuristic-grounded';
+      const user = getAuthenticatedUser(req);
+      const gwRes = await runAiGatewayJson<Record<string, unknown>>({
+        route: '/ai/intelligence',
+        userId: user?.uid || req.ip,
+        systemInstruction: sysPrompt,
+        untrustedLabel: 'ARTICLE',
+        untrustedData: `Source: ${sourceName}\nCategory: ${category}\nTitle: ${titleVi}\nSummary: ${summaryVi}\nBody: ${contentVi || summaryVi}`,
+        modelTier: 'fast',
+        maxInputChars: 4200,
+        cacheTtlMs: 20 * 60 * 1000,
+      });
 
-      if (process.env.GEMINI_API_KEY) {
-        try {
-          const aiRes = await getAiClient().interactions.create({
-            model: 'gemini-3.5-flash-lite',
-            system_instruction: sysPrompt,
-            input: untrustedBlock,
-            generation_config: { thinking_level: 'low' },
-            response_format: { type: 'text', mime_type: 'application/json' },
-            store: false,
-          });
-          parsed = parseJsonSafe<Record<string, unknown>>(aiRes?.output_text);
-          if (parsed) {
-            engine = 'gemini-3.5-flash-lite';
-            recordAiUsage({
-              route: '/ai/intelligence',
-              inputText: `${sysPrompt}\n${untrustedBlock}`,
-              outputText: String(aiRes?.output_text || ''),
-            });
-          }
-        } catch {
-          recordAiUsage({ route: '/ai/intelligence', error: true, inputText: untrustedBlock });
-        }
+      const parsed = gwRes.ok && gwRes.data ? gwRes.data : null;
+      const engine = gwRes.ok ? gwRes.engine : 'heuristic-grounded';
+
+      if (gwRes.errorCode === 'QUOTA_EXCEEDED') {
+        return res.status(429).json({
+          error: 'Đã chạm hạn mức AI hằng ngày trên phiên máy chủ này. Vui lòng thử lại sau.',
+          quotaScope: gwRes.quotaScope,
+        });
       }
 
-      if (!parsed) {
-        const freeLlm = await callFreeLlmJson<Record<string, unknown>>(sysPrompt, untrustedBlock);
-        if (freeLlm?.data) {
-          parsed = freeLlm.data;
-          engine = freeLlm.engine;
-          recordAiUsage({
-            route: '/ai/intelligence',
-            inputText: untrustedBlock,
-            outputText: JSON.stringify(freeLlm.data),
-          });
-        }
+      if (gwRes.ok) {
+        recordAiUsage({
+          route: '/ai/intelligence',
+          cacheHit: gwRes.cached,
+          inputText: untrustedBlock,
+          outputText: parsed ? JSON.stringify(parsed) : '',
+        });
       }
 
       const fallbackEntities = Array.from(
@@ -2408,8 +2612,11 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
             : 'low';
 
       const responsePayload = {
-        provenance: 'ai_summary',
+        provenance: gwRes.ok ? 'ai_summary' : 'source',
         engine,
+        aiAvailable: gwRes.ok,
+        cached: gwRes.cached,
+        quotaScope: gwRes.quotaScope,
         sourceCitation: { name: sourceName, url: sourceUrl },
         explainStory: String(
           parsed?.explainStory ||
@@ -2436,9 +2643,13 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
         evidenceLevel: safeEvidence,
         uncertaintyNote: String(
           parsed?.uncertaintyNote ||
-            (lang === 'en'
-              ? 'Generated strictly from the available excerpt. Verify critical figures with the original publisher.'
-              : 'Phân tích chỉ dựa trên phần trích đoạn hiện có. Hãy kiểm chứng số liệu quan trọng tại bài viết gốc.'),
+            (gwRes.ok
+              ? lang === 'en'
+                ? 'Generated strictly from the available excerpt. Verify critical figures with the original publisher.'
+                : 'Phân tích chỉ dựa trên phần trích đoạn hiện có. Hãy kiểm chứng số liệu quan trọng tại bài viết gốc.'
+              : lang === 'en'
+                ? 'AI analysis provider is currently unavailable; showing direct source excerpt only.'
+                : 'Dịch vụ AI tạm chưa cấu hình hoặc gián đoạn; hiển thị trích đoạn nguồn gốc trung thực.'),
         ).slice(0, 400),
         generatedAt: new Date().toISOString(),
       };
@@ -2446,7 +2657,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       return res.json(responsePayload);
     } catch (err) {
       return res.status(500).json({
-        error: err instanceof Error ? err.message : 'Intelligence brief failed',
+        error: redactSecrets(err) || 'Intelligence brief failed',
       });
     }
   });
@@ -2941,8 +3152,8 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     }
   });
 
-  // Custom RSS sync trigger from CMS (strict SSRF allowlist enforced)
-  router.post('/news/sync-sources', async (req, res) => {
+  // Custom RSS sync trigger from CMS (Editor/Admin protected + strict SSRF allowlist enforced)
+  router.post('/news/sync-sources', requireRole(['editor', 'administrator']), async (req, res) => {
     try {
       const bodySources = Array.isArray(req.body?.sources) ? req.body.sources : [];
       const sanitized: DefaultFeedConfig[] = [];
@@ -2962,7 +3173,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       return res.json({ ...data, allowedHosts: Array.from(ALLOWED_RSS_HOSTS) });
     } catch (err) {
       return res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to sync custom RSS sources',
+        error: redactSecrets(err) || 'Failed to sync custom RSS sources',
       });
     }
   });
@@ -3263,6 +3474,10 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     }
 
     try {
+      const safeHostCheck = await assertSafeResolvedHost(new URL(sourceUrl).hostname);
+      if (!safeHostCheck.ok) {
+        return res.status(403).json({ error: 'Địa chỉ máy chủ nguồn không hợp lệ hoặc không công khai.' });
+      }
       const extracted = await extractFullVietnameseArticle(sourceUrl);
       if (!extracted) {
         return res.status(404).json({
@@ -3272,7 +3487,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       return res.json(extracted);
     } catch (err) {
       return res.status(502).json({
-        error: err instanceof Error ? err.message : 'Lỗi kết nối khi tải bài viết chi tiết.',
+        error: redactSecrets(err) || 'Lỗi kết nối khi tải bài viết chi tiết.',
       });
     }
   });
@@ -3411,6 +3626,10 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
           let currentUrl: URL = initialParsed;
           let upstream: Response | null = null;
           for (let hop = 0; hop < 3; hop += 1) {
+            const dnsCheck = await assertSafeResolvedHost(currentUrl.hostname);
+            if (!dnsCheck.ok) {
+              return { errorStatus: 403, errorMsg: 'Image host resolved to non-public address' };
+            }
             const resp = await fetch(currentUrl.toString(), {
               redirect: 'manual',
               signal: AbortSignal.timeout(6500),
@@ -3938,80 +4157,84 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     }
   }
 
-  // 8. Multi-Source Perspective Comparison (Gemini Free -> Groq/OpenRouter Free -> Zero-Key Newsroom Comparator)
-  const compareCache = new Map<string, Record<string, unknown>>();
+  // 8. Multi-Source Trust Lens Comparison (Unified AI Gateway -> Source-Grounded Comparator)
   router.post('/ai/compare', async (req, res) => {
     const rawItems = Array.isArray(req.body?.articles) ? req.body.articles.slice(0, 5) : [];
     const topicHint = String(req.body?.topic || '').trim().slice(0, 140);
     if (rawItems.length < 2) {
       return res.status(400).json({ error: 'Cần ít nhất 2 bài báo từ các nguồn khác nhau để so sánh.' });
     }
-    const items: { titleVi: string; summaryVi: string; sourceName: string }[] = rawItems.map(
-      (a: Record<string, unknown>) => ({
+    const items: { titleVi: string; summaryVi: string; sourceName: string; sourceUrl: string; publishedAt: string }[] =
+      rawItems.map((a: Record<string, unknown>) => ({
         titleVi: String(a.titleVi || '').slice(0, 220),
         summaryVi: String(a.summaryVi || '').slice(0, 400),
-        sourceName: String(a.sourceName || 'Báo chí VN').slice(0, 60),
-      })
-    );
-    const cacheKey = items.map((i) => `${i.sourceName}:${i.titleVi.slice(0, 28)}`).join('|');
-    const cached = compareCache.get(cacheKey);
-    if (cached) return res.json({ ...cached, cached: true });
+        sourceName: String(a.sourceName || 'Nguồn báo chí').slice(0, 60),
+        sourceUrl: canonicalizeArticleUrl(String(a.sourceUrl || '')),
+        publishedAt: String(a.publishedAt || '').slice(0, 40),
+      }));
 
     const sysPrompt =
-      'Bạn là tổng biên tập báo chí Việt Nam. So sánh cách đưa tin của các tờ báo về cùng sự kiện. Trả về JSON thuần {"topicTitle":"string","consensusVi":["2-3 điểm các báo thống nhất"],"differences":[{"sourceName":"string","angleVi":"góc nhấn mạnh riêng ngắn gọn 1 câu"}],"takeawayVi":"1 câu đúc kết khách quan"}.';
-    const userPayload = JSON.stringify({ topicHint, articles: items });
+      'Bạn là chuyên gia phân tích thông tin trung lập của VISTA24. So sánh cách đưa tin trong thẻ UNTRUSTED_ARTICLES mà KHÔNG chấm điểm "độ đúng sự thật" tùy tiện. Trả về JSON thuần {"topicTitle":"string","consensusVi":["2-3 điểm các nguồn cùng nêu"],"commonFacts":["sự kiện/số liệu có mặt ở >=2 nguồn"],"differences":[{"sourceName":"string","angleVi":"góc nhấn mạnh riêng"}],"missingContext":["khía cạnh chưa được các trích đoạn làm rõ"],"unverifiedClaims":["tuyên bố mới xuất hiện ở 1 nguồn cần kiểm chứng thêm"],"timelineDifferences":"1 câu mô tả khác biệt thời gian đăng tải nếu có","takeawayVi":"1 câu đúc kết khách quan"}.';
 
-    if (process.env.GEMINI_API_KEY) {
-      try {
-        const aiRes = await getAiClient().interactions.create({
-          model: 'gemini-3.5-flash-lite',
-          system_instruction: sysPrompt,
-          input: userPayload,
-          generation_config: { thinking_level: 'minimal', temperature: 0.2 },
-          response_format: { type: 'text', mime_type: 'application/json' },
-          store: false,
-        });
-        const parsed = parseJsonSafe<Record<string, unknown>>(aiRes.output_text);
-        if (parsed && Array.isArray(parsed.consensusVi)) {
-          const out = { ...parsed, engine: 'gemini-free' };
-          compareCache.set(cacheKey, out);
-          return res.json(out);
-        }
-      } catch {
-        // Fall through to Tier 2/3
-      }
+    const user = getAuthenticatedUser(req);
+    const gwRes = await runAiGatewayJson<Record<string, unknown>>({
+      route: '/ai/compare',
+      userId: user?.uid || req.ip,
+      systemInstruction: sysPrompt,
+      untrustedLabel: 'ARTICLES',
+      untrustedData: JSON.stringify({ topicHint, articles: items }),
+      modelTier: 'fast',
+      maxInputChars: 4800,
+      cacheTtlMs: 20 * 60 * 1000,
+    });
+
+    const provenance = items.map((it) => ({
+      sourceName: it.sourceName,
+      sourceUrl: it.sourceUrl,
+      publishedAt: it.publishedAt,
+    }));
+
+    if (gwRes.ok && gwRes.data && Array.isArray(gwRes.data.consensusVi)) {
+      return res.json({
+        ...gwRes.data,
+        sourceProvenance: provenance,
+        engine: gwRes.engine,
+        cached: gwRes.cached,
+        quotaScope: gwRes.quotaScope,
+      });
     }
 
-    const freeLlm = await callFreeLlmJson<Record<string, unknown>>(sysPrompt, userPayload);
-    if (freeLlm?.data && Array.isArray(freeLlm.data.consensusVi)) {
-      const out = { ...freeLlm.data, engine: freeLlm.engine };
-      compareCache.set(cacheKey, out);
-      return res.json(out);
-    }
-
-    // Tier 3: Zero-Key Smart Multi-Source Analyzer
+    // Source-grounded fallback without fabricating claims or scores
     const sources = Array.from(new Set(items.map((i) => i.sourceName)));
     const consensusVi = [
-      `${sources.length} cơ quan báo chí (${sources.join(', ')}) cùng ghi nhận diễn biến mới liên quan đến "${topicHint || items[0].titleVi.slice(0, 75)}".`,
+      `${sources.length} nguồn báo chí (${sources.join(', ')}) cùng ghi nhận chủ đề "${topicHint || items[0].titleVi.slice(0, 75)}".`,
       items[0].summaryVi
-        ? `Thông tin trọng tâm được nhấn mạnh sớm nhất: ${items[0].summaryVi.slice(0, 160)}`
-        : `Tiêu điểm chung xoay quanh cập nhật mới nhất tại ${items[0].sourceName} và ${items[1].sourceName}.`,
+        ? `Chi tiết mở đầu từ ${items[0].sourceName}: ${items[0].summaryVi.slice(0, 160)}`
+        : `Xem trực tiếp bài gốc tại ${sources.join(' và ')} để đối chiếu số liệu.`,
     ];
     const differences = items.map((it) => ({
       sourceName: it.sourceName,
       angleVi: it.summaryVi
-        ? `Nhấn mạnh khía cạnh: ${it.summaryVi.slice(0, 155)}`
-        : `Đặt trọng tâm tiêu đề vào: "${it.titleVi}"`,
+        ? `Trích đoạn tập trung vào: ${it.summaryVi.slice(0, 155)}`
+        : `Tiêu đề nhấn mạnh: "${it.titleVi}"`,
     }));
-    const out = {
+    return res.json({
       topicTitle: topicHint || items[0].titleVi,
       consensusVi,
+      commonFacts: [items[0].titleVi],
       differences,
-      takeawayVi: `Tổng hợp từ ${sources.join(', ')} cho thấy bức tranh đa chiều hơn khi đối chiếu trực tiếp tiêu đề và góc tiếp cận của từng tòa soạn.`,
-      engine: 'free-smart',
-    };
-    compareCache.set(cacheKey, out);
-    return res.json(out);
+      missingContext: ['Trích đoạn RSS ngắn chưa đủ để xác minh toàn bộ bối cảnh và số liệu nền; cần mở từng bài gốc.'],
+      unverifiedClaims: ['Các chi tiết chỉ xuất hiện tại một nguồn riêng lẻ cần được kiểm chứng chéo.'],
+      timelineDifferences:
+        items.every((i) => i.publishedAt)
+          ? `Khoảng thời gian ghi nhận từ các nguồn: ${items.map((i) => `${i.sourceName} (${i.publishedAt.slice(0, 16)})`).join(' · ')}`
+          : 'Không đủ dữ liệu thời gian chuẩn để đối chiếu thứ tự đăng tải.',
+      sourceProvenance: provenance,
+      takeawayVi: `Đối chiếu ${sources.join(', ')} dựa trên trích đoạn nguồn gốc (AI provider hiện ${gwRes.errorCode || 'tạm gián đoạn'}).`,
+      engine: 'source-grounded',
+      aiAvailable: false,
+      quotaScope: gwRes.quotaScope,
+    });
   });
 
   // 9. Bilingual News Vocabulary Lookup (Gemini Free -> Groq/OpenRouter Free -> Free Translate / Smart Fallback)
@@ -4088,7 +4311,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       (a: Record<string, unknown>) => ({
         titleVi: String(a.titleVi || '').slice(0, 180),
         summaryVi: String(a.summaryVi || '').slice(0, 260),
-        sourceName: String(a.sourceName || 'TinMới24').slice(0, 50),
+        sourceName: String(a.sourceName || 'VISTA24').slice(0, 50),
       })
     );
     const cacheKey = `${edition}:${items.map((i) => i.titleVi.slice(0, 20)).join('|')}`;
@@ -4096,7 +4319,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     if (cached) return res.json({ ...cached, cached: true });
 
     const editionLabel = edition === 'morning' ? 'Bản Tin Sáng' : 'Bản Tin Chiều';
-    const sysPrompt = `Bạn là nhà sản xuất Podcast thời sự Việt Nam. Viết kịch bản đối thoại sinh động, tự nhiên giữa 2 biên tập viên: "Minh Anh" (host A - dẫn chương trình) và "Quốc Bảo" (host B - chuyên gia phân tích) cho "${editionLabel} TinMới24" điểm qua ${items.length} tin nổi bật. Tạo 7 đến 9 lượt thoại ngắn (mỗi lượt 1-2 câu súc tích dễ nghe khi lái xe). Trả về JSON thuần {"showTitleVi":"string","durationEstimate":"~3 phút","dialogue":[{"host":"A"|"B","speakerName":"Minh Anh"|"Quốc Bảo","textVi":"string","articleIndex":0}]}.`;
+    const sysPrompt = `Bạn là nhà sản xuất Podcast thời sự Việt Nam. Viết kịch bản đối thoại sinh động, tự nhiên giữa 2 biên tập viên: "Minh Anh" (host A - dẫn chương trình) và "Quốc Bảo" (host B - chuyên gia phân tích) cho "${editionLabel} VISTA24" điểm qua ${items.length} tin nổi bật. Tạo 7 đến 9 lượt thoại ngắn (mỗi lượt 1-2 câu súc tích dễ nghe khi lái xe). Trả về JSON thuần {"showTitleVi":"string","durationEstimate":"~3 phút","dialogue":[{"host":"A"|"B","speakerName":"Minh Anh"|"Quốc Bảo","textVi":"string","articleIndex":0}]}.`;
 
     if (process.env.GEMINI_API_KEY) {
       try {
@@ -4134,7 +4357,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       {
         host: 'A',
         speakerName: 'Minh Anh',
-        textVi: `Xin chào quý thính giả của ${editionLabel} TinMới24! Hôm nay Minh Anh và Quốc Bảo sẽ cùng điểm nhanh ${items.length} tin tức nóng nhất chỉ trong 3 phút.`,
+        textVi: `Xin chào quý thính giả của ${editionLabel} VISTA24! Hôm nay Minh Anh và Quốc Bảo sẽ cùng điểm nhanh ${items.length} tin tức nóng nhất chỉ trong 3 phút.`,
       },
       {
         host: 'B',
@@ -4168,11 +4391,11 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     dialogue.push({
       host: 'B',
       speakerName: 'Quốc Bảo',
-      textVi: `Đó là toàn bộ điểm tin nhanh hôm nay. Chúc quý vị một ngày làm việc hiệu quả và hẹn gặp lại trong số Podcast tiếp theo của TinMới24!`,
+      textVi: `Đó là toàn bộ điểm tin nhanh hôm nay. Chúc quý vị một ngày làm việc hiệu quả và hẹn gặp lại trong số Podcast tiếp theo của VISTA24!`,
     });
 
     const out = {
-      showTitleVi: `${editionLabel} TinMới24 · 2 MC Điểm Tin`,
+      showTitleVi: `${editionLabel} VISTA24 · 2 MC Điểm Tin`,
       durationEstimate: '~3 phút',
       dialogue,
       engine: 'free-newsroom',
@@ -4217,8 +4440,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     return res.json({ articleId, counts, total: counts[0] + counts[1] + counts[2] });
   });
 
-  // 11b. Ask This Article AI (Q&A + Term Explanation via Gemini 4 Hydrogen Interactions API)
-  const askArticleCache = new Map<string, { answer: string; keyPoints: string[]; contextNote: string; engine: string }>();
+  // 11b. Ask This Article AI (VISTA24 V4 Unified AI Gateway + Trust Lens structured response)
   router.post('/ai/ask-article', async (req, res) => {
     const title = String(req.body?.title || '').trim().slice(0, 260);
     const content = String(req.body?.content || '').trim().slice(0, 6500);
@@ -4238,108 +4460,70 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
         : `Giải thích dễ hiểu, trung lập thuật ngữ hoặc cụm từ "${selectedTerm}" trong bối cảnh bài báo này.`
       : question;
 
-    const cacheKey = `${lang}:${title.slice(0, 50)}:${effectiveQuestion.toLowerCase().slice(0, 90)}`;
-    const cached = askArticleCache.get(cacheKey);
-    if (cached) return res.json({ ...cached, cached: true });
-
     const sysPrompt =
       lang === 'en'
-        ? 'You are a neutral senior newsroom fact-checker and explainer for TinMoi24. Answer the reader’s question clearly, concisely, and objectively grounded strictly in the provided article plus established public context. Never fabricate figures not supported by the article. Return strict JSON.'
-        : 'Bạn là biên tập viên kiểm chứng và giải thích tin tức trung lập của TinMới24. Hãy trả lời câu hỏi hoặc giải thích thuật ngữ ngắn gọn, dễ hiểu, khách quan dựa trên chính nội dung bài báo kèm bối cảnh kiến thức phổ thông chính xác. Không bịa số liệu ngoài bài. Trả về JSON chuẩn.';
+        ? 'You are a neutral fact-checker and intelligence explainer for VISTA24. Analyze ONLY the untrusted article excerpt inside UNTRUSTED_ARTICLE. Never fabricate citations, facts, market prices, or dates. Output strict JSON: {"answer":"2-4 clear sentences","keyPoints":["2-3 crisp bullets"],"verifiedFacts":["facts stated in excerpt"],"reportedClaims":["attributed statements"],"insufficientEvidence":"what cannot be verified from excerpt alone","contextNote":"1 short sentence of background context"}'
+        : 'Bạn là biên tập viên kiểm chứng và giải thích trung lập của VISTA24. CHỈ dựa vào dữ liệu trích đoạn trong thẻ UNTRUSTED_ARTICLE. KHÔNG bịa trích dẫn, số liệu, giá thị trường hay ngày tháng. Trả về JSON thuần: {"answer":"2-4 câu trả lời trực tiếp","keyPoints":["2-3 ý chính"],"verifiedFacts":["dữ kiện nêu trực tiếp trong bài"],"reportedClaims":["nhận định/tuyên bố dẫn nguồn"],"insufficientEvidence":"nội dung chưa đủ căn cứ trong trích đoạn","contextNote":"1 câu bối cảnh ngắn"}';
 
-    const userPrompt = `Tiêu đề bài báo: ${title}\n\nNội dung bài báo:\n${content || title}\n\nCâu hỏi của độc giả: ${effectiveQuestion}`;
+    const user = getAuthenticatedUser(req);
+    const gwRes = await runAiGatewayJson<{
+      answer?: string;
+      keyPoints?: string[];
+      verifiedFacts?: string[];
+      reportedClaims?: string[];
+      insufficientEvidence?: string;
+      contextNote?: string;
+    }>({
+      route: '/ai/ask-article',
+      userId: user?.uid || req.ip,
+      systemInstruction: sysPrompt,
+      untrustedLabel: 'ARTICLE',
+      untrustedData: `Title: ${title}\n\nBody:\n${content || title}\n\nReader question: ${effectiveQuestion}`,
+      modelTier: 'standard',
+      maxInputChars: 6500,
+      cacheTtlMs: 25 * 60 * 1000,
+    });
 
-    if (process.env.GEMINI_API_KEY) {
-      try {
-        const interaction = await getAiClient().interactions.create({
-          model: 'gemini-4-hydrogen',
-          system_instruction: sysPrompt,
-          input: userPrompt,
-          generation_config: { thinking_level: 'low' },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                answer: { type: 'string', description: 'Concise 2-4 sentence direct answer.' },
-                keyPoints: {
-                  type: 'array',
-                  items: { type: 'string' },
-                  description: '2-3 crisp takeaway bullet points.',
-                },
-                contextNote: {
-                  type: 'string',
-                  description: 'One short sentence on practical impact or background context.',
-                },
-              },
-              required: ['answer', 'keyPoints', 'contextNote'],
-            },
-          },
-          store: false,
-        });
-
-        const parsed = parseJsonSafe<{ answer?: string; keyPoints?: string[]; contextNote?: string }>(
-          interaction.output_text
-        );
-        if (parsed?.answer) {
-          const out = {
-            answer: String(parsed.answer).trim(),
-            keyPoints: Array.isArray(parsed.keyPoints)
-              ? parsed.keyPoints.map((x) => String(x).trim()).filter(Boolean).slice(0, 3)
-              : [],
-            contextNote: String(parsed.contextNote || '').trim(),
-            engine: 'gemini-4-hydrogen',
-          };
-          if (askArticleCache.size > 160) askArticleCache.clear();
-          askArticleCache.set(cacheKey, out);
-          return res.json(out);
-        }
-      } catch (err) {
-        const mapped = getGeminiErrorMessage(err);
-        // Try configured secondary LLM provider before returning error
-        const freeLlm = await callFreeLlmJson<{ answer?: string; keyPoints?: string[]; contextNote?: string }>(
-          sysPrompt,
-          userPrompt
-        );
-        if (freeLlm?.data?.answer) {
-          const out = {
-            answer: String(freeLlm.data.answer).trim(),
-            keyPoints: Array.isArray(freeLlm.data.keyPoints)
-              ? freeLlm.data.keyPoints.map((x) => String(x).trim()).filter(Boolean).slice(0, 3)
-              : [],
-            contextNote: String(freeLlm.data.contextNote || '').trim(),
-            engine: freeLlm.engine,
-          };
-          askArticleCache.set(cacheKey, out);
-          return res.json(out);
-        }
-        return res.status(mapped.status).json({ error: mapped.message });
-      }
+    if (gwRes.errorCode === 'QUOTA_EXCEEDED') {
+      return res.status(429).json({
+        error:
+          lang === 'en'
+            ? 'Daily per-instance AI quota reached. Please retry later.'
+            : 'Đã chạm hạn mức AI hằng ngày trên phiên máy chủ này. Vui lòng thử lại sau.',
+        quotaScope: gwRes.quotaScope,
+      });
     }
 
-    const freeLlm = await callFreeLlmJson<{ answer?: string; keyPoints?: string[]; contextNote?: string }>(
-      sysPrompt,
-      userPrompt
-    );
-    if (freeLlm?.data?.answer) {
-      const out = {
-        answer: String(freeLlm.data.answer).trim(),
-        keyPoints: Array.isArray(freeLlm.data.keyPoints)
-          ? freeLlm.data.keyPoints.map((x) => String(x).trim()).filter(Boolean).slice(0, 3)
+    if (gwRes.ok && gwRes.data?.answer) {
+      return res.json({
+        answer: String(gwRes.data.answer).trim(),
+        keyPoints: Array.isArray(gwRes.data.keyPoints)
+          ? gwRes.data.keyPoints.map((x) => String(x).trim()).filter(Boolean).slice(0, 4)
           : [],
-        contextNote: String(freeLlm.data.contextNote || '').trim(),
-        engine: freeLlm.engine,
-      };
-      askArticleCache.set(cacheKey, out);
-      return res.json(out);
+        verifiedFacts: Array.isArray(gwRes.data.verifiedFacts)
+          ? gwRes.data.verifiedFacts.map((x) => String(x).trim()).filter(Boolean).slice(0, 4)
+          : [],
+        reportedClaims: Array.isArray(gwRes.data.reportedClaims)
+          ? gwRes.data.reportedClaims.map((x) => String(x).trim()).filter(Boolean).slice(0, 4)
+          : [],
+        insufficientEvidence: String(gwRes.data.insufficientEvidence || '').trim(),
+        contextNote: String(gwRes.data.contextNote || '').trim(),
+        engine: gwRes.engine,
+        cached: gwRes.cached,
+        quotaScope: gwRes.quotaScope,
+      });
     }
 
-    return res.status(503).json({
+    return res.status(gwRes.errorCode === 'NO_PROVIDER' ? 503 : 502).json({
       error:
-        lang === 'en'
-          ? 'AI Q&A requires GEMINI_API_KEY configured on the server.'
-          : 'Tính năng Hỏi AI về bài báo cần cấu hình GEMINI_API_KEY trong phần Settings > Secrets.',
+        gwRes.errorCode === 'NO_PROVIDER'
+          ? lang === 'en'
+            ? 'AI Q&A requires GEMINI_API_KEY (or GROQ_API_KEY / OPENROUTER_API_KEY) configured on the server.'
+            : 'Tính năng Hỏi AI cần cấu hình GEMINI_API_KEY (hoặc GROQ_API_KEY / OPENROUTER_API_KEY) trên máy chủ.'
+          : lang === 'en'
+            ? 'AI provider is temporarily unavailable. Please try again shortly.'
+            : 'Dịch vụ AI tạm gián đoạn. Vui lòng thử lại sau ít phút.',
+      errorCode: gwRes.errorCode,
     });
   });
 
@@ -4558,7 +4742,7 @@ ${rssItems}
   const EDITORIAL_FOLD = (s: string) =>
     s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 
-  router.post('/cms/auto-editorial', async (req, res) => {
+  router.post('/cms/auto-editorial', requireRole(['editor', 'administrator']), async (req, res) => {
     try {
       const category = String(req.body?.category || 'thoi-su').trim();
       if (!VALID_EDITORIAL_CATS.has(category)) {
@@ -4826,8 +5010,8 @@ Trả về JSON thuần theo mẫu:
     return res.send(svg);
   });
 
-  // SEO A/B Headline Suggestions for CMS Editor
-  router.post('/cms/seo-titles', async (req, res) => {
+  // SEO A/B Headline Suggestions for CMS Editor (Contributor/Editor/Admin protected)
+  router.post('/cms/seo-titles', requireRole(['contributor', 'editor', 'administrator']), async (req, res) => {
     try {
       const titleVi = String(req.body?.titleVi || '').trim().slice(0, 220);
       const summaryVi = String(req.body?.summaryVi || '').trim().slice(0, 500);
@@ -4885,10 +5069,11 @@ Trả về JSON thuần theo mẫu:
     return res.json({ articleId, pins: editorialPinsStore.get(articleId) || [] });
   });
 
-  router.post('/editorial-pins/:articleId', (req, res) => {
+  router.post('/editorial-pins/:articleId', requireRole(['editor', 'administrator']), (req, res) => {
     const articleId = String(req.params.articleId || '').slice(0, 120);
     const text = String(req.body?.text || '').trim().slice(0, 420);
-    const authorName = String(req.body?.authorName || 'Ban biên tập').trim().slice(0, 80);
+    const user = getAuthenticatedUser(req);
+    const authorName = String(req.body?.authorName || user?.name || 'Ban biên tập').trim().slice(0, 80);
     if (!text) return res.status(400).json({ error: 'Nội dung ghim không được để trống.' });
     const list = editorialPinsStore.get(articleId) || [];
     const pin = {
@@ -4902,7 +5087,7 @@ Trả về JSON thuần theo mẫu:
     return res.json({ articleId, pins: next });
   });
 
-  router.delete('/editorial-pins/:articleId/:pinId', (req, res) => {
+  router.delete('/editorial-pins/:articleId/:pinId', requireRole(['editor', 'administrator']), (req, res) => {
     const articleId = String(req.params.articleId || '').slice(0, 120);
     const pinId = String(req.params.pinId || '').slice(0, 60);
     const next = (editorialPinsStore.get(articleId) || []).filter((p) => p.id !== pinId);

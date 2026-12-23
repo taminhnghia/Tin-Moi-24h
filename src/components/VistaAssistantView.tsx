@@ -47,6 +47,13 @@ export const VistaAssistantView: React.FC<VistaAssistantViewProps> = ({
   const [error, setError] = useState('');
   const [brief, setBrief] = useState<IntelligenceBrief | null>(null);
   const [answer, setAnswer] = useState<string>('');
+  const [trustLens, setTrustLens] = useState<{
+    verifiedFacts: string[];
+    reportedClaims: string[];
+    insufficientEvidence: string;
+    engine: string;
+    quotaScope?: string;
+  } | null>(null);
   const [savedMsg, setSavedMsg] = useState('');
 
   const selectedArticle = useMemo(
@@ -103,6 +110,13 @@ export const VistaAssistantView: React.FC<VistaAssistantViewProps> = ({
       const json = await resp.json();
       if (!resp.ok) throw new Error(json?.error || `HTTP ${resp.status}`);
       setAnswer(String(json?.answer || json?.reply || 'Không có câu trả lời phù hợp.'));
+      setTrustLens({
+        verifiedFacts: Array.isArray(json?.verifiedFacts) ? json.verifiedFacts : [],
+        reportedClaims: Array.isArray(json?.reportedClaims) ? json.reportedClaims : [],
+        insufficientEvidence: String(json?.insufficientEvidence || ''),
+        engine: String(json?.engine || ''),
+        quotaScope: json?.quotaScope ? String(json.quotaScope) : undefined,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Request failed');
     } finally {
@@ -243,16 +257,50 @@ export const VistaAssistantView: React.FC<VistaAssistantViewProps> = ({
       )}
 
       {answer && (
-        <div className="p-5 bg-white dark:bg-[#191614] border border-stone-200 dark:border-stone-800 rounded-lg space-y-2">
-          <div className="flex items-center justify-between text-[11px]">
+        <div className="p-5 bg-white dark:bg-[#191614] border border-stone-200 dark:border-stone-800 rounded-lg space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span className="font-semibold uppercase tracking-wider text-[#1D4ED8]">
-              {lang === 'vi' ? 'Phân tích AI · Dựa trên nguồn chọn' : 'AI Answer · Source-Grounded'}
+              {lang === 'vi' ? 'Trust Lens · Phân tích bám sát nguồn' : 'Trust Lens · Source-Grounded'}
             </span>
-            <span className="text-stone-500">{selectedArticle?.sourceName}</span>
+            <span className="text-stone-500 font-mono">
+              {selectedArticle?.sourceName}
+              {trustLens?.engine ? ` · ${trustLens.engine}` : ''}
+              {trustLens?.quotaScope ? ` · quota:${trustLens.quotaScope}` : ''}
+            </span>
           </div>
           <p className="text-sm text-[#141210] dark:text-stone-200 leading-relaxed whitespace-pre-wrap">
             {answer}
           </p>
+          {trustLens && (trustLens.verifiedFacts.length > 0 || trustLens.reportedClaims.length > 0 || trustLens.insufficientEvidence) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-stone-200 dark:border-stone-800 text-xs">
+              {trustLens.verifiedFacts.length > 0 && (
+                <div>
+                  <div className="font-semibold text-emerald-700 dark:text-emerald-400 mb-1">
+                    {lang === 'vi' ? 'Dữ kiện trong trích đoạn' : 'Facts in Excerpt'}
+                  </div>
+                  <ul className="list-disc pl-4 space-y-1 text-stone-700 dark:text-stone-300">
+                    {trustLens.verifiedFacts.map((f, i) => <li key={i}>{f}</li>)}
+                  </ul>
+                </div>
+              )}
+              {trustLens.reportedClaims.length > 0 && (
+                <div>
+                  <div className="font-semibold text-stone-700 dark:text-stone-200 mb-1">
+                    {lang === 'vi' ? 'Nhận định / Tuyên bố dẫn nguồn' : 'Reported Claims'}
+                  </div>
+                  <ul className="list-disc pl-4 space-y-1 text-stone-600 dark:text-stone-400">
+                    {trustLens.reportedClaims.map((c, i) => <li key={i}>{c}</li>)}
+                  </ul>
+                </div>
+              )}
+              {trustLens.insufficientEvidence && (
+                <div className="sm:col-span-2 text-amber-800 dark:text-amber-300">
+                  <strong>{lang === 'vi' ? 'Giới hạn chứng cứ: ' : 'Insufficient Evidence: '}</strong>
+                  {trustLens.insufficientEvidence}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

@@ -1,27 +1,16 @@
-# VISTA24 V3.0 — Security Review
+# VISTA24 V4.0 — Security Review
 
-## Controls Implemented & Verified
+## Controls Implemented
+- **Server Auth & RBAC (`server/vistaAuth.ts`):** Verifies RS256 Firebase ID tokens against Google's public x509 certs (`iss`, `aud`, `exp`, `iat`, `auth_time`, `sub`). Enforces 8 roles (`guest`, `user`, `workspace_member`, `contributor`, `workspace_admin`, `editor`, `administrator`, `super_admin`). Protected endpoints fail closed (`401`/`403`/`503`).
+- **CORS Allowlist:** Explicit allowlist (`https://vista24.asia`, `https://www.vista24.asia`, configured `VISTA_ALLOWED_ORIGINS`, local dev/preview hosts). Untrusted origins receive HTTP `403`.
+- **Trusted Proxy & Request Size Limits:** `app.set('trust proxy', 1)` and `express.json({ limit: '1mb' })`.
+- **SSRF Defense:** Both allowlist hostname validation AND DNS resolution validation (`assertSafeResolvedHost`) blocking loopback, RFC1918, CGNAT, link-local/cloud metadata, multicast, and IPv6 unique-local addresses across initial requests and redirect hops.
+- **Image Proxy Hardening:** Strict CDN suffix allowlist, SVG blocked (`415`), 6MB cap, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`.
+- **Prompt-Injection Defense:** External article content wrapped inside untrusted boundary markers via `wrapUntrustedContent`.
+- **Secret Redaction & Audit Log:** `redactSecrets()` scrubs API keys, bearer tokens, JWTs, and password fields from error responses and server audit logs.
+- **CSV Export Safety:** `escapeCsvCell()` neutralizes spreadsheet formula injection (`=`, `+`, `-`, `@`).
 
-1. **API Rate Limiting & Response Headers (`server/vistaCore.ts`, `server/apiApp.ts`)**
-   - Sliding-window per-IP rate limiting across route classes (`default`, `ai`, `cms`, `proxy`, `write`) with standard `X-RateLimit-*` headers and HTTP `429` responses.
-   - `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin` on all `/api/*` responses.
-2. **Route Rewrite Hardening (`api/index.ts`)**
-   - `?__route=` is sanitized through `sanitizeInternalRoutePath()` to prevent external URL redirects, protocol-relative URLs, and path traversal (`..`).
-3. **SSRF Protection (`server/vistaCore.ts`, `server/apiApp.ts`)**
-   - Feed ingestion restricts URLs to `ALLOWED_RSS_HOSTS`.
-   - Helper `isSafeExternalUrl()` / `isPrivateOrUnsafeHost()` blocks loopback, private IPv4/IPv6 ranges, cloud metadata endpoints, and embedded URL credentials.
-4. **Prompt-Injection Boundary Defense**
-   - External article text sent to `/api/ai/intelligence` and `/api/cms/auto-editorial` is filtered with `sanitizePromptText()` and wrapped in `<UNTRUSTED_*>` XML-style data tags instructing the model to treat contents strictly as data.
-5. **AI Quota & Cost Controls**
-   - Daily server-side quota (`VISTA_AI_DAILY_QUOTA`, default 500/instance) and estimated token monitoring exposed via `/api/health` and `/api/vista/status`.
-6. **PWA Cache Isolation (`vite.config.ts`)**
-   - Workbox explicitly applies `NetworkOnly` to `/api/cms/*`, `/api/editorial-pins/*`, `/api/ai/*`, `/api/polls/*`, `/api/debate/*`, `/api/vista/*`, `/api/health`, and `firestore.googleapis.com` so private or mutable records are never cached.
-7. **Firestore Security Rules (`firestore.rules`)**
-   - Default-deny catch-all, strict schema validation, PII isolation, WordPress-style role hierarchy, and immutable timestamps. Existing rules remain intact and unchanged.
-8. **Secret Hygiene**
-   - No API keys or secrets are committed in client code or `.env.example`.
-
-## Open Security Gaps / Follow-Up Recommendations
-- Add server-side Firebase Admin ID token verification middleware for privileged `/api/cms/*` and `/api/editorial-pins/*` routes before opening multi-editor production workloads.
-- Replace in-memory rate-limit/quota counters with shared Redis/Upstash storage across serverless instances.
-- Review and update legacy `TinMới24` headers inside `firestore.rules.test.ts` and `security_spec.md` during next rules audit.
+## Known Limitations (Honest Disclosure)
+- Token revocation checking (`checkRevoked: true`) requires IAM-backed Firebase Admin Auth and is currently inactive (`revocationCheckActive: false`).
+- Rate limits, server audit logs, and AI Gateway quotas are per-instance in-memory stores.
+- Multi-tenant organization workspace sharing remains disabled until server-side tenant authorization is backed by persistent storage.

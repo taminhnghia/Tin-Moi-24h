@@ -27,7 +27,7 @@ import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
   assert.equal(VISTA_BRAND, 'VISTA24');
-  assert.equal(VISTA_VERSION, '3.0.0');
+  assert.equal(VISTA_VERSION, '4.0.0');
   assert.equal(VISTA_MODULES.length, 9);
 });
 

@@ -193,6 +193,18 @@ const ResearchWorkspaceView = lazy(() =>
 const VistaAssistantView = lazy(() =>
   import('./components/VistaAssistantView').then((m) => ({ default: m.VistaAssistantView }))
 );
+const VistaMyDayView = lazy(() =>
+  import('./components/VistaMyDayView').then((m) => ({ default: m.VistaMyDayView }))
+);
+const VistaEventGraphView = lazy(() =>
+  import('./components/VistaEventGraphView').then((m) => ({ default: m.VistaEventGraphView }))
+);
+const VistaPoliciesView = lazy(() =>
+  import('./components/VistaPoliciesView').then((m) => ({ default: m.VistaPoliciesView }))
+);
+const VistaCommandPalette = lazy(() =>
+  import('./components/VistaCommandPalette').then((m) => ({ default: m.VistaCommandPalette }))
+);
 const MarketAlertsModal = lazy(() =>
   import('./components/MarketAlertsModal').then((m) => ({ default: m.MarketAlertsModal }))
 );
@@ -283,7 +295,17 @@ function buildInstantLocalSummaryBullets(article: NewsArticle, lang: Lang): stri
   return bullets.slice(0, 3);
 }
 
-type AppView = 'home' | 'foryou' | 'library' | 'cms' | 'radar' | 'workspace' | 'assistant';
+type AppView =
+  | 'home'
+  | 'foryou'
+  | 'library'
+  | 'cms'
+  | 'radar'
+  | 'workspace'
+  | 'assistant'
+  | 'myday'
+  | 'events'
+  | 'policies';
 
 export default function App() {
   const [lang, setLang] = useState<Lang>(() => {
@@ -402,6 +424,18 @@ export default function App() {
   const [showMediaLensModal, setShowMediaLensModal] = useState(false);
   const [showLifeRelaxModal, setShowLifeRelaxModal] = useState(false);
   const [showVistaModulesNav, setShowVistaModulesNav] = useState(false);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowCommandPalette((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const [lifeRelaxTab, setLifeRelaxTab] = useState<'guides' | 'relax' | 'jokes' | 'quiz'>('guides');
   const [showStoryWatchModal, setShowStoryWatchModal] = useState(false);
   const [showWeekendModal, setShowWeekendModal] = useState(false);
@@ -2329,6 +2363,16 @@ export default function App() {
                 <span className="hidden sm:inline">{lang === 'vi' ? 'Phân hệ' : 'Modules'}</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => setShowCommandPalette(true)}
+                title={lang === 'vi' ? 'Điều hướng nhanh (Ctrl/Cmd+K)' : 'Command Palette (Ctrl/Cmd+K)'}
+                className="inline-flex items-center gap-1 h-8 px-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-stone-600 dark:text-stone-300 hover:border-[#B91C1C]/45 hover:text-[#B91C1C] text-xs font-mono whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline text-[10px]">⌘K</span>
+              </button>
+
               {activeView === 'home' && (() => {
                 const activeFilterCount =
                   (selectedSource !== 'all' ? 1 : 0) + (activeWatchKeyword ? 1 : 0);
@@ -3005,6 +3049,34 @@ export default function App() {
             onBack={() => setActiveView('home')}
             onSelectArticle={handleOpenArticle}
             onOpenWorkspace={() => setActiveView('workspace')}
+          />
+        ) : activeView === 'myday' ? (
+          <VistaMyDayView
+            articles={mergedArticles}
+            lang={lang}
+            followedCategories={myFeedPrefs.categories}
+            bookmarkedIds={bookmarkedIdSet}
+            onSelectArticle={handleOpenArticle}
+            onBack={() => setActiveView('home')}
+          />
+        ) : activeView === 'events' ? (
+          <VistaEventGraphView
+            lang={lang}
+            onBack={() => setActiveView('home')}
+          />
+        ) : activeView === 'policies' ? (
+          <VistaPoliciesView
+            lang={lang}
+            userEmail={userProfile?.email || null}
+            onBack={() => setActiveView('home')}
+            getIdToken={async () => {
+              try {
+                const rt = await getFirebaseRuntime();
+                return rt.lib.auth.currentUser ? await rt.lib.auth.currentUser.getIdToken() : null;
+              } catch {
+                return null;
+              }
+            }}
           />
         ) : activeView === 'cms' ? (
           <AdminCMS
@@ -4046,6 +4118,15 @@ export default function App() {
             >
               {lang === 'vi' ? 'Cẩm nang & Thư giãn' : 'Guides & Relax'}
             </button>
+            <button type="button" onClick={() => setActiveView('myday')} className="hover:text-stone-900 dark:hover:text-stone-100">
+              {lang === 'vi' ? 'Ngày của tôi' : 'My Day'}
+            </button>
+            <button type="button" onClick={() => setActiveView('events')} className="hover:text-stone-900 dark:hover:text-stone-100">
+              {lang === 'vi' ? 'Sự kiện & Thực thể' : 'Event Graph'}
+            </button>
+            <button type="button" onClick={() => setActiveView('policies')} className="hover:text-stone-900 dark:hover:text-stone-100">
+              {lang === 'vi' ? 'Quyền riêng tư & Chính sách' : 'Policies & Privacy'}
+            </button>
             <button type="button" onClick={() => setActiveView('cms')} className="hover:text-stone-900 dark:hover:text-stone-100">
               {t(lang, 'navCMS')}
             </button>
@@ -4234,6 +4315,35 @@ export default function App() {
             lang={lang}
             onClose={() => setShowLifeRelaxModal(false)}
             onOpenArticle={handleOpenArticle}
+          />
+        )}
+
+        {showCommandPalette && (
+          <VistaCommandPalette
+            open={showCommandPalette}
+            onClose={() => setShowCommandPalette(false)}
+            lang={lang}
+            darkMode={themePref === 'dark'}
+            articles={mergedArticles}
+            onSelectArticle={handleOpenArticle}
+            onNavigate={(action) => {
+              setSelectedArticle(null);
+              if (action === 'toggle-lang') {
+                setLang((prev) => {
+                  const next = prev === 'vi' ? 'en' : 'vi';
+                  try {
+                    localStorage.setItem('tm24_lang', next);
+                  } catch {
+                    // ignore
+                  }
+                  return next;
+                });
+              } else if (action === 'toggle-theme') {
+                cycleTheme();
+              } else {
+                setActiveView(action);
+              }
+            }}
           />
         )}
 

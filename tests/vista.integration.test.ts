@@ -1,0 +1,300 @@
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createApiApp } from '../server/apiApp.js';
+import {
+  isPrivateOrReservedIp,
+  isOriginAllowed,
+  redactSecrets,
+  setCustomTokenVerifierForTests,
+  type VerifiedVistaUser,
+} from '../server/vistaAuth.js';
+import {
+  CircuitBreakerRegistry,
+  MemoryLruCacheStore,
+  withExponentialBackoff,
+} from '../server/vistaCache.js';
+import {
+  reserveAiQuota,
+  resetAiGatewayStateForTests,
+  runAiGatewayJson,
+} from '../server/vistaAiGateway.js';
+import { buildEventGraph, extractEntitiesFromText } from '../server/vistaInfoEngine.js';
+import { buildCsvDocument } from '../src/lib/vistaEntities.js';
+import { resetRateLimitsForTests } from '../server/vistaCore.js';
+
+let server: http.Server;
+let baseUrl = '';
+
+const mockAdminUser: VerifiedVistaUser = {
+  uid: 'admin-test-1',
+  email: 'keita2610.vn@gmail.com',
+  emailVerified: true,
+  name: 'Test Admin',
+  role: 'administrator',
+  workspaceId: null,
+  workspaceRole: null,
+  authTime: Math.floor(Date.now() / 1000),
+  issuedAt: Math.floor(Date.now() / 1000),
+  expiresAt: Math.floor(Date.now() / 1000) + 3600,
+  source: 'test_verifier',
+};
+
+const mockRegularUser: VerifiedVistaUser = {
+  ...mockAdminUser,
+  uid: 'reader-test-2',
+  email: 'reader@example.com',
+  role: 'user',
+};
+
+before(async () => {
+  const app = createApiApp({ isServerless: false });
+  server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  if (addr && typeof addr !== 'string') {
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  }
+});
+
+after(async () => {
+  setCustomTokenVerifierForTests(null);
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+beforeEach(() => {
+  resetRateLimitsForTests();
+  resetAiGatewayStateForTests();
+  setCustomTokenVerifierForTests(async (token) => {
+    if (token === 'valid-admin') return mockAdminUser;
+    if (token === 'valid-user') return mockRegularUser;
+    return null;
+  });
+});
+
+describe('VISTA24 V4 Server Security & RBAC Integration', () => {
+  it('public reading endpoints work without authentication token', async () => {
+    const h = await fetch(`${baseUrl}/api/health`);
+    assert.equal(h.status, 200);
+    const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
+    assert.equal(hj.brand, 'VISTA24');
+    assert.equal(hj.version, '4.0.0');
+    assert.equal(hj.services.auth.serverAuthStrictMode, true);
+
+    const st = await fetch(`${baseUrl}/api/vista/status`);
+    assert.equal(st.status, 200);
+
+    const src = await fetch(`${baseUrl}/api/vista/sources`);
+    assert.equal(src.status, 200);
+  });
+
+  it('protected endpoints fail with 401 when Bearer token is missing', async () => {
+    const routes: { path: string; method: string; body?: unknown }[] = [
+      { path: '/api/cms/auto-editorial', method: 'POST', body: { category: 'thoi-su' } },
+      { path: '/api/cms/seo-titles', method: 'POST', body: { titleVi: 'Test' } },
+      { path: '/api/editorial-pins/art-1', method: 'POST', body: { text: 'Pin note' } },
+      { path: '/api/news/sync-sources', method: 'POST', body: {} },
+      { path: '/api/vista/audit-logs', method: 'GET' },
+      { path: '/api/account/delete-request', method: 'POST', body: { confirm: 'DELETE' } },
+    ];
+    for (const r of routes) {
+      const resp = await fetch(`${baseUrl}${r.path}`, {
+        method: r.method,
+        headers: r.body ? { 'Content-Type': 'application/json' } : undefined,
+        body: r.body ? JSON.stringify(r.body) : undefined,
+      });
+      assert.equal(resp.status, 401, `${r.method} ${r.path} should return 401`);
+    }
+  });
+
+  it('protected admin/editor endpoints return 403 for regular user role', async () => {
+    const headers = { Authorization: 'Bearer valid-user', 'Content-Type': 'application/json' };
+    const r1 = await fetch(`${baseUrl}/api/vista/audit-logs`, { headers });
+    assert.equal(r1.status, 403);
+
+    const r2 = await fetch(`${baseUrl}/api/editorial-pins/art-1`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ text: 'Unauthorized pin' }),
+    });
+    assert.equal(r2.status, 403);
+  });
+
+  it('authorized administrator can access audit logs and manage editorial pins', async () => {
+    const headers = { Authorization: 'Bearer valid-admin', 'Content-Type': 'application/json' };
+    const pinResp = await fetch(`${baseUrl}/api/editorial-pins/art-test`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ text: 'Verified update note' }),
+    });
+    assert.equal(pinResp.status, 200);
+    const pinBody = (await pinResp.json()) as { pins: { id: string }[] };
+    assert.equal(pinBody.pins.length, 1);
+
+    const auditResp = await fetch(`${baseUrl}/api/vista/audit-logs`, { headers });
+    assert.equal(auditResp.status, 200);
+    const auditBody = (await auditResp.json()) as { entries: unknown[] };
+    assert.ok(auditBody.entries.length > 0);
+  });
+
+  it('CORS rejects untrusted origin and allows vista24.asia', async () => {
+    assert.equal(isOriginAllowed('https://vista24.asia'), true);
+    assert.equal(isOriginAllowed('https://evil.example.com'), false);
+
+    const blocked = await fetch(`${baseUrl}/api/health`, {
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    assert.equal(blocked.status, 403);
+  });
+
+  it('corrections intake validates input and records valid requests', async () => {
+    const bad = await fetch(`${baseUrl}/api/vista/corrections`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ summary: 'short' }),
+    });
+    assert.equal(bad.status, 400);
+
+    const ok = await fetch(`${baseUrl}/api/vista/corrections`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'correction',
+        sourceUrl: 'https://vnexpress.net/sample-123.html',
+        summary: 'Timestamp discrepancy noted between excerpt and original article.',
+      }),
+    });
+    assert.equal(ok.status, 201);
+  });
+});
+
+describe('VISTA24 V4 SSRF, Redaction, Cache, Circuit Breaker & AI Gateway', () => {
+  it('blocks private, loopback, metadata, and reserved IPs while allowing public IPs', () => {
+    assert.equal(isPrivateOrReservedIp('127.0.0.1'), true);
+    assert.equal(isPrivateOrReservedIp('10.0.0.5'), true);
+    assert.equal(isPrivateOrReservedIp('169.254.169.254'), true);
+    assert.equal(isPrivateOrReservedIp('192.168.1.10'), true);
+    assert.equal(isPrivateOrReservedIp('172.16.0.1'), true);
+    assert.equal(isPrivateOrReservedIp('::1'), true);
+    assert.equal(isPrivateOrReservedIp('fd00::1'), true);
+    assert.equal(isPrivateOrReservedIp('8.8.8.8'), false);
+    assert.equal(isPrivateOrReservedIp('1.1.1.1'), false);
+  });
+
+  it('redacts sensitive tokens and API keys from error strings', () => {
+    const leaked = 'Failed with key AIzaSyFAKEKEY12345678901234567890 and Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIn0.sig123456';
+    const clean = redactSecrets(leaked);
+    assert.equal(clean.includes('AIzaSyFAKEKEY'), false);
+    assert.equal(clean.includes('eyJhbGciOi'), false);
+    assert.ok(clean.includes('[REDACTED]'));
+  });
+
+  it('MemoryLruCacheStore enforces TTL and entry eviction bounds', () => {
+    const cache = new MemoryLruCacheStore(2, 1024 * 1024);
+    cache.set('k1', { a: 1 }, 60_000);
+    cache.set('k2', { a: 2 }, 60_000);
+    cache.set('k3', { a: 3 }, 60_000);
+    assert.equal(cache.get('k1'), null);
+    assert.deepEqual(cache.get<{ a: number }>('k3')?.value, { a: 3 });
+  });
+
+  it('CircuitBreakerRegistry transitions closed -> open -> half-open -> closed', () => {
+    const cb = new CircuitBreakerRegistry(2, 1000, 10);
+    assert.equal(cb.canRequest('feed-a', 0), true);
+    cb.recordFailure('feed-a', 'timeout', 10);
+    assert.equal(cb.canRequest('feed-a', 20), true);
+    cb.recordFailure('feed-a', 'timeout', 30);
+    assert.equal(cb.canRequest('feed-a', 100), false);
+    // After cooldown expires -> half-open allows probe
+    assert.equal(cb.canRequest('feed-a', 1100), true);
+    cb.recordSuccess('feed-a', 1150);
+    assert.equal(cb.getSnapshots(1150)[0].state, 'closed');
+  });
+
+  it('withExponentialBackoff retries transient failure and succeeds', async () => {
+    let calls = 0;
+    const out = await withExponentialBackoff(
+      async () => {
+        calls += 1;
+        if (calls < 2) throw new Error('transient');
+        return 'ok';
+      },
+      { maxRetries: 2, baseDelayMs: 10, maxDelayMs: 30 },
+    );
+    assert.equal(out, 'ok');
+    assert.equal(calls, 2);
+  });
+
+  it('AI Gateway enforces per-user quota and reports NO_PROVIDER honestly when unconfigured', async () => {
+    const origG = process.env.GEMINI_API_KEY;
+    const origQ = process.env.GROQ_API_KEY;
+    const origO = process.env.OPENROUTER_API_KEY;
+    const origCap = process.env.VISTA_AI_USER_DAILY_QUOTA;
+    try {
+      delete process.env.GEMINI_API_KEY;
+      delete process.env.GROQ_API_KEY;
+      delete process.env.OPENROUTER_API_KEY;
+      process.env.VISTA_AI_USER_DAILY_QUOTA = '2';
+
+      const noProv = await runAiGatewayJson({
+        route: '/test',
+        userId: 'u1',
+        systemInstruction: 'Return JSON',
+        untrustedData: 'hello',
+      });
+      assert.equal(noProv.ok, false);
+      assert.equal(noProv.errorCode, 'NO_PROVIDER');
+      assert.equal(noProv.quotaScope, 'per-instance');
+
+      assert.equal(reserveAiQuota('u2').allowed, true);
+      assert.equal(reserveAiQuota('u2').allowed, true);
+      assert.equal(reserveAiQuota('u2').allowed, false);
+    } finally {
+      if (origG !== undefined) process.env.GEMINI_API_KEY = origG;
+      if (origQ !== undefined) process.env.GROQ_API_KEY = origQ;
+      if (origO !== undefined) process.env.OPENROUTER_API_KEY = origO;
+      if (origCap !== undefined) process.env.VISTA_AI_USER_DAILY_QUOTA = origCap;
+      else delete process.env.VISTA_AI_USER_DAILY_QUOTA;
+    }
+  });
+});
+
+describe('VISTA24 V4 Information Engine & Safe CSV Export', () => {
+  it('clusters multi-source stories and attaches citations to every graph edge', () => {
+    const entities = extractEntitiesFromText('Ngân hàng Nhà nước giữ ổn định tỷ giá tại Hà Nội và TP.HCM');
+    assert.ok(entities.organizations.includes('Ngân hàng Nhà nước'));
+    assert.ok(entities.locations.includes('Hà Nội'));
+    assert.ok(entities.locations.includes('TP.HCM'));
+
+    const graph = buildEventGraph([
+      {
+        id: '1',
+        titleVi: 'Ngân hàng Nhà nước điều hành tỷ giá USD tại Hà Nội',
+        summaryVi: 'Ổn định thị trường ngoại hối.',
+        category: 'kinh-doanh',
+        sourceName: 'VnExpress',
+        sourceUrl: 'https://vnexpress.net/ty-gia-1.html?utm_source=fb',
+        publishedAt: new Date().toISOString(),
+      },
+      {
+        id: '2',
+        titleVi: 'Ngân hàng Nhà nước giữ ổn định tỷ giá USD',
+        summaryVi: 'Theo dõi diễn biến Fed.',
+        category: 'kinh-doanh',
+        sourceName: 'CafeF',
+        sourceUrl: 'https://cafef.vn/ty-gia-2.chn',
+        publishedAt: new Date().toISOString(),
+      },
+    ]);
+    assert.equal(graph.events.length, 1);
+    assert.equal(graph.events[0].sourceCount, 2);
+    assert.ok(graph.events[0].edges.every((e) => e.evidence.length >= 1));
+    assert.equal(graph.events[0].citations[0].sourceUrl.includes('utm_source'), false);
+  });
+
+  it('neutralizes spreadsheet formula injection in CSV exports', () => {
+    const csv = buildCsvDocument(['Note'], [['=SUM(1,2)'], ['+cmd']]);
+    assert.ok(csv.includes('"\'=SUM(1,2)"'));
+    assert.ok(csv.includes('"\'+cmd"'));
+  });
+});

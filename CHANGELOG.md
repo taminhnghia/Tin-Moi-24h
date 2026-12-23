@@ -2,6 +2,35 @@
 
 All notable changes to VISTA24 are documented in this file.
 
+## [4.0.0] — 2026-12-21
+
+### Added
+- `server/vistaAuth.ts`: Zero-IAM Google public x509 RS256 Firebase ID token verification (Starter Tier & Vercel serverless compatible), 8-role RBAC (`guest`, `user`, `workspace_member`, `contributor`, `workspace_admin`, `editor`, `administrator`, `super_admin`), `optionalAuth`/`requireAuth`/`requireRole`, truthful `getAuthRuntimeStatus()`, origin-allowlist CORS, private/reserved IP checks, DNS-resolving `assertSafeResolvedHost`, secret redaction (`redactSecrets`), and bounded 250-entry redacted server audit log.
+- `server/vistaCache.ts`: `VistaCacheStore` abstraction with active bounded `MemoryLruCacheStore`, guarded inactive `FirestoreCacheAdapter` and `RedisCacheAdapter` interfaces, `CircuitBreakerRegistry`, `withExponentialBackoff`, and storage health snapshot.
+- `server/vistaAiGateway.ts`: Unified AI Gateway (`gemini-3.5-flash-lite` / `gemini-helium` via `ai.interactions.create` with `store: false` → Groq → OpenRouter fallback), atomic per-instance quotas (`quotaScope: 'per-instance'`), caching, in-flight deduplication, untrusted content wrapping, input/output caps, and honest `NO_PROVIDER` fallback.
+- `server/vistaInfoEngine.ts`: Unified entity model, Jaccard event clustering, deterministic org/location extraction, citation-backed `InfoEventEdge`, `buildEventGraph`, and runtime `CorrectionRecord` intake.
+- New API endpoints: `GET /api/vista/events`, `GET /api/vista/ai-usage`, `GET /api/vista/audit-logs` (`administrator`), `GET/POST /api/vista/corrections`, `PATCH /api/vista/corrections/:id` (`editor`/`administrator`), `POST /api/account/delete-request` (`requireAuth`).
+- `src/lib/vistaEntities.ts`: Unified client entities, 10 editable `BUSINESS_RADAR_TEMPLATES`, and formula-safe CSV export helpers (`escapeCsvCell`, `buildCsvDocument`).
+- `src/components/VistaMyDayView.tsx`: Personalized morning/midday/evening briefing with duration presets, daily context, business alerts, saved reading, and honest push notice.
+- `src/components/VistaEventGraphView.tsx`: Interactive radial SVG Event Graph + accessible table view, follow/notes persistence (`tm24_followed_events_v1`, `tm24_event_notes_v1`), citations, and Markdown export.
+- `src/components/VistaPoliciesView.tsx`: Privacy, Terms, Attribution, AI Disclosure, Complaints & Corrections form (`POST /api/vista/corrections`), and Your Data & Deletion controls.
+- `src/components/VistaCommandPalette.tsx`: `Cmd/Ctrl+K` quick-jump palette and live headline search.
+- `tests/vista.integration.test.ts` (`npm run test:integration`, 14 passing tests), `playwright.config.ts`, `e2e/vista.spec.ts` (authored, unexecuted in container), and `.github/workflows/ci.yml` (`bun install --frozen-lockfile`).
+- V4 documentation suite: `docs/VISTA24_V4_ROADMAP.md`, `docs/DATA_MODEL.md`, `docs/API_REFERENCE.md`, `docs/AI_GATEWAY.md`, `docs/PRODUCTION_ACTIVATION_CHECKLIST.md`, plus updated audit, inventory, architecture, security, legal, deployment, readiness, and test reports.
+
+### Changed
+- Bumped version from `3.0.0` to `4.0.0` across `package.json`, `src/lib/version.ts`, and `server/vistaCore.ts`.
+- Wired `server/apiApp.ts` with `trust proxy`, `createCorsMiddleware()`, `optionalAuth`, RBAC guards on CMS/editorial/sync routes, DNS-checked SSRF validation on `/news/extract` and every redirect hop in `/news/image-proxy`, RSS circuit breakers/backoff/last-known-good snapshots, and scrubbed error responses.
+- Upgraded `BusinessRadarView` (10 editable templates), `ResearchWorkspaceView` (Research Studio V4 with safe CSV export & print), `VistaAssistantView` (Trust Lens: `verifiedFacts`, `reportedClaims`, `insufficientEvidence`), and `VistaControlCenterPanel` (V4 runtime health, auth, storage, AI Gateway, and corrections).
+- Updated `App.tsx` with lazy-loaded `myday`, `events`, and `policies` views, `Cmd/Ctrl+K` shortcut, footer links, and `rt.lib.auth.currentUser` ID token resolution.
+- Preserved `metadata.json`, existing Firebase records, user accounts, and `tm24_*` localStorage keys.
+
+### Fixed
+- Tightened JWT signature matching in `redactSecrets()` inside `server/vistaAuth.ts` so short test/partial JWT signatures are properly redacted.
+- Fixed `src/App.tsx` ID token lookup to use `rt.lib.auth.currentUser`.
+- Replaced legacy `gemini-4-hydrogen` / `TinMới24` references inside `/ai/ask-article` and `/ai/podcast-script` with the unified AI Gateway and `VISTA24` branding.
+- Excluded Playwright E2E files from `tsconfig.json` so `tsc --noEmit` succeeds cleanly when `@playwright/test` is not installed.
+
 ## [3.0.0] — 2026-12-21
 
 ### Added

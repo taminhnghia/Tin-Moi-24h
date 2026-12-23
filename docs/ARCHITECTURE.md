@@ -1,41 +1,28 @@
-# VISTA24 V3.0 — Architecture
+# VISTA24 V4.0 — Architecture
 
-## High-Level Topology
-
-```
-Browser / PWA (React 19 + Vite 8 + Tailwind 4)
-  ├── Unified 9-Module UI (VistaModulesNav)
-  │     ├── Discover (Home, Category Menu, Executive Scan)
-  │     ├── Intelligence (Briefing, Compare, Timeline, 3-Tier AI Brief)
-  │     ├── Markets (BusinessRadarView)
-  │     ├── Monitor (StoryWatch, Digest, MarketAlerts)
-  │     ├── Media (Podcast, AudioQueue, Reels)
-  │     ├── Learning (Bilingual VI/EN, Flashcards, Streak)
-  │     ├── Lifestyle (LifeRelaxHubModal)
-  │     ├── Workspace (ResearchWorkspaceView — localStorage tm24_vista_workspace_v1)
-  │     └── VISTA Ask (VistaAssistantView)
-  ├── Privacy & Data Controls (LibraryView export/clear)
-  └── Control Center (AdminCMS + VistaControlCenterPanel)
-         │
-         ▼
-Express API Layer (server/apiApp.ts + server/vistaCore.ts)
-  ├── Mounted on Node (server.ts) OR Vercel Serverless (api/index.ts)
-  ├── Middleware: Compression (Br/Gzip) + Security Headers + Sliding Rate Limiter
-  ├── Endpoints: /health, /vista/status, /vista/sources, /news/live, /news/lifestyle,
-  │              /utilities/daily, /ai/intelligence, /ai/ask-article, /cms/*, /sitemap.xml, /rss.xml
-  └── Safety: URL canonicalization, SSRF checks, prompt-injection boundary wrappers, AI quota cap
-         │
-         ▼
-External / Data Services
-  ├── Public Vietnamese RSS Feeds (allowlisted hosts only, attribution enforced)
-  ├── Public Delayed Market & Weather Feeds (Open-Meteo, FX, VN-Index, Gold, Crypto)
-  ├── Firebase Firestore & Google Auth (strict firestore.rules RBAC)
-  └── Gemini AI (server-side GEMINI_API_KEY, optional Groq/OpenRouter free fallbacks)
+```text
+[ Browser / PWA / Desktop / Mobile ]
+   │  React 19 + Vite 8 + Tailwind v4
+   │  Views: Discover, My Day, Event Graph, Business Radar,
+   │         VISTA Ask (Trust Lens), Research Studio, Policies, CMS
+   │  Navigation: Top Bar + 9 Modules Drawer + Command Palette (Cmd/Ctrl+K)
+   ▼
+[ Express API (`server/apiApp.ts`) & Vercel Wrapper (`api/index.ts`) ]
+   ├── `server/vistaAuth.ts`       — Google x509 Firebase JWT check, 8-role RBAC, CORS allowlist, DNS SSRF guard, secret redaction, audit log
+   ├── `server/vistaCache.ts`      — VistaCacheStore (Memory LRU + optional Firestore/Redis), CircuitBreakerRegistry, exponential backoff
+   ├── `server/vistaAiGateway.ts`  — Unified AI Gateway (Gemini Interactions -> Groq -> OpenRouter), per-instance quotas, cache, dedup
+   ├── `server/vistaInfoEngine.ts` — Event clustering, deterministic entity extraction, citation-backed graph edges, corrections store
+   └── `server/vistaCore.ts`       — Rate limiter, canonical URL normalization, prompt-injection boundary wrapper, feature flags, entitlements
+   ▼
+[ External Services (Optional / Public) ]
+   ├── Public Vietnamese Press RSS feeds (allowlisted, circuit-broken)
+   ├── Open-Meteo / Public FX / Market feeds (with delay & availability labels)
+   ├── Firebase Auth + Client Firestore (existing `tm24_*` & user docs)
+   └── Gemini / Groq / OpenRouter APIs (optional server-side keys)
 ```
 
-## Key Design Decisions
-
-1. **Backward-Compatible Storage:** Public branding moved to `VISTA24`, while existing `tm24_*` localStorage keys and Firestore collections remain untouched so returning users keep all saved history, bookmarks, streaks, and workspace notes.
-2. **Serverless First:** No background `setInterval` exists in `api/index.ts`. Caching uses Stale-While-Revalidate (`s-maxage` + `stale-while-revalidate`) headers plus bounded in-memory LRU/TTL caches.
-3. **Zero Mandatory Paid Services:** Core aggregation, Business Radar, Research Workspace, and heuristic fallbacks operate free of charge without credit card requirements.
-4. **Provenance Discipline:** Every piece of data distinguishes `source` (original publisher), `ai_summary` (AI analysis), `editorial` (internal note), and `demo` (configuration placeholders).
+## Serverless Design Principles
+- Zero `setInterval` timers inside `api/index.ts` or `createApiApp({ isServerless: true })`.
+- Stale-while-revalidate caching headers (`s-maxage`, `stale-while-revalidate`) on public endpoints.
+- Last-known-good RSS snapshot recovery avoids replacing warm real headlines with fallback stubs during transient outages.
+- Cold-start safe: in-memory caches and counters explicitly declare their `per-instance` scope in `/api/health` and `/api/vista/status`.

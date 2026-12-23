@@ -5,6 +5,7 @@ import {
   ExternalLink,
   FolderPlus,
   FileText,
+  Printer,
   Trash2,
   Plus,
 } from 'lucide-react';
@@ -16,6 +17,7 @@ import {
   type DataProvenance,
   type WorkspaceState,
 } from '../lib/vistaPlatform';
+import { buildCsvDocument } from '../lib/vistaEntities';
 
 interface ResearchWorkspaceViewProps {
   lang: Lang;
@@ -130,6 +132,27 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({ la
     URL.revokeObjectURL(url);
   };
 
+  const exportCsv = () => {
+    const csv = buildCsvDocument(
+      ['Title', 'Provenance', 'SourceName', 'SourceUrl', 'UpdatedAt', 'Body'],
+      folderNotes.map((n) => [
+        n.title,
+        n.provenance,
+        n.sourceName || '',
+        n.sourceUrl || '',
+        n.updatedAt,
+        n.body,
+      ]),
+    );
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vista24-research-${(activeFolder?.id || 'report').slice(0, 24)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-stone-200 dark:border-stone-800 pb-4">
@@ -143,33 +166,49 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({ la
             {lang === 'vi' ? 'Về trang chủ' : 'Back to Discover'}
           </button>
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B91C1C]">
-            VISTA24 · Research Workspace
+            VISTA24 · Research Studio V4
           </p>
           <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141210] dark:text-[#F4F2ED]">
-            {lang === 'vi' ? 'Không gian Nghiên cứu' : 'Research Workspace'}
+            {lang === 'vi' ? 'Không gian Nghiên cứu' : 'Research Studio'}
           </h1>
           <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400">
             {lang === 'vi'
-              ? 'Lưu trữ cục bộ trên thiết bị (chế độ khách & ngoại tuyến), phân loại thư mục, ghi chú trích dẫn nguồn và xuất báo cáo.'
-              : 'Local-first guest & offline workspace for folders, source-cited notes, and Markdown/JSON report exports.'}
+              ? 'Không gian cá nhân cục bộ (ngoại tuyến). Chia sẻ nhóm tổ chức được khóa cho đến khi bật xác thực đa người dùng ở máy chủ.'
+              : 'Local-first personal workspace. Organization multi-user sharing stays disabled until server tenant verification is enabled.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 print:hidden"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            {lang === 'vi' ? 'In báo cáo' : 'Print'}
+          </button>
+          <button
+            type="button"
+            onClick={exportCsv}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 print:hidden"
+          >
+            <Download className="w-3.5 h-3.5" />
+            CSV
+          </button>
+          <button
+            type="button"
             onClick={exportMarkdownReport}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 print:hidden"
           >
             <FileText className="w-3.5 h-3.5" />
-            {lang === 'vi' ? 'Xuất báo cáo MD' : 'Export MD'}
+            {lang === 'vi' ? 'Xuất MD' : 'Export MD'}
           </button>
           <button
             type="button"
             onClick={exportJson}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] rounded-lg hover:opacity-90"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] rounded-lg hover:opacity-90 print:hidden"
           >
             <Download className="w-3.5 h-3.5" />
-            {lang === 'vi' ? 'Sao lưu JSON' : 'Export JSON'}
+            JSON
           </button>
         </div>
       </div>

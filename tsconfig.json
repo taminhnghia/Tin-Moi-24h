@@ -24,5 +24,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "desktop", "mobile"]
+  "exclude": ["dist", "desktop", "mobile", "e2e", "playwright.config.ts"]
 }

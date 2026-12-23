@@ -14,7 +14,9 @@
  * durability in high-traffic production deployments.
  */
 
-export const VISTA_VERSION = '3.0.0';
+import { getAuthRuntimeStatus } from './vistaAuth.js';
+
+export const VISTA_VERSION = '4.0.0';
 export const VISTA_BRAND = 'VISTA24';
 export const VISTA_DEFAULT_SITE_URL = 'https://vista24.asia';
 
@@ -34,6 +36,7 @@ export interface VistaFeatureFlags {
 export function getVistaFeatureFlags(): VistaFeatureFlags {
   const env = typeof process !== 'undefined' ? process.env : {};
   const isTrue = (v?: string) => String(v || '').trim().toLowerCase() === 'true';
+  const authStatus = getAuthRuntimeStatus(env);
   return {
     // Automated editorial generation & publishing stay OFF by default until
     // explicit legal and editorial approval is configured via env.
@@ -44,8 +47,8 @@ export function getVistaFeatureFlags(): VistaFeatureFlags {
     billingEnabled: isTrue(env.VISTA_ENABLE_BILLING),
     // Background Web Push requires a verified VAPID/FCM backend delivery worker.
     backgroundPushVerified: isTrue(env.VISTA_PUSH_BACKEND_VERIFIED),
-    // True only when server-side Firebase Admin verification credentials exist.
-    serverAuthStrictMode: Boolean(env.FIREBASE_SERVICE_ACCOUNT_JSON && env.FIREBASE_SERVICE_ACCOUNT_JSON.trim()),
+    // True ONLY when token verification middleware is actually initialized and enforcing.
+    serverAuthStrictMode: authStatus.enforcing,
     businessRadarEnabled: true,
     researchWorkspaceEnabled: true,
   };
