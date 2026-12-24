@@ -1,13 +1,14 @@
-# VISTA24 (v4.5.0)
+# VISTA24 (v4.8.0)
 
-**AI Information & Intelligence Platform**  
+**AI Information, Digital Media & Commercial Ecosystem**  
 Vietnamese: *Hiểu thế giới. Nắm cơ hội.*  
 English: *Understand the World. Seize the Opportunity.*
 
 - Website: https://vista24.asia/
 - Repository: https://github.com/taminhnghia/Tin-Moi-24h.git
-- Current release: **4.5.0** (*Intelligent Daily Companion*)
-- Next target: **5.0.0-beta** (deferred until Playwright E2E executes green and public beta gates pass — see `docs/VISTA24_V5_ROADMAP.md`)
+- Current release: **4.8.0** (*Digital Media & Commercial Ecosystem*)
+- Commercial Hub & Advertiser Portal: `/media-kit`, `/advertiser`, `/intelligence`, `/original`, Admin CMS → **Commercial Hub**
+- Safety defaults: automated publishing, automated online payments, and unverified newsletter sending remain **disabled**.
 
 ## Core Architecture
 - **Frontend**: React 19, TypeScript, Vite 8, Tailwind CSS 4, `vite-plugin-pwa`, bilingual VI/EN.

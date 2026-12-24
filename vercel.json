@@ -35,6 +35,18 @@
       "destination": "/api?__route=/sitemap.xml"
     },
     {
+      "source": "/sitemap-categories.xml",
+      "destination": "/api?__route=/sitemap-categories.xml"
+    },
+    {
+      "source": "/sitemap-articles.xml",
+      "destination": "/api?__route=/sitemap-articles.xml"
+    },
+    {
+      "source": "/sitemap-original.xml",
+      "destination": "/api?__route=/sitemap-original.xml"
+    },
+    {
       "source": "/rss.xml",
       "destination": "/api?__route=/rss.xml"
     },
@@ -43,7 +55,7 @@
       "destination": "/api?__route=/:path*"
     },
     {
-      "source": "/((?!api/|__/|robots\\.txt|ads\\.txt|sitemap\\.xml|rss\\.xml).*)",
+      "source": "/((?!api/|__/|robots\\.txt|ads\\.txt|sitemap(?:-categories|-articles|-original)?\\.xml|rss\\.xml).*)",
       "destination": "/index.html"
     }
   ]

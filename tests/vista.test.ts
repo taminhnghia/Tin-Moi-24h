@@ -24,11 +24,21 @@ import { evaluateArticleQuality, evaluateSeoDraft } from '../src/lib/editorialQu
 import { getImageDedupeStem, toVietnameseSeoSlug } from '../src/lib/seo.js';
 import { VISTA_MODULES } from '../src/lib/vistaPlatform.js';
 import { hasAdConsent, isAllowedCertifiedCmpUrl, isSafeExternalUrl as isSafeMonetizationUrl } from '../src/lib/monetization.js';
+import {
+  calculateInvoiceTotals,
+  canTransitionLifecycle,
+  datesOverlap,
+} from '../src/lib/commercial.js';
+import {
+  assertFinancialWriteAllowed,
+  checkRedisEventDedupOutcome,
+  setRedisFetchForTests,
+} from '../server/vistaPersistence.js';
 import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
   assert.equal(VISTA_BRAND, 'VISTA24');
-  assert.equal(VISTA_VERSION, '4.7.0');
+  assert.equal(VISTA_VERSION, '4.8.0');
   assert.equal(VISTA_MODULES.length, 9);
 });
 
@@ -232,5 +242,70 @@ test('Monetization URL & certified CMP validators block unsafe schemes and unapp
   );
   assert.equal(isAllowedCertifiedCmpUrl('https://evil.example.com/cmp.js'), false);
   assert.equal(isAllowedCertifiedCmpUrl('http://fundingchoicesmessages.google.com/i/pub-1'), false);
+});
+
+test('V4.8 Redis SET NX dedup distinguishes new, duplicate, error, and unconfigured', async () => {
+  const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevTok = process.env.UPSTASH_REDIS_REST_TOKEN;
+  try {
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    assert.equal((await checkRedisEventDedupOutcome('ev-1', 60)).outcome, 'unconfigured');
+
+    process.env.UPSTASH_REDIS_REST_URL = 'https://redis.example.test';
+    process.env.UPSTASH_REDIS_REST_TOKEN = 'test-token-12345';
+
+    setRedisFetchForTests(async () => new Response(JSON.stringify({ result: 'OK' }), { status: 200 }));
+    assert.equal((await checkRedisEventDedupOutcome('ev-new', 60)).outcome, 'new');
+
+    setRedisFetchForTests(async () => new Response(JSON.stringify({ result: null }), { status: 200 }));
+    assert.equal((await checkRedisEventDedupOutcome('ev-dup', 60)).outcome, 'duplicate');
+
+    setRedisFetchForTests(async () => new Response('upstream down', { status: 500 }));
+    assert.equal((await checkRedisEventDedupOutcome('ev-err', 60)).outcome, 'error');
+
+    setRedisFetchForTests(async () => {
+      throw new Error('network timeout');
+    });
+    assert.equal((await checkRedisEventDedupOutcome('ev-net', 60)).outcome, 'error');
+  } finally {
+    setRedisFetchForTests(null);
+    if (prevUrl !== undefined) process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+    else delete process.env.UPSTASH_REDIS_REST_URL;
+    if (prevTok !== undefined) process.env.UPSTASH_REDIS_REST_TOKEN = prevTok;
+    else delete process.env.UPSTASH_REDIS_REST_TOKEN;
+  }
+});
+
+test('V4.8 Commercial lifecycle, invoice VAT math, overlap check & financial fallback guard', () => {
+  assert.equal(canTransitionLifecycle('draft', 'submitted'), true);
+  assert.equal(canTransitionLifecycle('draft', 'active'), false);
+  assert.equal(canTransitionLifecycle('approved', 'scheduled'), true);
+  assert.equal(canTransitionLifecycle('archived', 'active'), false);
+
+  const totals = calculateInvoiceTotals(10_000_000, 8);
+  assert.equal(totals.subtotalVnd, 10_000_000);
+  assert.equal(totals.taxAmountVnd, 800_000);
+  assert.equal(totals.totalVnd, 10_800_000);
+
+  assert.equal(datesOverlap('2026-01-01', '2026-01-10', '2026-01-05', '2026-01-15'), true);
+  assert.equal(datesOverlap('2026-01-01', '2026-01-10', '2026-01-11', '2026-01-20'), false);
+
+  const prevEnv = process.env.NODE_ENV;
+  const prevVercel = process.env.VERCEL;
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.VERCEL = '1';
+    const blocked = assertFinancialWriteAllowed({ source: 'server_api', allowDegradedDraft: false });
+    assert.equal(blocked.allowed, false);
+    const degraded = assertFinancialWriteAllowed({ source: 'server_api', allowDegradedDraft: true });
+    assert.equal(degraded.allowed, true);
+    assert.equal(degraded.mode, 'draft_pending_sync');
+  } finally {
+    if (prevEnv !== undefined) process.env.NODE_ENV = prevEnv;
+    else delete process.env.NODE_ENV;
+    if (prevVercel !== undefined) process.env.VERCEL = prevVercel;
+    else delete process.env.VERCEL;
+  }
 });
 

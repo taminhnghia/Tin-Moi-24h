@@ -72,6 +72,17 @@ export interface OriginalContentItem {
   publishedAt: string | null;
   correctionNotice: string;
   revisions: ContentRevision[];
+  // V4.8 Editorial Extensions
+  assigneeName?: string;
+  factCheckPassed?: boolean;
+  factCheckItems?: { label: string; checked: boolean }[];
+  sourceCredibilityNote?: string;
+  sponsorName?: string;
+  sponsorDisclosureText?: string;
+  sponsorApprovalStatus?: 'not_required' | 'pending_sponsor' | 'approved' | 'changes_requested';
+  retracted?: boolean;
+  retractionReason?: string;
+  viewsCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -249,6 +260,31 @@ export function createOriginalContent(
         updatedAt: now,
       },
     ],
+    assigneeName: String(input.assigneeName || '').trim().slice(0, 100),
+    factCheckPassed: false,
+    factCheckItems: Array.isArray(input.factCheckItems)
+      ? input.factCheckItems.slice(0, 12).map((it) => ({
+          label: String(it.label || '').trim().slice(0, 120),
+          checked: Boolean(it.checked),
+        }))
+      : [
+          { label: 'Đã đối chiếu nguồn gốc (tối thiểu 1 URL uy tín)', checked: false },
+          { label: 'Không sao chép nguyên văn bài viết bên thứ ba', checked: false },
+          { label: 'Phân biệt rõ dữ kiện thực tế và nhận định AI', checked: false },
+        ],
+    sourceCredibilityNote: String(input.sourceCredibilityNote || '').trim().slice(0, 300),
+    sponsorName: originKind === 'sponsored' ? String(input.sponsorName || '').trim().slice(0, 120) : '',
+    sponsorDisclosureText:
+      originKind === 'sponsored'
+        ? String(
+            input.sponsorDisclosureText ||
+              'Nội dung tài trợ hợp tác thương hiệu — Độc lập biên tập và minh bạch thông tin theo chính sách VISTA24.',
+          ).slice(0, 280)
+        : '',
+    sponsorApprovalStatus: originKind === 'sponsored' ? 'pending_sponsor' : 'not_required',
+    retracted: false,
+    retractionReason: '',
+    viewsCount: 0,
     createdAt: now,
     updatedAt: now,
   };
@@ -356,10 +392,59 @@ export function updateOriginalContent(
       },
       ...existing.revisions,
     ].slice(0, 30),
+    assigneeName: patch.assigneeName !== undefined ? String(patch.assigneeName).trim().slice(0, 100) : existing.assigneeName,
+    factCheckPassed: patch.factCheckPassed !== undefined ? Boolean(patch.factCheckPassed) : existing.factCheckPassed,
+    factCheckItems: Array.isArray(patch.factCheckItems)
+      ? patch.factCheckItems.slice(0, 12).map((it) => ({
+          label: String(it.label || '').trim().slice(0, 120),
+          checked: Boolean(it.checked),
+        }))
+      : existing.factCheckItems,
+    sourceCredibilityNote:
+      patch.sourceCredibilityNote !== undefined
+        ? String(patch.sourceCredibilityNote).trim().slice(0, 300)
+        : existing.sourceCredibilityNote,
+    sponsorName: patch.sponsorName !== undefined ? String(patch.sponsorName).trim().slice(0, 120) : existing.sponsorName,
+    sponsorDisclosureText:
+      patch.sponsorDisclosureText !== undefined
+        ? String(patch.sponsorDisclosureText).trim().slice(0, 280)
+        : existing.sponsorDisclosureText,
+    sponsorApprovalStatus:
+      patch.sponsorApprovalStatus &&
+      ['not_required', 'pending_sponsor', 'approved', 'changes_requested'].includes(patch.sponsorApprovalStatus)
+        ? patch.sponsorApprovalStatus
+        : existing.sponsorApprovalStatus,
+    retracted: patch.retracted !== undefined ? Boolean(patch.retracted) : existing.retracted,
+    retractionReason:
+      patch.retractionReason !== undefined ? String(patch.retractionReason).trim().slice(0, 300) : existing.retractionReason,
     updatedAt: now,
   };
   items.set(id, updated);
   return { ok: true, item: updated };
+}
+
+export function getEditorialCalendar(): {
+  scheduled: OriginalContentItem[];
+  pendingReview: OriginalContentItem[];
+  retractedCount: number;
+} {
+  const all = Array.from(items.values());
+  return {
+    scheduled: all
+      .filter((i) => i.scheduledAt || i.stage === 'scheduled')
+      .sort((a, b) => String(a.scheduledAt || a.updatedAt).localeCompare(String(b.scheduledAt || b.updatedAt))),
+    pendingReview: all
+      .filter((i) => i.stage === 'fact_check' || i.stage === 'editorial_review')
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    retractedCount: all.filter((i) => i.retracted).length,
+  };
+}
+
+export function recordOriginalContentView(idOrSlug: string): void {
+  const item = getOriginalContentByIdOrSlug(idOrSlug);
+  if (item && item.stage === 'published') {
+    item.viewsCount = (item.viewsCount || 0) + 1;
+  }
 }
 
 export function deleteOriginalContent(id: string): boolean {

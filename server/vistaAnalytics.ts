@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import {
-  checkRedisEventDedup,
+  checkRedisEventDedupOutcome,
   getPersistenceStatus,
   incrRedisMetric,
+  registerRetentionCleanupHandler,
   type PersistenceStatus,
 } from './vistaPersistence.js';
 
@@ -196,6 +197,36 @@ const dedupEvents = new Map<string, number>();
 const newsletterList = new Map<string, NewsletterRecord>();
 const suppressionList = new Set<string>();
 const deletionRequests: NewsletterDeletionRequest[] = [];
+export interface NewsletterDeliveryLog {
+  id: string;
+  emailHash: string;
+  edition: NewsletterEdition;
+  status: 'queued' | 'sent' | 'bounced' | 'complaint' | 'disabled_missing_credentials' | 'failed';
+  attempts: number;
+  error: string | null;
+  createdAt: string;
+}
+const deliveryLogs: NewsletterDeliveryLog[] = [];
+let redisDedupErrors = 0;
+
+registerRetentionCleanupHandler(() => {
+  const now = Date.now();
+  let removed = 0;
+  for (const [k, ts] of dedupEvents.entries()) {
+    if (now - ts > DEDUP_TTL_MS) {
+      dedupEvents.delete(k);
+      removed += 1;
+    }
+  }
+  const logCutoff = now - 90 * 86_400_000;
+  for (let i = deliveryLogs.length - 1; i >= 0; i--) {
+    if (Date.parse(deliveryLogs[i].createdAt) < logCutoff) {
+      deliveryLogs.splice(i, 1);
+      removed += 1;
+    }
+  }
+  return removed;
+});
 
 const MAX_KEYS = 200;
 const MAX_DAYS = 90;
@@ -250,7 +281,13 @@ export function recordAnalyticsEvent(input: AnalyticsEventInput): boolean {
     }
     dedupEvents.set(eventId, now);
     trimMap(dedupEvents, MAX_DEDUP);
-    void checkRedisEventDedup(`analytics:${eventId}`, 1800).catch(() => null);
+    void checkRedisEventDedupOutcome(`analytics:${eventId}`, 1800)
+      .then((res) => {
+        if (res.outcome === 'error') redisDedupErrors += 1;
+      })
+      .catch(() => {
+        redisDedupErrors += 1;
+      });
   }
 
   const day = new Date().toISOString().slice(0, 10);
@@ -458,7 +495,7 @@ export function subscribeNewsletter(input: {
   error?: string;
   record?: Omit<NewsletterRecord, 'confirmTokenHash' | 'unsubscribeTokenHash'>;
   alreadySubscribed?: boolean;
-  deliveryProviderStatus?: 'ready' | 'disabled_missing_credentials';
+  deliveryProviderStatus?: 'ready' | 'pending_sender_verification' | 'disabled_missing_credentials';
 } {
   const email = String(input.email || '').trim().toLowerCase().slice(0, 254);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
@@ -581,6 +618,54 @@ export function listNewsletterSubscribers(): Omit<
     .sort((a, b) => b.subscribedAt.localeCompare(a.subscribedAt));
 }
 
+export function confirmNewsletterByToken(emailRaw: string, tokenRaw: string): {
+  ok: boolean;
+  error?: string;
+} {
+  const email = String(emailRaw || '').trim().toLowerCase();
+  const token = String(tokenRaw || '').trim();
+  if (!email || token.length < 8) {
+    return { ok: false, error: 'Liên kết xác nhận không hợp lệ.' };
+  }
+  const rec = newsletterList.get(email);
+  if (!rec) return { ok: false, error: 'Không tìm thấy đăng ký email.' };
+  if (rec.status === 'suppressed') return { ok: false, error: 'Email nằm trong danh sách chặn nhận thư.' };
+  if (rec.confirmTokenHash !== sha256(token)) {
+    return { ok: false, error: 'Mã xác nhận không khớp hoặc đã hết hạn.' };
+  }
+  rec.status = 'confirmed';
+  rec.confirmedAt = new Date().toISOString();
+  return { ok: true };
+}
+
+export function recordNewsletterBounce(emailRaw: string, reason: 'bounce' | 'complaint'): {
+  ok: boolean;
+  suppressed: boolean;
+} {
+  const email = String(emailRaw || '').trim().toLowerCase();
+  if (!email) return { ok: false, suppressed: false };
+  const hash = sha256(email);
+  suppressionList.add(hash);
+  trimSet(suppressionList, MAX_NEWSLETTER);
+  const existing = newsletterList.get(email);
+  if (existing) existing.status = 'suppressed';
+  deliveryLogs.unshift({
+    id: `dlv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    emailHash: hash,
+    edition: existing?.editions[0] || 'daily_morning',
+    status: reason === 'complaint' ? 'complaint' : 'bounced',
+    attempts: 1,
+    error: reason,
+    createdAt: new Date().toISOString(),
+  });
+  if (deliveryLogs.length > 500) deliveryLogs.length = 500;
+  return { ok: true, suppressed: true };
+}
+
+export function listNewsletterDeliveryLogs(limit = 50): NewsletterDeliveryLog[] {
+  return deliveryLogs.slice(0, Math.max(1, Math.min(200, limit)));
+}
+
 export function getNewsletterStats() {
   const all = Array.from(newsletterList.values());
   return {
@@ -590,6 +675,8 @@ export function getNewsletterStats() {
     unsubscribed: all.filter((r) => r.status === 'unsubscribed').length,
     suppressed: suppressionList.size,
     deletionRequestsCount: deletionRequests.length,
+    deliveryLogsCount: deliveryLogs.length,
+    redisDedupErrors,
     deliveryProvider: getPersistenceStatus().deliveryProvider,
     editions: NEWSLETTER_EDITIONS,
   };

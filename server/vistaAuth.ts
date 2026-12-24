@@ -21,8 +21,12 @@ import type express from 'express';
 export type VistaRole =
   | 'guest'
   | 'user'
+  | 'advertiser'
   | 'contributor'
+  | 'support'
+  | 'analyst'
   | 'editor'
+  | 'commercial_manager'
   | 'administrator'
   | 'super_admin'
   | 'workspace_member'
@@ -31,10 +35,14 @@ export type VistaRole =
 export const ROLE_RANK: Record<VistaRole, number> = {
   guest: 0,
   user: 10,
+  advertiser: 12,
   workspace_member: 15,
   contributor: 20,
+  support: 22,
   workspace_admin: 25,
+  analyst: 30,
   editor: 40,
+  commercial_manager: 50,
   administrator: 70,
   super_admin: 100,
 };

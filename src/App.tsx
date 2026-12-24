@@ -190,6 +190,18 @@ const DailyDigestModal = lazy(() =>
 const LifeRelaxHubModal = lazy(() =>
   import('./components/LifeRelaxHubModal').then((m) => ({ default: m.LifeRelaxHubModal }))
 );
+const MediaKitView = lazy(() =>
+  import('./components/MediaKitView').then((m) => ({ default: m.MediaKitView }))
+);
+const AdvertiserPortalView = lazy(() =>
+  import('./components/AdvertiserPortalView').then((m) => ({ default: m.AdvertiserPortalView }))
+);
+const VistaIntelligenceView = lazy(() =>
+  import('./components/VistaIntelligenceView').then((m) => ({ default: m.VistaIntelligenceView }))
+);
+const VistaOriginalPublicView = lazy(() =>
+  import('./components/VistaOriginalPublicView').then((m) => ({ default: m.VistaOriginalPublicView }))
+);
 const VistaModulesNav = lazy(() =>
   import('./components/VistaModulesNav').then((m) => ({ default: m.VistaModulesNav }))
 );
@@ -314,7 +326,11 @@ type AppView =
   | 'assistant'
   | 'myday'
   | 'events'
-  | 'policies';
+  | 'policies'
+  | 'media_kit'
+  | 'advertiser'
+  | 'original'
+  | 'intelligence';
 
 export default function App() {
   const [lang, setLang] = useState<Lang>(() => {
@@ -326,7 +342,15 @@ export default function App() {
       return 'vi';
     }
   });
-  const [activeView, setActiveView] = useState<AppView>('home');
+  const [activeView, setActiveView] = useState<AppView>(() => {
+    try {
+      const parsed = parseSeoLocation(window.location.pathname, window.location.search);
+      if (parsed.specialRoute) return parsed.specialRoute;
+    } catch {
+      // ignore
+    }
+    return 'home';
+  });
   const [selectedCategory, setSelectedCategory] = useState<CategoryId | 'all'>(() => {
     try {
       const parsed = parseSeoLocation(window.location.pathname, window.location.search);
@@ -1186,6 +1210,10 @@ export default function App() {
       if (parsed.articleId) {
         const target = mergedArticles.find((a) => a.id === parsed.articleId) || offlineVault[parsed.articleId] || null;
         setSelectedArticle(target);
+      } else if (parsed.specialRoute) {
+        setSelectedArticle(null);
+        setReaderZenMode(false);
+        setActiveView(parsed.specialRoute);
       } else {
         setSelectedArticle(null);
         setReaderZenMode(false);
@@ -3369,6 +3397,45 @@ export default function App() {
               }
             }}
           />
+        ) : activeView === 'media_kit' ? (
+          <MediaKitView
+            lang={lang}
+            onOpenAdvertiserPortal={() => {
+              setActiveView('advertiser');
+              pushSeoPath('/advertiser');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onBackHome={() => {
+              setActiveView('home');
+              pushSeoPath('/');
+            }}
+          />
+        ) : activeView === 'advertiser' ? (
+          <AdvertiserPortalView
+            lang={lang}
+            user={userProfile}
+            onSignIn={handleSignIn}
+            onBackMediaKit={() => {
+              setActiveView('media_kit');
+              pushSeoPath('/media-kit');
+            }}
+          />
+        ) : activeView === 'original' ? (
+          <VistaOriginalPublicView
+            lang={lang}
+            onBackHome={() => {
+              setActiveView('home');
+              pushSeoPath('/');
+            }}
+          />
+        ) : activeView === 'intelligence' ? (
+          <VistaIntelligenceView
+            lang={lang}
+            onBackHome={() => {
+              setActiveView('home');
+              pushSeoPath('/');
+            }}
+          />
         ) : activeView === 'cms' ? (
           <AdminCMS
             lang={lang}
@@ -4553,6 +4620,50 @@ export default function App() {
             </button>
             <button type="button" onClick={() => setActiveView('events')} className="hover:text-stone-900 dark:hover:text-stone-100">
               {lang === 'vi' ? 'Sự kiện & Thực thể' : 'Event Graph'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('original');
+                pushSeoPath('/original');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="hover:text-stone-900 dark:hover:text-stone-100"
+            >
+              VISTA Original
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('intelligence');
+                pushSeoPath('/intelligence');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="hover:text-stone-900 dark:hover:text-stone-100"
+            >
+              VISTA Intelligence
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('media_kit');
+                pushSeoPath('/media-kit');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="hover:text-stone-900 dark:hover:text-stone-100"
+            >
+              {lang === 'vi' ? 'Quảng cáo & Hợp tác' : 'Media Kit'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('advertiser');
+                pushSeoPath('/advertiser');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="hover:text-stone-900 dark:hover:text-stone-100"
+            >
+              {lang === 'vi' ? 'Cổng nhà QC' : 'Advertiser Portal'}
             </button>
             <button type="button" onClick={() => setActiveView('policies')} className="hover:text-stone-900 dark:hover:text-stone-100">
               {lang === 'vi' ? 'Quyền riêng tư & Chính sách' : 'Policies & Privacy'}

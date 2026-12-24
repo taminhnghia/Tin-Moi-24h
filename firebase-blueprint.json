@@ -653,6 +653,83 @@
         "timestamp": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "actor", "action", "detail", "timestamp"]
+    },
+    "AdvertiserProfile": {
+      "title": "AdvertiserProfile",
+      "description": "Tenant-isolated advertiser company profile and verification status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "businessType": { "type": "string", "enum": ["direct_brand", "agency", "sme", "startup", "enterprise"] },
+        "taxCode": { "type": "string", "maxLength": 40 },
+        "website": { "type": "string", "maxLength": 240 },
+        "contactName": { "type": "string", "maxLength": 100 },
+        "contactEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "contactPhone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 240 },
+        "verificationStatus": { "type": "string", "enum": ["unverified", "pending", "verified", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "companyName", "businessType", "contactEmail", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "CommercialCampaign": {
+      "title": "CommercialCampaign",
+      "description": "Tenant-isolated advertiser self-service campaign request with 10-stage lifecycle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "advertiserId": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "lifecycleStage": { "type": "string", "enum": ["draft", "submitted", "under_review", "approved", "awaiting_payment", "scheduled", "active", "completed", "reported", "archived"] },
+        "placementId": { "type": "string", "maxLength": 40 },
+        "pricingModel": { "type": "string", "enum": ["fixed_price", "cpm", "cpc", "sponsorship"] },
+        "startDate": { "type": "string", "maxLength": 10 },
+        "endDate": { "type": "string", "maxLength": 10 },
+        "budgetVnd": { "type": "integer" },
+        "targetUrl": { "type": "string", "maxLength": 500 },
+        "sponsorLabel": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "title", "lifecycleStage", "placementId", "pricingModel", "startDate", "endDate", "budgetVnd", "sponsorLabel", "createdAt", "updatedAt"]
+    },
+    "CommercialInvoice": {
+      "title": "CommercialInvoice",
+      "description": "Admin-managed commercial invoice in VND with configurable tax.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "maxLength": 40 },
+        "subtotalVnd": { "type": "integer" },
+        "taxRatePct": { "type": "integer" },
+        "taxAmountVnd": { "type": "integer" },
+        "totalVnd": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "issued", "partially_paid", "paid", "overdue", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "invoiceNumber", "subtotalVnd", "taxRatePct", "taxAmountVnd", "totalVnd", "status", "createdAt", "updatedAt"]
+    },
+    "CommercialInquiry": {
+      "title": "CommercialInquiry",
+      "description": "Public media kit campaign inquiry (public create, admin-only read).",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "contactName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "packageId": { "type": "string", "maxLength": 64 },
+        "budgetRange": { "type": "string", "maxLength": 60 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyName", "contactName", "email", "createdAt"]
     }
   },
   "firestore": {
@@ -719,6 +796,22 @@
     "/adAuditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AdAuditLog" },
       "description": "Append-only monetization change audit log readable only by admins."
+    },
+    "/advertiserProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/AdvertiserProfile" },
+      "description": "Tenant-isolated advertiser company profiles."
+    },
+    "/commercialCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/CommercialCampaign" },
+      "description": "Tenant-isolated advertiser campaign requests and lifecycle."
+    },
+    "/commercialInvoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/CommercialInvoice" },
+      "description": "Admin-managed commercial invoices readable by owner advertiser or admin."
+    },
+    "/commercialInquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/CommercialInquiry" },
+      "description": "Public Media Kit campaign inquiries (create-only public, admin read)."
     }
   }
 }

@@ -28,6 +28,7 @@ import {
 } from '../server/vistaInfoEngine.js';
 import { buildCsvDocument } from '../src/lib/vistaEntities.js';
 import { resetRateLimitsForTests } from '../server/vistaCore.js';
+import { readFileSync } from 'node:fs';
 
 let server: http.Server;
 let baseUrl = '';
@@ -51,6 +52,13 @@ const mockRegularUser: VerifiedVistaUser = {
   uid: 'reader-test-2',
   email: 'reader@example.com',
   role: 'user',
+};
+
+const mockOtherUser: VerifiedVistaUser = {
+  ...mockAdminUser,
+  uid: 'advertiser-test-3',
+  email: 'other-brand@example.com',
+  role: 'advertiser',
 };
 
 before(async () => {
@@ -81,6 +89,7 @@ beforeEach(() => {
   setCustomTokenVerifierForTests(async (token) => {
     if (token === 'valid-admin') return mockAdminUser;
     if (token === 'valid-user') return mockRegularUser;
+    if (token === 'valid-user-2') return mockOtherUser;
     return null;
   });
 });
@@ -91,7 +100,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(h.status, 200);
     const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
     assert.equal(hj.brand, 'VISTA24');
-    assert.equal(hj.version, '4.7.0');
+    assert.equal(hj.version, '4.8.0');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
 
     const st = await fetch(`${baseUrl}/api/vista/status`);
@@ -100,7 +109,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
       version: string;
       integrations: Record<string, string>;
     };
-    assert.equal(stJson.version, '4.7.0');
+    assert.equal(stJson.version, '4.8.0');
     assert.equal(stJson.integrations.billing, 'DISABLED');
     assert.equal(stJson.integrations.autoPublish, 'DISABLED');
     assert.equal(stJson.integrations.backgroundPush, 'DISABLED');
@@ -790,3 +799,150 @@ describe('VISTA24 V4.7 Content Studio, Readiness, Dedup & Newsletter V2', () => 
     assert.equal(del.status, 200);
   });
 });
+
+describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
+  it('enforces advertiser tenant isolation, lifecycle workflow, and inventory conflict checks', async () => {
+    // Public media kit never exposes fabricated audience or unapproved prices
+    const mkRes = await fetch(`${baseUrl}/api/media-kit`);
+    assert.equal(mkRes.status, 200);
+    const mk = (await mkRes.json()) as {
+      inventory: unknown[];
+      audienceStats: { verified: boolean };
+      packages: { priceApproved: boolean; priceVnd: number | null }[];
+    };
+    assert.equal(mk.inventory.length, 11);
+    assert.equal(mk.audienceStats.verified, false);
+    assert.ok(mk.packages.every((p) => p.priceApproved === false && p.priceVnd === null));
+
+    // Commercial hub requires auth & staff RBAC
+    assert.equal((await fetch(`${baseUrl}/api/commercial/overview`)).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/commercial/overview`, { headers: { Authorization: 'Bearer valid-user' } })).status,
+      403,
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/commercial/overview`, { headers: { Authorization: 'Bearer valid-admin' } })).status,
+      200,
+    );
+
+    // Advertiser 1 creates a draft campaign on exclusive newsletter_sponsorship (maxConcurrent=1)
+    const c1 = await fetch(`${baseUrl}/api/advertiser/campaigns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-user' },
+      body: JSON.stringify({
+        title: 'Tenant A Newsletter Campaign',
+        placementId: 'newsletter_sponsorship',
+        startDate: '2026-08-01',
+        endDate: '2026-08-10',
+        budgetVnd: 5_000_000,
+        targetUrl: 'https://example.com/a',
+      }),
+    });
+    assert.equal(c1.status, 201);
+    const c1Id = ((await c1.json()) as { item: { id: string } }).item.id;
+
+    // Advertiser 2 CANNOT view or submit Advertiser 1's campaign
+    assert.equal(
+      (await fetch(`${baseUrl}/api/advertiser/campaigns/${c1Id}`, { headers: { Authorization: 'Bearer valid-user-2' } }))
+        .status,
+      403,
+    );
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/advertiser/campaigns/${c1Id}/submit`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer valid-user-2' },
+        })
+      ).status,
+      403,
+    );
+
+    // Advertiser 1 submits; staff reviews & approves (reserving booking)
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/advertiser/campaigns/${c1Id}/submit`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer valid-user' },
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/commercial/campaigns/${c1Id}/lifecycle`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+          body: JSON.stringify({ targetStage: 'under_review' }),
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/commercial/campaigns/${c1Id}/lifecycle`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+          body: JSON.stringify({ targetStage: 'approved' }),
+        })
+      ).status,
+      200,
+    );
+
+    // Advertiser 2 creates overlapping campaign -> MUST fail immediately with 409 conflict
+    const c2 = await fetch(`${baseUrl}/api/advertiser/campaigns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-user-2' },
+      body: JSON.stringify({
+        title: 'Tenant B Overlapping Newsletter',
+        placementId: 'newsletter_sponsorship',
+        startDate: '2026-08-05',
+        endDate: '2026-08-12',
+        budgetVnd: 6_000_000,
+        targetUrl: 'https://example.com/b',
+      }),
+    });
+    assert.equal(c2.status, 409);
+  });
+
+  it('exposes persistence health, GSC meta tag in initial HTML, intelligence sectors, and newsletter bounce suppression', async () => {
+    const html = readFileSync('index.html', 'utf8');
+    assert.ok(html.includes('name="google-site-verification"'));
+    assert.ok(html.includes('zJzxUqkpa9i20u5WUaAcJXFrh1z3ixDC0KbbQtRh6Ws'));
+
+    const healthRes = await fetch(`${baseUrl}/api/vista/persistence/health`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(healthRes.status, 200);
+    const healthJson = (await healthRes.json()) as {
+      status: { financialMemoryFallbackBlocked: boolean };
+      health: { redis: { configured: boolean }; firestore: { configured: boolean } };
+    };
+    assert.equal(healthJson.status.financialMemoryFallbackBlocked, true);
+    assert.equal(typeof healthJson.health.redis.configured, 'boolean');
+
+    const sectorsRes = await fetch(`${baseUrl}/api/intelligence/sectors`);
+    assert.equal(sectorsRes.status, 200);
+    const sectorsJson = (await sectorsRes.json()) as { sectors: unknown[] };
+    assert.equal(sectorsJson.sectors.length, 10);
+
+    const inqRes = await fetch(`${baseUrl}/api/media-kit/inquiries`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        companyName: 'Test Brand Co',
+        contactName: 'Nguyen Van A',
+        email: 'brand@example.com',
+        budgetRange: '50-100tr VND',
+      }),
+    });
+    assert.equal(inqRes.status, 201);
+
+    const bounceRes = await fetch(`${baseUrl}/api/vista/newsletter/bounce`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({ email: 'bounced@example.com', reason: 'bounce' }),
+    });
+    assert.equal(bounceRes.status, 200);
+  });
+});
+

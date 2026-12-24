@@ -4,6 +4,7 @@ import {
   Banknote,
   BarChart3,
   BookOpenCheck,
+  Briefcase,
   CheckCircle2,
   Clock,
   DollarSign,
@@ -56,6 +57,7 @@ import { AutoEditorialPanel } from './AutoEditorialPanel';
 import { AutoAiBadgeIcon } from './AutoAiBadgeIcon';
 import { VistaControlCenterPanel } from './VistaControlCenterPanel';
 import { MonetizationCenter } from './MonetizationCenter';
+import { CommercialHubView } from './CommercialHubView';
 import { ContentStudioView } from './ContentStudioView';
 import { VistaAnalyticsDashboard } from './VistaAnalyticsDashboard';
 import { appendAuditLog } from '../lib/vistaPlatform';
@@ -92,6 +94,7 @@ type CmsTab =
   | 'analytics'
   | 'seo'
   | 'adsense'
+  | 'commercial'
   | 'system';
 
 const ALL_ROLES: UserRole[] = ['super_admin', 'administrator', 'editor', 'author', 'contributor', 'subscriber'];
@@ -916,6 +919,9 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
           </div>
 
           <nav className="flex lg:flex-col gap-1 overflow-x-auto no-scrollbar">
+            <div className="hidden lg:block px-3 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+              {lang === 'vi' ? 'Tin tức & Nguồn' : 'News & Sources'}
+            </div>
             <button
               type="button"
               onClick={() => setActiveTab('posts')}
@@ -930,6 +936,24 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
               <span className="ml-auto font-mono text-xs opacity-75 tabular-nums">{filteredPosts.length}</span>
             </button>
 
+            {roleMeta.canModerateAll && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('sources')}
+                className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                  activeTab === 'sources'
+                    ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                    : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                }`}
+              >
+                <Rss className="w-4 h-4 shrink-0" />
+                <span>{t(lang, 'cmsSources')}</span>
+              </button>
+            )}
+
+            <div className="hidden lg:block px-3 pt-3 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+              {lang === 'vi' ? 'Tòa soạn & Biên tập' : 'Editorial Studio'}
+            </div>
             <button
               type="button"
               onClick={() => setActiveTab('content_studio')}
@@ -969,23 +993,11 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
               <span>{lang === 'vi' ? 'CTV & Nhuận bút' : 'Paid Contributors'}</span>
             </button>
 
-            {roleMeta.canModerateAll && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('sources')}
-                className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
-                  activeTab === 'sources'
-                    ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
-                    : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
-                }`}
-              >
-                <Rss className="w-4 h-4 shrink-0" />
-                <span>{t(lang, 'cmsSources')}</span>
-              </button>
-            )}
-
             {roleMeta.canManageUsersAndAds && (
               <>
+                <div className="hidden lg:block px-3 pt-3 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                  {lang === 'vi' ? 'Độc giả & Thành viên' : 'Audience & Newsletter'}
+                </div>
                 <button
                   type="button"
                   onClick={() => setActiveTab('users')}
@@ -1012,6 +1024,38 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                   <span>{lang === 'vi' ? 'Bản tin & Độc giả' : 'Newsletter'}</span>
                 </button>
 
+                <div className="hidden lg:block px-3 pt-3 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                  {lang === 'vi' ? 'Quảng cáo & Thương mại' : 'Commercial & Ads'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('commercial')}
+                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                    activeTab === 'commercial'
+                      ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                      : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  <Briefcase className="w-4 h-4 shrink-0 text-[#B91C1C] dark:text-[#F87171]" />
+                  <span>{lang === 'vi' ? 'Commercial Hub' : 'Commercial Hub'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('adsense')}
+                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                    activeTab === 'adsense'
+                      ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                      : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  <DollarSign className="w-4 h-4 shrink-0" />
+                  <span>{lang === 'vi' ? 'Kiếm tiền & AdSense' : 'Monetization'}</span>
+                </button>
+
+                <div className="hidden lg:block px-3 pt-3 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                  {lang === 'vi' ? 'Phân tích & SEO' : 'Intelligence & SEO'}
+                </div>
                 <button
                   type="button"
                   onClick={() => setActiveTab('analytics')}
@@ -1037,22 +1081,12 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                   <SearchCheck className="w-4 h-4 shrink-0" />
                   <span>{lang === 'vi' ? 'Chẩn đoán SEO' : 'SEO'}</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('adsense')}
-                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
-                    activeTab === 'adsense'
-                      ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
-                      : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
-                  }`}
-                >
-                  <DollarSign className="w-4 h-4 shrink-0" />
-                  <span>{lang === 'vi' ? 'Kiếm tiền & AdSense' : 'Monetization'}</span>
-                </button>
               </>
             )}
 
+            <div className="hidden lg:block px-3 pt-3 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+              {lang === 'vi' ? 'Hệ thống & Cài đặt' : 'System & Health'}
+            </div>
             <button
               type="button"
               onClick={() => setActiveTab('system')}
@@ -1063,7 +1097,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
               }`}
             >
               <Activity className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>{lang === 'vi' ? 'Hệ thống & V3' : 'System & V3'}</span>
+              <span>{lang === 'vi' ? 'Hệ thống & V4.8' : 'System & V4.8'}</span>
             </button>
           </nav>
 
@@ -1547,6 +1581,15 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
                 </table>
               </div>
             </div>
+          )}
+
+          {/* TAB 3.9: VISTA COMMERCIAL HUB V4.8 */}
+          {activeTab === 'commercial' && roleMeta.canManageUsersAndAds && (
+            <CommercialHubView
+              lang={lang}
+              user={user}
+              onOpenAdSenseCenter={() => setActiveTab('adsense')}
+            />
           )}
 
           {/* TAB 4: MONETIZATION & GOOGLE ADSENSE CENTER V1.0 */}

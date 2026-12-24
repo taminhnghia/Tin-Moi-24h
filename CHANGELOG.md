@@ -2,6 +2,30 @@
 
 All notable changes to VISTA24 are documented in this file.
 
+## [4.8.0] — 2026-12-24
+
+### Added
+- **VISTA Commercial Hub (`src/components/CommercialHubView.tsx`, `server/vistaCommercial.ts`, `/api/commercial/*`)**: Centralized Admin CMS ecosystem unifying packages (with explicit price approval gating — zero fabricated public prices), agencies, 11-slot advertising inventory catalog + live booking conflict checker, advertiser verification workflow, 10-stage campaign lifecycle (`draft` → `archived`), affiliate partners, VND/USD + VAT invoice drafts, Media Kit inquiries, and commercial settings. Automated online billing stays disabled.
+- **Advertiser Self-Service Portal (`src/components/AdvertiserPortalView.tsx`, `/advertiser`, `/api/advertiser/*`)**: Firebase-authenticated tenant-isolated portal for business verification, campaign planning with live availability check & mandatory disclosure preview, 10-stage lifecycle tracking, formula-safe CSV export, and invoice viewing.
+- **Public Media Kit (`/media-kit`, `src/components/MediaKitView.tsx`)**: Transparent advertising inventory, admin-approved packages, honest audience status disclaimer, downloadable HTML Media Kit, and campaign inquiry intake.
+- **VISTA Intelligence Foundation (`/intelligence`, `src/components/VistaIntelligenceView.tsx`, `server/vistaIntelligence.ts`)**: 10-sector live RSS signal explorer with explicit Facts / Estimates / AI Interpretation notices.
+- **VISTA Original Public Showcase (`/original`, `src/components/VistaOriginalPublicView.tsx`)**: Public human-reviewed showcase displaying citations and disclosure labels with honest empty state when no pieces are published.
+- **Live Persistence Health & Retention Scheduler**: `GET /api/vista/persistence/health` actively pings Redis REST and probes Firestore REST; `POST /api/vista/persistence/cleanup` and periodic 6-hour `.unref()`'d cleanup prune expired records.
+- **Newsletter V2 Double Opt-In & Bounce Suppression**: Added `POST /api/vista/newsletter/confirm`, `POST /api/vista/newsletter/bounce`, and `GET /api/vista/newsletter/delivery-logs`.
+- **RBAC Roles**: Added `advertiser`, `support`, `analyst`, and `commercial_manager` roles in `server/vistaAuth.ts`.
+- **Docs**: Added `docs/COMMERCIAL_HUB_GUIDE.md` and `docs/ADVERTISER_PORTAL_GUIDE.md`.
+
+### Fixed
+- **P0 Redis `SET NX` Dedup Semantics (`server/vistaPersistence.ts`)**: Added `redisRestExecute()` with 1 transient retry and `checkRedisEventDedupOutcome()` returning strictly `'new' | 'duplicate' | 'error' | 'unconfigured'`, eliminating conflation of duplicate events with network failures.
+- **Financial Memory Fallback Guard**: Added `assertFinancialWriteAllowed()` preventing silent in-memory fallback for financial invoices in production.
+- **Initial HTML GSC Verification**: Added `google-site-verification` meta tag in `index.html` and SSR injection in `server.ts`.
+- **Vercel Sitemap Rewrites**: Excluded `/sitemap-categories.xml`, `/sitemap-articles.xml`, and `/sitemap-original.xml` from SPA fallback in `vercel.json`.
+
+### Changed
+- Bumped version to `4.8.0` (`package.json`, `src/lib/version.ts`, `server/vistaCore.ts`).
+- Reorganized `AdminCMS` sidebar into logical command center groups and added `Commercial Hub` tab.
+- Extended `firebase-blueprint.json` and `firestore.rules` (ESLint clean, deployed) with tenant-isolated `advertiserProfiles`, `commercialCampaigns`, `commercialInvoices`, and `commercialInquiries`.
+
 ## [4.7.0] — 2026-12-23
 
 ### Added

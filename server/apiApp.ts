@@ -74,25 +74,62 @@ import {
 } from './vistaAdSenseApi.js';
 import {
   NEWSLETTER_EDITIONS,
+  confirmNewsletterByToken,
   getAnalyticsSummary,
   getNewsletterStats,
+  listNewsletterDeliveryLogs,
   listNewsletterSubscribers,
   recordAnalyticsEvent,
+  recordNewsletterBounce,
   requestNewsletterDeletion,
   subscribeNewsletter,
   unsubscribeNewsletter,
   type AnalyticsEventInput,
 } from './vistaAnalytics.js';
-import { getPersistenceStatus } from './vistaPersistence.js';
+import {
+  getPersistenceStatus,
+  probePersistenceHealth,
+  runRetentionCleanup,
+} from './vistaPersistence.js';
 import {
   ORIGINAL_CONTENT_TYPES,
   WORKFLOW_STAGES,
   createOriginalContent,
   deleteOriginalContent,
+  getEditorialCalendar,
   getOriginalContentByIdOrSlug,
   listOriginalContent,
+  recordOriginalContentView,
   updateOriginalContent,
 } from './vistaContentStudio.js';
+import { INVENTORY_CATALOG, type LifecycleStage, type InventorySlotId } from '../src/lib/commercial.js';
+import {
+  checkInventoryAvailability,
+  createCampaignRequest,
+  createCommercialInvoice,
+  deleteAgency,
+  deletePackage,
+  getAdvertiserProfileByOwner,
+  getCampaignRequestById,
+  getCommercialOverview,
+  getCommercialSettings,
+  listAdvertiserProfiles,
+  listAffiliates,
+  listAgencies,
+  listBookings,
+  listCampaignRequests,
+  listCommercialInquiries,
+  listCommercialInvoices,
+  listPackages,
+  submitCommercialInquiry,
+  transitionCampaignLifecycle,
+  updateCommercialSettings,
+  upsertAdvertiserProfile,
+  upsertAffiliate,
+  upsertAgency,
+  upsertPackage,
+} from './vistaCommercial.js';
+import { buildIntelligenceSnapshot, INTELLIGENCE_SECTORS } from './vistaIntelligence.js';
 
 // Lightweight zero-dependency Brotli / Gzip response compressor for JSON, XML, and text API payloads
 function createResponseCompressionMiddleware(): express.RequestHandler {
@@ -5897,6 +5934,367 @@ Trả về JSON thuần theo mẫu:
     return res.status(200).json(result.report);
   });
 
+  /* ------------------------------------------------------------------------ */
+  /* VISTA24 V4.8 — Persistence Health, Newsletter V2, Intelligence & Commerce*/
+  /* ------------------------------------------------------------------------ */
+
+  // Live persistence health check (pings Redis REST & probes Firestore endpoint)
+  router.get('/vista/persistence/health', requireRole(['administrator', 'super_admin']), async (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const health = await probePersistenceHealth();
+    return res.json({ status: getPersistenceStatus(), health });
+  });
+
+  router.post('/vista/persistence/cleanup', requireRole(['administrator', 'super_admin']), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const result = runRetentionCleanup();
+    appendServerAuditLog({
+      event: 'persistence.cleanup',
+      outcome: 'allowed',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'administrator',
+      route: '/api/vista/persistence/cleanup',
+      method: 'POST',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `removed=${result.removedCount}, handlers=${result.handlerCount}`,
+    });
+    return res.json({ ok: true, ...result });
+  });
+
+  // Newsletter V2: double opt-in confirmation, bounce/complaint suppression, delivery logs
+  router.post('/vista/newsletter/confirm', (req, res) => {
+    const email = String(req.body?.email || '').trim();
+    const token = String(req.body?.token || '').trim();
+    const result = confirmNewsletterByToken(email, token);
+    return res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  router.post('/vista/newsletter/bounce', requireRole(['administrator', 'super_admin']), (req, res) => {
+    const email = String(req.body?.email || '').trim();
+    const reason = req.body?.reason === 'complaint' ? 'complaint' : 'bounce';
+    const result = recordNewsletterBounce(email, reason);
+    return res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  router.get('/vista/newsletter/delivery-logs', requireRole(['administrator', 'super_admin', 'analyst']), (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({
+      logs: listNewsletterDeliveryLogs(Number(req.query.limit) || 50),
+      stats: getNewsletterStats(),
+    });
+  });
+
+  // Content Studio V4.8: editorial calendar & published view counter
+  router.get(
+    '/content-studio/calendar',
+    requireRole(['contributor', 'editor', 'administrator', 'super_admin']),
+    (_req, res) => {
+      return res.json(getEditorialCalendar());
+    },
+  );
+
+  router.post('/content-studio/:id/view', (req, res) => {
+    recordOriginalContentView(String(req.params.id || ''));
+    return res.json({ ok: true });
+  });
+
+  // VISTA Intelligence Foundation (verified live public RSS signals across 10 sectors)
+  router.get('/intelligence/sectors', (_req, res) => {
+    res.setHeader('Cache-Control', buildSwrCacheHeader(600, 1200));
+    return res.json({ sectors: INTELLIGENCE_SECTORS });
+  });
+
+  router.get('/intelligence/snapshot', async (req, res) => {
+    try {
+      const live = await fetchLiveVietnameseFeeds();
+      const sector = typeof req.query.sector === 'string' ? req.query.sector : 'all';
+      res.setHeader('Cache-Control', buildSwrCacheHeader(120, 300));
+      return res.json(buildIntelligenceSnapshot(live.articles || [], sector));
+    } catch {
+      return res.status(503).json({
+        error: 'Chưa thể tải nguồn RSS công khai tại thời điểm này.',
+        sectors: INTELLIGENCE_SECTORS,
+        signals: [],
+      });
+    }
+  });
+
+  // Public Media Kit & Campaign Inquiry intake
+  router.get('/media-kit', (_req, res) => {
+    const settings = getCommercialSettings();
+    const persistence = getPersistenceStatus();
+    const analytics = getAnalyticsSummary('30d');
+    res.setHeader('Cache-Control', buildSwrCacheHeader(120, 300));
+    return res.json({
+      brand: 'VISTA24',
+      taglineVi: 'Hiểu thế giới. Nắm cơ hội.',
+      taglineEn: 'Understand the World. Seize the Opportunity.',
+      siteUrl: 'https://vista24.asia',
+      supportEmail: settings.supportEmail,
+      defaultCurrency: settings.defaultCurrency,
+      inventory: INVENTORY_CATALOG,
+      packages: listPackages(true),
+      audienceStats: {
+        verified: false,
+        status: analytics.pageViews > 0 ? 'PER_INSTANCE_PRELIMINARY' : 'PENDING_GA4_VERIFICATION',
+        note: 'VISTA24 chỉ công bố số liệu độc giả đã xác minh. Kết nối GA4 / BigQuery hoặc Firestore multi-instance để xuất bản thống kê chính thức.',
+      },
+      policies: {
+        sponsorDisclosureRequired: true,
+        editorialIndependence: true,
+        noFabricatedMetrics: true,
+        adsTxtUrl: 'https://vista24.asia/ads.txt',
+        publisherId: getMonetizationConfig().publisherId,
+      },
+      gscConfigured: persistence.gscConfigured,
+    });
+  });
+
+  router.post('/media-kit/inquiries', (req, res) => {
+    const result = submitCommercialInquiry(req.body || {});
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.status(201).json({ ok: true, inquiry: result.inquiry });
+  });
+
+  // Commercial Hub (Admin CMS — RBAC protected)
+  const COMMERCIAL_STAFF = ['commercial_manager', 'administrator', 'super_admin'] as const;
+  const COMMERCIAL_VIEWERS = ['analyst', 'support', 'commercial_manager', 'administrator', 'super_admin'] as const;
+
+  router.get('/commercial/overview', requireRole([...COMMERCIAL_VIEWERS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getCommercialOverview());
+  });
+
+  router.get('/commercial/settings', requireRole([...COMMERCIAL_VIEWERS]), (_req, res) => {
+    return res.json({ settings: getCommercialSettings() });
+  });
+
+  router.put('/commercial/settings', requireRole([...COMMERCIAL_STAFF]), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const settings = updateCommercialSettings(req.body || {}, user?.email || user?.uid || 'admin');
+    appendServerAuditLog({
+      event: 'commercial.settings.update',
+      outcome: 'allowed',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'administrator',
+      route: '/api/commercial/settings',
+      method: 'PUT',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `currency=${settings.defaultCurrency}, tax=${settings.defaultTaxRatePct}%`,
+    });
+    return res.json({ ok: true, settings });
+  });
+
+  router.get('/commercial/packages', requireRole([...COMMERCIAL_VIEWERS]), (_req, res) => {
+    return res.json({ packages: listPackages(false) });
+  });
+
+  router.post('/commercial/packages', requireRole([...COMMERCIAL_STAFF]), (req, res) => {
+    const result = upsertPackage(req.body || {});
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.status(201).json({ ok: true, pkg: result.pkg });
+  });
+
+  router.delete('/commercial/packages/:id', requireRole([...COMMERCIAL_STAFF]), (req, res) => {
+    const ok = deletePackage(String(req.params.id || ''));
+    return res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  router.get('/commercial/agencies', requireRole([...COMMERCIAL_VIEWERS]), (_req, res) => {
+    return res.json({ agencies: listAgencies() });
+  });
+
+  router.post('/commercial/agencies', requireRole([...COMMERCIAL_STAFF]), (req, res) => {
+    const result = upsertAgency(req.body || {});
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.status(201).json({ ok: true, agency: result.agency });
+  });
+
+  router.delete('/commercial/agencies/:id', requireRole([...COMMERCIAL_STAFF]), (req, res) => {
+    const ok = deleteAgency(String(req.params.id || ''));
+    return res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  router.get('/commercial/inventory', (_req, res) => {
+    res.setHeader('Cache-Control', buildSwrCacheHeader(120, 300));
+    return res.json({ inventory: INVENTORY_CATALOG });
+  });
+
+  router.get('/commercial/inventory/availability', (req, res) => {
+    const placementId = String(req.query.placementId || 'homepage_top') as InventorySlotId;
+    const startDate = String(req.query.startDate || '').trim();
+    const endDate = String(req.query.endDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      return res.status(400).json({ error: 'Cần truyền startDate và endDate (YYYY-MM-DD).' });
+    }
+    return res.json(checkInventoryAvailability({ placementId, startDate, endDate }));
+  });
+
+  router.get('/commercial/bookings', requireRole([...COMMERCIAL_VIEWERS]), (_req, res) => {
+    return res.json({ bookings: listBookings() });
+  });
+
+  router.get('/commercial/advertisers', requireRole([...COMMERCIAL_VIEWERS]), (_req, res) => {
+    return res.json({ advertisers: listAdvertiserProfiles() });
+  });
+
+  router.put('/commercial/advertisers/:id/verify', requireRole([...COMMERCIAL_STAFF]), (req, res) => {
+    const id = String(req.params.id || '');
+    const target = listAdvertiserProfiles().find((p) => p.id === id);
+    if (!target) return res.status(404).json({ error: 'Không tìm thấy hồ sơ nhà quảng cáo.' });
+    const result = upsertAdvertiserProfile(
+      target.ownerUid,
+      {
+        ...target,
+        verificationStatus: req.body?.verificationStatus,
+        verificationNote: req.body?.verificationNote,
+      },
+      true,
+    );
+    return res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  router.get('/commercial/campaigns', requireRole([...COMMERCIAL_VIEWERS]), (_req, res) => {
+    return res.json({ campaigns: listCampaignRequests({ isStaff: true }) });
+  });
+
+  router.put('/commercial/campaigns/:id/lifecycle', requireRole([...COMMERCIAL_STAFF]), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const result = transitionCampaignLifecycle(
+      String(req.params.id || ''),
+      String(req.body?.targetStage || '') as LifecycleStage,
+      {
+        uid: user?.uid || 'staff',
+        name: user?.name || user?.email || 'Commercial Manager',
+        isStaff: true,
+      },
+      String(req.body?.note || ''),
+    );
+    if (result.ok) {
+      appendServerAuditLog({
+        event: 'commercial.campaign.lifecycle',
+        outcome: 'allowed',
+        actorUid: user?.uid || null,
+        actorRole: user?.role || 'commercial_manager',
+        route: `/api/commercial/campaigns/${req.params.id}/lifecycle`,
+        method: 'PUT',
+        ip: getClientIpFromHeaders(req.headers),
+        detail: `stage=${req.body?.targetStage}`,
+      });
+    }
+    return res.status(result.status).json(result);
+  });
+
+  router.get('/commercial/invoices', requireRole([...COMMERCIAL_VIEWERS]), (_req, res) => {
+    return res.json({ invoices: listCommercialInvoices({ isStaff: true }) });
+  });
+
+  router.post('/commercial/invoices', requireRole([...COMMERCIAL_STAFF]), (req, res) => {
+    const result = createCommercialInvoice({
+      ownerUid: String(req.body?.ownerUid || ''),
+      advertiserId: String(req.body?.advertiserId || ''),
+      advertiserName: String(req.body?.advertiserName || ''),
+      campaignId: req.body?.campaignId || null,
+      subtotalVnd: Number(req.body?.subtotalVnd) || 0,
+      taxRatePct: req.body?.taxRatePct !== undefined ? Number(req.body.taxRatePct) : undefined,
+      dueDate: req.body?.dueDate,
+      notes: req.body?.notes,
+      source: req.body?.source === 'client_firestore' ? 'client_firestore' : 'server_api',
+      allowDegradedDraft: req.body?.allowDegradedDraft === true,
+    });
+    return res.status(result.status).json(result);
+  });
+
+  router.get('/commercial/affiliates', requireRole([...COMMERCIAL_VIEWERS]), (_req, res) => {
+    return res.json({ affiliates: listAffiliates() });
+  });
+
+  router.post('/commercial/affiliates', requireRole([...COMMERCIAL_STAFF]), (req, res) => {
+    const result = upsertAffiliate(req.body || {});
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.status(201).json({ ok: true, affiliate: result.affiliate });
+  });
+
+  router.get('/commercial/inquiries', requireRole([...COMMERCIAL_VIEWERS]), (_req, res) => {
+    return res.json({ inquiries: listCommercialInquiries() });
+  });
+
+  // Advertiser Self-Service Portal (strictly authenticated & tenant-isolated)
+  const isCommercialStaff = (role?: string) =>
+    role === 'commercial_manager' || role === 'administrator' || role === 'super_admin';
+
+  router.get('/advertiser/packages', (_req, res) => {
+    return res.json({
+      packages: listPackages(true),
+      inventory: INVENTORY_CATALOG,
+      settings: {
+        defaultCurrency: getCommercialSettings().defaultCurrency,
+        defaultTaxRatePct: getCommercialSettings().defaultTaxRatePct,
+        supportEmail: getCommercialSettings().supportEmail,
+        autoPaymentEnabled: false,
+      },
+    });
+  });
+
+  router.get('/advertiser/profile', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const profile = getAdvertiserProfileByOwner(user.uid);
+    return res.json({ profile });
+  });
+
+  router.put('/advertiser/profile', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const result = upsertAdvertiserProfile(user.uid, req.body || {}, isCommercialStaff(user.role));
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.json({ ok: true, profile: result.profile });
+  });
+
+  router.get('/advertiser/campaigns', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    return res.json({
+      campaigns: listCampaignRequests({
+        ownerUid: user.uid,
+        isStaff: isCommercialStaff(user.role),
+      }),
+    });
+  });
+
+  router.post('/advertiser/campaigns', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const result = createCampaignRequest(user.uid, req.body || {}, isCommercialStaff(user.role));
+    return res.status(result.status || (result.ok ? 201 : 400)).json(result);
+  });
+
+  router.get('/advertiser/campaigns/:id', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const result = getCampaignRequestById(String(req.params.id || ''), {
+      uid: user.uid,
+      isStaff: isCommercialStaff(user.role),
+    });
+    return res.status(result.status).json(result.ok ? { campaign: result.item } : { error: result.error });
+  });
+
+  router.post('/advertiser/campaigns/:id/submit', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const result = transitionCampaignLifecycle(
+      String(req.params.id || ''),
+      'submitted',
+      { uid: user.uid, name: user.name || user.email || 'Advertiser', isStaff: isCommercialStaff(user.role) },
+      String(req.body?.note || 'Advertiser submitted for review'),
+    );
+    return res.status(result.status).json(result);
+  });
+
+  router.get('/advertiser/invoices', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    return res.json({
+      invoices: listCommercialInvoices({
+        ownerUid: user.uid,
+        isStaff: isCommercialStaff(user.role),
+      }),
+    });
+  });
+
   app.get('/sitemap.xml', (req, res) => {
     handleSitemapIndexXml(req, res);
   });
@@ -5981,6 +6379,42 @@ export async function resolveSsrMeta(rawPathname: string, origin = 'https://vist
     return {
       ...defaultMeta,
       canonicalUrl: `${origin}${cleanPath === '/' ? '/' : cleanPath}`,
+    };
+  }
+
+  if (cleanPath === '/media-kit') {
+    return {
+      ...defaultMeta,
+      title: 'Media Kit & Hợp tác Quảng cáo — VISTA24',
+      description: 'Thông tin vị trí quảng cáo, gói tài trợ minh bạch, chính sách nội dung tài trợ và biểu mẫu hợp tác cùng nền tảng VISTA24.',
+      canonicalUrl: `${origin}/media-kit`,
+    };
+  }
+
+  if (cleanPath === '/advertiser') {
+    return {
+      ...defaultMeta,
+      title: 'Cổng Nhà quảng cáo (Self-Service) — VISTA24',
+      description: 'Đăng ký doanh nghiệp, gửi yêu cầu chiến dịch, theo dõi lịch phát sóng và báo cáo hiệu suất trực tiếp trên VISTA24.',
+      canonicalUrl: `${origin}/advertiser`,
+    };
+  }
+
+  if (cleanPath === '/original') {
+    return {
+      ...defaultMeta,
+      title: 'VISTA Original — Phân tích & Nghiên cứu chuyên sâu | VISTA24',
+      description: 'Các bài phân tích, giải thích chuyên sâu, báo cáo ngành và điểm tin do đội ngũ biên tập VISTA24 thẩm định và trích dẫn nguồn rõ ràng.',
+      canonicalUrl: `${origin}/original`,
+    };
+  }
+
+  if (cleanPath === '/intelligence') {
+    return {
+      ...defaultMeta,
+      title: 'VISTA Intelligence — Tín hiệu Kinh doanh & Thị trường | VISTA24',
+      description: 'Theo dõi tín hiệu kinh tế, tài chính, tiêu dùng, bất động sản và công nghệ Việt Nam tổng hợp từ các nguồn tin công khai đã xác thực.',
+      canonicalUrl: `${origin}/intelligence`,
     };
   }
 

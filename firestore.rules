@@ -1081,5 +1081,194 @@ service cloud.firestore {
         incoming().timestamp == request.time;
       allow update, delete: if false;
     }
+
+    // =========================================================
+    // VISTA24 V4.8 — Commercial Hub & Advertiser Tenant Isolation
+    // =========================================================
+
+    function isValidAdvertiserProfile(data, profileId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'companyName', 'businessType', 'contactEmail',
+          'verificationStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'companyName', 'businessType', 'taxCode', 'website',
+          'contactName', 'contactEmail', 'contactPhone', 'address',
+          'verificationStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == profileId &&
+        isValidId(data.ownerUid) &&
+        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 140 &&
+        data.businessType is string && data.businessType in ['direct_brand', 'agency', 'sme', 'startup', 'enterprise'] &&
+        (!('taxCode' in data) || (data.taxCode is string && data.taxCode.size() <= 40)) &&
+        (!('website' in data) || (data.website is string && data.website.size() <= 240)) &&
+        (!('contactName' in data) || (data.contactName is string && data.contactName.size() <= 100)) &&
+        data.contactEmail is string && data.contactEmail.size() >= 5 && data.contactEmail.size() <= 160 &&
+        data.contactEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 30)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
+        data.verificationStatus is string && data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCommercialCampaign(data, campaignId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'title', 'lifecycleStage', 'placementId', 'pricingModel',
+          'startDate', 'endDate', 'budgetVnd', 'sponsorLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'advertiserId', 'title', 'lifecycleStage', 'placementId', 'pricingModel',
+          'startDate', 'endDate', 'budgetVnd', 'targetUrl', 'sponsorLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == campaignId &&
+        isValidId(data.ownerUid) &&
+        (!('advertiserId' in data) || (data.advertiserId is string && data.advertiserId.size() <= 64)) &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
+        data.lifecycleStage is string && data.lifecycleStage in [
+          'draft', 'submitted', 'under_review', 'approved', 'awaiting_payment',
+          'scheduled', 'active', 'completed', 'reported', 'archived'
+        ] &&
+        data.placementId is string && data.placementId.size() >= 2 && data.placementId.size() <= 40 &&
+        data.pricingModel is string && data.pricingModel in ['fixed_price', 'cpm', 'cpc', 'sponsorship'] &&
+        data.startDate is string && data.startDate.size() == 10 &&
+        data.endDate is string && data.endDate.size() == 10 &&
+        data.budgetVnd is int && data.budgetVnd >= 0 && data.budgetVnd <= 100000000000 &&
+        (!('targetUrl' in data) || (data.targetUrl is string && data.targetUrl.size() <= 500)) &&
+        data.sponsorLabel is string && data.sponsorLabel.size() >= 1 && data.sponsorLabel.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCommercialInvoice(data, invoiceId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'invoiceNumber', 'subtotalVnd', 'taxRatePct',
+          'taxAmountVnd', 'totalVnd', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'invoiceNumber', 'subtotalVnd', 'taxRatePct',
+          'taxAmountVnd', 'totalVnd', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == invoiceId &&
+        isValidId(data.ownerUid) &&
+        data.invoiceNumber is string && data.invoiceNumber.size() >= 3 && data.invoiceNumber.size() <= 40 &&
+        data.subtotalVnd is int && data.subtotalVnd >= 0 && data.subtotalVnd <= 100000000000 &&
+        data.taxRatePct is int && data.taxRatePct >= 0 && data.taxRatePct <= 30 &&
+        data.taxAmountVnd is int && data.taxAmountVnd >= 0 &&
+        data.totalVnd is int && data.totalVnd == data.subtotalVnd + data.taxAmountVnd &&
+        data.status is string && data.status in ['draft', 'issued', 'partially_paid', 'paid', 'overdue', 'cancelled'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCommercialInquiry(data) {
+      return data.keys().hasAll(['companyName', 'contactName', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['companyName', 'contactName', 'email', 'phone', 'packageId', 'budgetRange', 'message', 'createdAt']) &&
+        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 140 &&
+        data.contactName is string && data.contactName.size() >= 2 && data.contactName.size() <= 100 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('packageId' in data) || (data.packageId is string && data.packageId.size() <= 64)) &&
+        (!('budgetRange' in data) || (data.budgetRange is string && data.budgetRange.size() <= 60)) &&
+        (!('message' in data) || (data.message is string && data.message.size() <= 1000)) &&
+        data.createdAt is timestamp;
+    }
+
+    match /advertiserProfiles/{profileId} {
+      allow get: if isValidId(profileId) && (
+        isAdmin() ||
+        (resource != null && isVerified() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(profileId) &&
+        isVerified() &&
+        isValidAdvertiserProfile(incoming(), profileId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().verificationStatus in ['unverified', 'pending'] &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(profileId) &&
+        isVerified() &&
+        isValidAdvertiserProfile(incoming(), profileId) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().ownerUid == request.auth.uid &&
+            incoming().verificationStatus == existing().verificationStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'companyName', 'businessType', 'taxCode', 'website',
+              'contactName', 'contactEmail', 'contactPhone', 'address', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(profileId) && isAdmin();
+    }
+
+    match /commercialCampaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && (
+        isAdmin() ||
+        (resource != null && isVerified() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(campaignId) &&
+        isVerified() &&
+        isValidCommercialCampaign(incoming(), campaignId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().lifecycleStage in ['draft', 'submitted'] &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(campaignId) &&
+        isVerified() &&
+        isValidCommercialCampaign(incoming(), campaignId) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().ownerUid == request.auth.uid &&
+            existing().lifecycleStage in ['draft', 'submitted'] &&
+            incoming().lifecycleStage in ['draft', 'submitted', 'archived'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'lifecycleStage', 'placementId', 'pricingModel',
+              'startDate', 'endDate', 'budgetVnd', 'targetUrl', 'sponsorLabel', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(campaignId) && isAdmin();
+    }
+
+    match /commercialInvoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && (
+        isAdmin() ||
+        (resource != null && isVerified() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(invoiceId) &&
+        isAdmin() &&
+        isValidCommercialInvoice(incoming(), invoiceId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(invoiceId) &&
+        isAdmin() &&
+        isValidCommercialInvoice(incoming(), invoiceId) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'subtotalVnd', 'taxRatePct', 'taxAmountVnd', 'totalVnd', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(invoiceId) && isAdmin();
+    }
+
+    match /commercialInquiries/{inquiryId} {
+      allow get: if isValidId(inquiryId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(inquiryId) &&
+        isValidCommercialInquiry(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update, delete: if isValidId(inquiryId) && isAdmin();
+    }
   }
 }

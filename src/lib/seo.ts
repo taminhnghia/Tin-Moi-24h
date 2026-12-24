@@ -43,7 +43,12 @@ export function buildCategorySeoPath(category: CategoryId | 'all'): string {
 export function parseSeoLocation(
   pathname: string,
   search: string
-): { articleId: string | null; category: CategoryId | null; searchQuery: string | null } {
+): {
+  articleId: string | null;
+  category: CategoryId | null;
+  searchQuery: string | null;
+  specialRoute: 'media_kit' | 'advertiser' | 'original' | 'intelligence' | null;
+} {
   const params = new URLSearchParams(search || '');
   let articleId: string | null = params.get('article');
   let category: CategoryId | null = null;
@@ -53,6 +58,12 @@ export function parseSeoLocation(
   }
 
   const cleanPath = (pathname || '/').replace(/\/+$/, '') || '/';
+  let specialRoute: 'media_kit' | 'advertiser' | 'original' | 'intelligence' | null = null;
+  if (cleanPath === '/media-kit') specialRoute = 'media_kit';
+  else if (cleanPath === '/advertiser') specialRoute = 'advertiser';
+  else if (cleanPath === '/original') specialRoute = 'original';
+  else if (cleanPath === '/intelligence') specialRoute = 'intelligence';
+
   if (!articleId && cleanPath.startsWith('/tin/')) {
     const rest = cleanPath.slice(5);
     const sepIdx = rest.lastIndexOf('--');
@@ -79,7 +90,7 @@ export function parseSeoLocation(
   }
 
   const searchQuery = params.get('q');
-  return { articleId, category, searchQuery };
+  return { articleId, category, searchQuery, specialRoute };
 }
 
 /**

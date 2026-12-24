@@ -1,12 +1,16 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('VISTA24 V4.7 Smoke E2E', () => {
-  test('loads homepage and exposes health endpoint v4.7.0', async ({ page, request }) => {
+test.describe('VISTA24 V4.8 Smoke E2E', () => {
+  test('loads homepage, verifies GSC meta tag in initial HTML, and exposes health v4.8.0', async ({ page, request }) => {
     const health = await request.get('/api/health');
     expect(health.ok()).toBeTruthy();
     const json = await health.json();
     expect(json.brand).toBe('VISTA24');
-    expect(json.version).toBe('4.7.0');
+    expect(json.version).toBe('4.8.0');
+
+    const rawHtml = await (await request.get('/')).text();
+    expect(rawHtml).toContain('google-site-verification');
+    expect(rawHtml).toContain('zJzxUqkpa9i20u5WUaAcJXFrh1z3ixDC0KbbQtRh6Ws');
 
     await page.goto('/');
     await expect(page.locator('body')).toContainText('VISTA24');
@@ -30,6 +34,17 @@ test.describe('VISTA24 V4.7 Smoke E2E', () => {
     expect(rss.status()).toBe(200);
   });
 
+  test('renders V4.8 public routes (/media-kit, /intelligence, /original) cleanly', async ({ page }) => {
+    await page.goto('/media-kit');
+    await expect(page.locator('body')).toContainText(/Media Kit|Quảng cáo/i);
+
+    await page.goto('/intelligence');
+    await expect(page.locator('body')).toContainText(/Intelligence/i);
+
+    await page.goto('/original');
+    await expect(page.locator('body')).toContainText(/Original/i);
+  });
+
   test('opens Command Palette with keyboard shortcut', async ({ page }) => {
     await page.goto('/');
     await page.keyboard.press('Control+K');
@@ -47,3 +62,4 @@ test.describe('VISTA24 V4.7 Smoke E2E', () => {
     expect(overflow).toBeFalsy();
   });
 });
+

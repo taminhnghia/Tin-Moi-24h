@@ -4,6 +4,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { createApiApp, fetchLiveVietnameseFeeds } from './server/apiApp.js';
+import { runRetentionCleanup } from './server/vistaPersistence.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -27,6 +28,12 @@ async function startServer() {
     });
   }, 8 * 60 * 1000);
   refreshTimer.unref();
+
+  // Periodic retention cleanup (every 6 hours, unref'd so process exits cleanly)
+  const retentionTimer = setInterval(() => {
+    runRetentionCleanup();
+  }, 6 * 60 * 60 * 1000);
+  retentionTimer.unref();
 
   const httpServer = http.createServer(app);
 
@@ -111,6 +118,24 @@ async function startServer() {
             /<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,
             `<meta property="og:image" content="${esc(meta.imageUrl)}" />`,
           );
+        const gscToken = String(
+          process.env.GSC_VERIFICATION ||
+            process.env.VITE_GSC_VERIFICATION ||
+            'zJzxUqkpa9i20u5WUaAcJXFrh1z3ixDC0KbbQtRh6Ws',
+        ).trim();
+        if (gscToken) {
+          if (/<meta\s+name="google-site-verification"/i.test(html)) {
+            html = html.replace(
+              /<meta\s+name="google-site-verification"\s+content="[^"]*"\s*\/?>/i,
+              `<meta name="google-site-verification" content="${esc(gscToken)}" />`,
+            );
+          } else {
+            html = html.replace(
+              '</head>',
+              `<meta name="google-site-verification" content="${esc(gscToken)}" /></head>`,
+            );
+          }
+        }
         if (meta.jsonLd) {
           html = html.replace(
             '</head>',
