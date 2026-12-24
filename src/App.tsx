@@ -199,6 +199,9 @@ const AdvertiserPortalView = lazy(() =>
 const VistaIntelligenceView = lazy(() =>
   import('./components/VistaIntelligenceView').then((m) => ({ default: m.VistaIntelligenceView }))
 );
+const DeveloperPortalView = lazy(() =>
+  import('./components/DeveloperPortalView').then((m) => ({ default: m.DeveloperPortalView }))
+);
 const VistaOriginalPublicView = lazy(() =>
   import('./components/VistaOriginalPublicView').then((m) => ({ default: m.VistaOriginalPublicView }))
 );
@@ -330,7 +333,8 @@ type AppView =
   | 'media_kit'
   | 'advertiser'
   | 'original'
-  | 'intelligence';
+  | 'intelligence'
+  | 'developers';
 
 export default function App() {
   const [lang, setLang] = useState<Lang>(() => {
@@ -3436,6 +3440,16 @@ export default function App() {
               pushSeoPath('/');
             }}
           />
+        ) : activeView === 'developers' ? (
+          <DeveloperPortalView
+            lang={lang}
+            user={userProfile}
+            onSignIn={handleSignIn}
+            onBackHome={() => {
+              setActiveView('home');
+              pushSeoPath('/');
+            }}
+          />
         ) : activeView === 'cms' ? (
           <AdminCMS
             lang={lang}
@@ -4664,6 +4678,17 @@ export default function App() {
               className="hover:text-stone-900 dark:hover:text-stone-100"
             >
               {lang === 'vi' ? 'Cổng nhà QC' : 'Advertiser Portal'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('developers');
+                pushSeoPath('/developers');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="hover:text-stone-900 dark:hover:text-stone-100"
+            >
+              {lang === 'vi' ? 'API & Membership' : 'API & Membership'}
             </button>
             <button type="button" onClick={() => setActiveView('policies')} className="hover:text-stone-900 dark:hover:text-stone-100">
               {lang === 'vi' ? 'Quyền riêng tư & Chính sách' : 'Policies & Privacy'}

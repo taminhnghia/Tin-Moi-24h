@@ -4,6 +4,7 @@ Disallow: /api/
 Disallow: /admin
 Disallow: /cms
 Disallow: /advertiser
+Disallow: /developers
 Allow: /api/sitemap.xml
 Allow: /api/rss.xml
 Allow: /sitemap.xml

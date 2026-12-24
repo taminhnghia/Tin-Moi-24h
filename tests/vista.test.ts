@@ -34,11 +34,30 @@ import {
   checkRedisEventDedupOutcome,
   setRedisFetchForTests,
 } from '../server/vistaPersistence.js';
+import {
+  MARKET_INTELLIGENCE_CATALOG,
+  MASTER_INDUSTRIES,
+  MASTER_REGIONS,
+  MEMBERSHIP_PLANS,
+  getV5ReleaseFlags,
+} from '../server/vistaMasterData.js';
+import {
+  buildRadarReport,
+  compareAndVerifySources,
+  semanticSearchArticles,
+} from '../server/vistaIntelligence.js';
+import {
+  createDataApiKey,
+  listDataApiKeys,
+  resetDataApiKeysForTests,
+  revokeDataApiKey,
+  verifyAndConsumeDataApiKey,
+} from '../server/vistaDataApi.js';
 import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
   assert.equal(VISTA_BRAND, 'VISTA24');
-  assert.equal(VISTA_VERSION, '4.8.0');
+  assert.equal(VISTA_VERSION, '5.0.0-rc.1');
   assert.equal(VISTA_MODULES.length, 9);
 });
 
@@ -308,4 +327,116 @@ test('V4.8 Commercial lifecycle, invoice VAT math, overlap check & financial fal
     else delete process.env.VERCEL;
   }
 });
+
+test('V5.0 Master data covers 16 industries, honest market catalog, and disabled billing plans', () => {
+  assert.equal(MASTER_INDUSTRIES.length, 16);
+  assert.equal(MASTER_REGIONS.length, 5);
+  assert.equal(MEMBERSHIP_PLANS.length, 4);
+  for (const plan of MEMBERSHIP_PLANS) {
+    assert.equal(plan.billingActive, false);
+    if (plan.id !== 'free') {
+      assert.equal(plan.priceApproved, false);
+      assert.equal(plan.monthlyPriceVnd, null);
+    }
+  }
+  assert.ok(MARKET_INTELLIGENCE_CATALOG.length >= 6);
+  for (const indicator of MARKET_INTELLIGENCE_CATALOG) {
+    assert.equal(indicator.value, null);
+    assert.equal(indicator.currency, null);
+    assert.equal(indicator.updatedAt, null);
+  }
+  const flags = getV5ReleaseFlags({});
+  assert.equal(flags.marketDataLiveFeedConnected, false);
+  assert.equal(flags.autoPublishEnabled, false);
+  assert.equal(flags.billingEnabled, false);
+});
+
+test('V5.0 Semantic search, Trust & Compare, and Radar report operate strictly on provided articles', () => {
+  const nowIso = new Date().toISOString();
+  const sample = [
+    {
+      id: 'a1',
+      titleVi: 'Ngân hàng Nhà nước giữ ổn định lãi suất điều hành',
+      summaryVi: 'Tín dụng tăng trưởng theo định hướng kiểm soát lạm phát.',
+      sourceName: 'VnExpress',
+      sourceUrl: 'https://vnexpress.net/1',
+      publishedAt: nowIso,
+    },
+    {
+      id: 'a2',
+      titleVi: 'Nhận định: Lãi suất ngân hàng có thể giảm nhẹ cuối năm',
+      summaryVi: 'Chuyên gia cho rằng thanh khoản dồi dào hỗ trợ lãi suất.',
+      sourceName: 'CafeF',
+      sourceUrl: 'https://cafef.vn/2',
+      publishedAt: nowIso,
+    },
+    {
+      id: 'a3',
+      titleVi: 'Giá cà phê Robusta tại Tây Nguyên tăng',
+      summaryVi: 'Nguồn cung hạn chế trong vụ thu hoạch.',
+      sourceName: 'Tuổi Trẻ',
+      sourceUrl: 'https://tuoitre.vn/3',
+      publishedAt: nowIso,
+    },
+  ];
+
+  const sr = semanticSearchArticles(sample, 'lai suat ngan hang', 10);
+  assert.equal(sr.totalMatches, 2);
+  assert.equal(sr.results[0].sourceName, 'CafeF');
+  assert.ok(sr.results[0].relevanceScore >= sr.results[1].relevanceScore);
+
+  const cmp = compareAndVerifySources(sample, 'lai suat ngan hang');
+  assert.equal(cmp.uniqueSourceCount, 2);
+  assert.equal(cmp.evidenceQuality, 'moderate_diversity');
+  assert.equal(cmp.factVsOpinionSummary.newsReports, 1);
+  assert.equal(cmp.factVsOpinionSummary.commentaryOrEstimates, 1);
+  assert.ok(cmp.truthDisclaimer.length > 10);
+
+  const report = buildRadarReport(sample, {
+    industryKeywords: ['cà phê', 'robusta'],
+    industryLabel: 'Cà phê',
+    period: 'daily',
+  });
+  assert.equal(report.signalCount, 1);
+  assert.equal(report.sourceCount, 1);
+  assert.equal(report.windowHours, 48);
+});
+
+test('V5.2 Data API key manager hashes secrets, isolates tenants, enforces scopes, quota, and revocation', () => {
+  resetDataApiKeysForTests();
+  const created = createDataApiKey({
+    ownerUid: 'tenant-a',
+    label: 'Partner BI',
+    scopes: ['intelligence:read'],
+    dailyQuota: 10,
+  });
+  assert.equal(created.ok, true);
+  assert.ok(created.apiKey?.startsWith('v24_'));
+  assert.ok(created.record?.id);
+  // Public record must NEVER leak raw key or keyHash
+  assert.equal('keyHash' in (created.record || {}), false);
+  assert.equal(JSON.stringify(created.record).includes(created.apiKey!), false);
+
+  const keyId = created.record!.id;
+  const rawKey = created.apiKey!;
+
+  // Scope check: intelligence:read allowed, market:status denied (403)
+  assert.equal(verifyAndConsumeDataApiKey(rawKey, 'intelligence:read').status, 200);
+  assert.equal(verifyAndConsumeDataApiKey(rawKey, 'market:status').status, 403);
+
+  // Tenant isolation: tenant-b cannot list or revoke tenant-a key
+  assert.equal(listDataApiKeys('tenant-b', false).length, 0);
+  assert.equal(revokeDataApiKey(keyId, 'tenant-b', false).status, 403);
+
+  // Exhaust remaining 9 daily calls -> 11th call returns 429
+  for (let i = 0; i < 9; i++) {
+    assert.equal(verifyAndConsumeDataApiKey(rawKey, 'intelligence:read').status, 200);
+  }
+  assert.equal(verifyAndConsumeDataApiKey(rawKey, 'intelligence:read').status, 429);
+
+  // Revoke by owner -> subsequent verification fails with 401
+  assert.equal(revokeDataApiKey(keyId, 'tenant-a', false).status, 200);
+  assert.equal(verifyAndConsumeDataApiKey(rawKey, 'intelligence:read').status, 401);
+});
+
 

@@ -2,6 +2,22 @@
 
 All notable changes to VISTA24 are documented in this file.
 
+## [5.0.0-rc.1] — 2026-12-24
+
+### Added
+- **Centralized Master Data (`server/vistaMasterData.ts`, `GET /api/vista/master-data`)**: Single source of truth for 16 Business Radar industries, 5 regions, 4 VISTA Membership plans (`free`, `plus`, `pro`, `business` — `billingActive: false`, paid pricing quote-only), honest Market Intelligence catalog (6 indicator groups strictly `value: null`), and V5 release flags.
+- **VISTA Intelligence Engine V5 (`server/vistaIntelligence.ts`, `src/components/VistaIntelligenceView.tsx`)**: Added diacritic-insensitive **Semantic Search** (`/api/intelligence/search`), **Trust & Compare** (`/api/intelligence/trust-compare` with source diversity counts, news-vs-commentary heuristic cues, and explicit disclaimer), **16-Industry Radar Reports** (`/api/intelligence/radar-report` for 48h / 7d / 30d), and **Market Intelligence Catalog** (`/api/market-intelligence/catalog`).
+- **Developer Portal & B2B Data API v1 (`src/components/DeveloperPortalView.tsx`, `server/vistaDataApi.ts`, `/developers`)**: Firebase-authenticated, tenant-isolated API key manager storing only SHA-256 hashes (raw key displayed once on create), per-key scopes, daily quotas, revocation, and metadata/attribution-only endpoints (`/api/v1/meta`, `/api/v1/intelligence`, `/api/v1/industries`, `/api/v1/market-status`) setting `X-Vista-License: metadata-attribution-only`.
+- **Indexing & Security Guards**: Added `/developers` to `X-Robots-Tag: noindex, nofollow` in `vercel.json`, `Disallow: /developers` in `public/robots.txt`, SSR metadata for `/developers`, and quiet footer link `API & Membership`.
+- **Documentation Suite**: Added/updated `docs/VISTA24_MASTER_ARCHITECTURE.md`, `docs/VISTA24_FEATURE_MATRIX.md`, `docs/PRODUCTION_READINESS.md`, `docs/INTELLIGENCE_ENGINE.md`, `docs/COMMERCIAL_ARCHITECTURE.md`, `docs/DATA_GOVERNANCE.md`, `docs/SECURITY_REVIEW.md`, `docs/ENV_SETUP_GUIDE.md`, `docs/TEST_RESULTS.md`, and `docs/RELEASE_ROADMAP.md`.
+
+### Changed
+- Bumped platform version to `5.0.0-rc.1` (`package.json`, `src/lib/version.ts`, `server/vistaCore.ts`).
+- Kept `VISTA_ENABLE_AUTO_PUBLISH=false`, `VISTA_ENABLE_BILLING=false`, and `VISTA_PUSH_BACKEND_VERIFIED=false`.
+
+### Verified
+- `vite build`: PASS · `tsc --noEmit`: PASS (0 errors) · `npm test`: **19/19** · `npm run test:integration`: **33/33** (8 suites) · Playwright Chromium E2E: **5/5** (**57/57** total).
+
 ## [4.8.0] — 2026-12-24
 
 ### Added

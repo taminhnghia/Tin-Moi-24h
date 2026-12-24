@@ -130,7 +130,28 @@ import {
   upsertAgency,
   upsertPackage,
 } from './vistaCommercial.js';
-import { buildIntelligenceSnapshot, INTELLIGENCE_SECTORS } from './vistaIntelligence.js';
+import {
+  buildIntelligenceSnapshot,
+  buildRadarReport,
+  compareAndVerifySources,
+  INTELLIGENCE_SECTORS,
+  semanticSearchArticles,
+} from './vistaIntelligence.js';
+import {
+  getV5ReleaseFlags,
+  MARKET_INTELLIGENCE_CATALOG,
+  MASTER_INDUSTRIES,
+  MASTER_REGIONS,
+  MEMBERSHIP_PLANS,
+} from './vistaMasterData.js';
+import {
+  ALLOWED_DATA_API_SCOPES,
+  createDataApiKey,
+  listDataApiKeys,
+  revokeDataApiKey,
+  verifyAndConsumeDataApiKey,
+  type DataApiScope,
+} from './vistaDataApi.js';
 
 // Lightweight zero-dependency Brotli / Gzip response compressor for JSON, XML, and text API payloads
 function createResponseCompressionMiddleware(): express.RequestHandler {
@@ -6296,6 +6317,233 @@ Trả về JSON thuần theo mẫu:
     }
   });
 
+  // VISTA24 V5.0 — Centralized Master Data, Semantic Search, Trust & Compare, 16-Industry Radar Report
+  router.get('/vista/master-data', (_req, res) => {
+    res.setHeader('Cache-Control', buildSwrCacheHeader(300, 900));
+    return res.json({
+      version: VISTA_VERSION,
+      industries: MASTER_INDUSTRIES,
+      regions: MASTER_REGIONS,
+      membershipPlans: MEMBERSHIP_PLANS,
+      releaseFlags: getV5ReleaseFlags(),
+    });
+  });
+
+  router.get('/intelligence/search', async (req, res) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 120) : '';
+      const limitRaw = Number(req.query.limit || 20);
+      const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(50, limitRaw)) : 20;
+      const live = await fetchLiveVietnameseFeeds();
+      res.setHeader('Cache-Control', buildSwrCacheHeader(60, 180));
+      return res.json(semanticSearchArticles(live.articles || [], q, limit));
+    } catch {
+      return res.status(503).json({
+        error: 'Chưa thể thực hiện tìm kiếm ngữ nghĩa do nguồn RSS tạm gián đoạn.',
+        query: String(req.query.q || '').slice(0, 120),
+        totalMatches: 0,
+        results: [],
+      });
+    }
+  });
+
+  router.get('/intelligence/trust-compare', async (req, res) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 120) : '';
+      const live = await fetchLiveVietnameseFeeds();
+      res.setHeader('Cache-Control', buildSwrCacheHeader(60, 180));
+      return res.json(compareAndVerifySources(live.articles || [], q));
+    } catch {
+      return res.status(503).json({
+        error: 'Chưa thể đối chiếu đa nguồn tại thời điểm này.',
+        query: String(req.query.q || '').slice(0, 120),
+        totalMatched: 0,
+        uniqueSourceCount: 0,
+        items: [],
+      });
+    }
+  });
+
+  router.get('/intelligence/radar-report', async (req, res) => {
+    try {
+      const industryId = typeof req.query.industry === 'string' ? req.query.industry.trim() : 'banking';
+      const periodParam = typeof req.query.period === 'string' ? req.query.period.trim() : 'daily';
+      const period: 'daily' | 'weekly' | 'monthly' =
+        periodParam === 'weekly' || periodParam === 'monthly' ? periodParam : 'daily';
+      const extraKw = typeof req.query.keywords === 'string'
+        ? req.query.keywords.split(',').map((k) => k.trim()).filter(Boolean).slice(0, 12)
+        : [];
+      const industryDef = MASTER_INDUSTRIES.find((i) => i.id === industryId);
+      const industryKeywords = industryDef
+        ? Array.from(new Set([...industryDef.keywords, ...extraKw]))
+        : extraKw.length > 0
+          ? extraKw
+          : MASTER_INDUSTRIES[0].keywords;
+      const industryLabel = industryDef ? industryDef.labelVi : (extraKw[0] || industryId || 'Tất cả ngành');
+      const live = await fetchLiveVietnameseFeeds();
+      res.setHeader('Cache-Control', buildSwrCacheHeader(120, 300));
+      return res.json({
+        industryId: industryDef?.id || industryId,
+        ...buildRadarReport(live.articles || [], { industryKeywords, industryLabel, period }),
+      });
+    } catch {
+      return res.status(503).json({
+        error: 'Chưa thể tạo báo cáo radar tại thời điểm này.',
+        items: [],
+      });
+    }
+  });
+
+  // Honest Market Intelligence catalog (no fabricated prices or synthetic quotes)
+  router.get('/market-intelligence/catalog', (_req, res) => {
+    res.setHeader('Cache-Control', buildSwrCacheHeader(300, 900));
+    return res.json({
+      liveFeedConnected: false,
+      notice:
+        'Các chỉ số giá thị trường trực tiếp chưa kết nối nhà cung cấp dữ liệu có bản quyền. Hệ thống giữ value=null để đảm bảo không tạo số liệu giả.',
+      indicators: MARKET_INTELLIGENCE_CATALOG,
+    });
+  });
+
+  // Membership plans catalog (billing strictly disabled until owner enables)
+  router.get('/membership/plans', (_req, res) => {
+    const flags = getV5ReleaseFlags();
+    res.setHeader('Cache-Control', buildSwrCacheHeader(300, 900));
+    return res.json({
+      billingActive: false,
+      billingEnvEnabled: flags.billingEnabled,
+      note: 'Thanh toán tự động chưa kích hoạt. Các gói trả phí hiển thị ở chế độ liên hệ báo giá.',
+      plans: MEMBERSHIP_PLANS,
+    });
+  });
+
+  // Developer API key management (Firebase auth required, tenant-isolated by ownerUid)
+  router.get('/developer/keys', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const isStaff = user.role === 'administrator' || user.role === 'super_admin';
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({
+      allowedScopes: ALLOWED_DATA_API_SCOPES,
+      persistenceNote: 'API keys lưu băm SHA-256 trên bộ nhớ phiên máy chủ cho đến khi kết nối kho bền vững Firestore/Redis.',
+      keys: listDataApiKeys(user.uid, isStaff),
+    });
+  });
+
+  router.post('/developer/keys', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const result = createDataApiKey({
+      ownerUid: user.uid,
+      label: String(req.body?.label || ''),
+      scopes: Array.isArray(req.body?.scopes) ? req.body.scopes : undefined,
+      dailyQuota: req.body?.dailyQuota,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    appendServerAuditLog({
+      event: 'developer.apikey.create',
+      outcome: 'allowed',
+      actorUid: user.uid,
+      actorRole: user.role,
+      route: '/api/developer/keys',
+      method: 'POST',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `prefix=${result.record?.keyPrefix}`,
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(201).json({
+      ok: true,
+      apiKey: result.apiKey,
+      warning: 'Lưu trữ API key này ngay bây giờ. Hệ thống chỉ lưu bản băm SHA-256 và sẽ không hiển thị lại.',
+      record: result.record,
+    });
+  });
+
+  router.delete('/developer/keys/:id', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const isStaff = user.role === 'administrator' || user.role === 'super_admin';
+    const result = revokeDataApiKey(String(req.params.id || ''), user.uid, isStaff);
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    appendServerAuditLog({
+      event: 'developer.apikey.revoke',
+      outcome: 'allowed',
+      actorUid: user.uid,
+      actorRole: user.role,
+      route: '/api/developer/keys/:id',
+      method: 'DELETE',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `keyId=${req.params.id}`,
+    });
+    return res.json({ ok: true });
+  });
+
+  // B2B Data API v1 (metadata & attribution links ONLY — never full copyrighted article bodies)
+  const requireDataApiKey = (scope: DataApiScope): express.RequestHandler => (req, res, next) => {
+    const rawKey = String(req.headers['x-vista-api-key'] || '').trim();
+    const check = verifyAndConsumeDataApiKey(rawKey, scope);
+    if (!check.ok) {
+      return res.status(check.status).json({ error: check.error });
+    }
+    res.setHeader('X-Vista-License', 'metadata-attribution-only');
+    res.setHeader('X-Vista-Quota-Remaining', String(Math.max(0, (check.record?.dailyQuota || 0) - (check.record?.requestsToday || 0))));
+    res.setHeader('Cache-Control', 'private, no-store');
+    return next();
+  };
+
+  router.get('/v1/meta', (_req, res) => {
+    res.setHeader('X-Vista-License', 'metadata-attribution-only');
+    return res.json({
+      service: 'VISTA24 Data API',
+      apiVersion: 'v1',
+      platformVersion: VISTA_VERSION,
+      authHeader: 'X-Vista-API-Key',
+      scopes: ALLOWED_DATA_API_SCOPES,
+      licensingPolicy:
+        'Chỉ cung cấp siêu dữ liệu, tín hiệu phân loại và đường dẫn nguồn gốc. Không tái phân phối toàn văn bài báo có bản quyền.',
+      endpoints: ['/api/v1/meta', '/api/v1/intelligence', '/api/v1/industries', '/api/v1/market-status'],
+    });
+  });
+
+  router.get('/v1/intelligence', requireDataApiKey('intelligence:read'), async (req, res) => {
+    try {
+      const live = await fetchLiveVietnameseFeeds();
+      const sector = typeof req.query.sector === 'string' ? req.query.sector : 'all';
+      const snap = buildIntelligenceSnapshot(live.articles || [], sector);
+      return res.json({
+        generatedAt: snap.generatedAt,
+        dataLabel: snap.dataLabel,
+        license: 'metadata-attribution-only',
+        signals: snap.signals.map((s) => ({
+          articleId: s.articleId,
+          title: s.title,
+          sourceName: s.sourceName,
+          sourceUrl: s.sourceUrl,
+          publishedAt: s.publishedAt,
+          sectors: s.sectors,
+        })),
+      });
+    } catch {
+      return res.status(503).json({ error: 'Nguồn RSS công khai tạm gián đoạn.' });
+    }
+  });
+
+  router.get('/v1/industries', requireDataApiKey('industries:read'), (_req, res) => {
+    return res.json({
+      count: MASTER_INDUSTRIES.length,
+      industries: MASTER_INDUSTRIES.map((i) => ({ id: i.id, labelVi: i.labelVi, labelEn: i.labelEn })),
+      regions: MASTER_REGIONS.map((r) => ({ id: r.id, labelVi: r.labelVi, labelEn: r.labelEn })),
+    });
+  });
+
+  router.get('/v1/market-status', requireDataApiKey('market:status'), (_req, res) => {
+    return res.json({
+      liveFeedConnected: false,
+      indicators: MARKET_INTELLIGENCE_CATALOG,
+    });
+  });
+
   // Public Media Kit & Campaign Inquiry intake
   router.get('/media-kit', (_req, res) => {
     const settings = getCommercialSettings();
@@ -6695,6 +6943,15 @@ export async function resolveSsrMeta(rawPathname: string, origin = 'https://vist
       title: 'VISTA Intelligence — Tín hiệu Kinh doanh & Thị trường | VISTA24',
       description: 'Theo dõi tín hiệu kinh tế, tài chính, tiêu dùng, bất động sản và công nghệ Việt Nam tổng hợp từ các nguồn tin công khai đã xác thực.',
       canonicalUrl: `${origin}/intelligence`,
+    };
+  }
+
+  if (cleanPath === '/developers') {
+    return {
+      ...defaultMeta,
+      title: 'VISTA Membership & Data API v1 — Developer Portal | VISTA24',
+      description: 'Danh mục gói thành viên VISTA Membership, quản lý API key băm SHA-256 và tài liệu kỹ thuật B2B Data API v1.',
+      canonicalUrl: `${origin}/developers`,
     };
   }
 

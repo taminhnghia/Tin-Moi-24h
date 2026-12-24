@@ -21,7 +21,7 @@
       ]
     },
     {
-      "source": "/(admin|cms|advertiser|api)(.*)",
+      "source": "/(admin|cms|advertiser|developers|api)(.*)",
       "headers": [
         {
           "key": "X-Robots-Tag",

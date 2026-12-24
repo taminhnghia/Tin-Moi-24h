@@ -100,7 +100,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(h.status, 200);
     const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
     assert.equal(hj.brand, 'VISTA24');
-    assert.equal(hj.version, '4.8.0');
+    assert.equal(hj.version, '5.0.0-rc.1');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
 
     const st = await fetch(`${baseUrl}/api/vista/status`);
@@ -109,7 +109,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
       version: string;
       integrations: Record<string, string>;
     };
-    assert.equal(stJson.version, '4.8.0');
+    assert.equal(stJson.version, '5.0.0-rc.1');
     assert.equal(stJson.integrations.billing, 'DISABLED');
     assert.equal(stJson.integrations.autoPublish, 'DISABLED');
     assert.equal(stJson.integrations.backgroundPush, 'DISABLED');
@@ -951,7 +951,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     assert.ok(readyRes.headers.get('x-request-id'));
     const readyJson = (await readyRes.json()) as { ready: boolean; version: string };
     assert.equal(readyJson.ready, true);
-    assert.equal(readyJson.version, '4.8.0');
+    assert.equal(readyJson.version, '5.0.0-rc.1');
 
     assert.equal((await fetch(`${baseUrl}/api/vista/integrations`)).status, 401);
     assert.equal(
@@ -996,6 +996,103 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
       assert.equal(debateJson.proCount, 0);
       assert.equal(debateJson.conCount, 0);
     }
+  });
+
+  it('V5.0–V5.2 exposes master data, honest market catalog, disabled membership billing, tenant-isolated API keys, and Data API v1', async () => {
+    const mdRes = await fetch(`${baseUrl}/api/vista/master-data`);
+    assert.equal(mdRes.status, 200);
+    const mdJson = (await mdRes.json()) as {
+      version: string;
+      industries: unknown[];
+      regions: unknown[];
+      releaseFlags: { billingEnabled: boolean; autoPublishEnabled: boolean };
+    };
+    assert.equal(mdJson.version, '5.0.0-rc.1');
+    assert.equal(mdJson.industries.length, 16);
+    assert.equal(mdJson.regions.length, 5);
+    assert.equal(mdJson.releaseFlags.billingEnabled, false);
+    assert.equal(mdJson.releaseFlags.autoPublishEnabled, false);
+
+    const marketRes = await fetch(`${baseUrl}/api/market-intelligence/catalog`);
+    assert.equal(marketRes.status, 200);
+    const marketJson = (await marketRes.json()) as {
+      liveFeedConnected: boolean;
+      indicators: { value: unknown }[];
+    };
+    assert.equal(marketJson.liveFeedConnected, false);
+    assert.ok(marketJson.indicators.every((i) => i.value === null));
+
+    const plansRes = await fetch(`${baseUrl}/api/membership/plans`);
+    assert.equal(plansRes.status, 200);
+    const plansJson = (await plansRes.json()) as { billingActive: boolean; plans: unknown[] };
+    assert.equal(plansJson.billingActive, false);
+    assert.equal(plansJson.plans.length, 4);
+
+    // Public Data API v1 meta with license header
+    const metaRes = await fetch(`${baseUrl}/api/v1/meta`);
+    assert.equal(metaRes.status, 200);
+    assert.equal(metaRes.headers.get('x-vista-license'), 'metadata-attribution-only');
+
+    // Missing API key -> 401
+    assert.equal((await fetch(`${baseUrl}/api/v1/industries`)).status, 401);
+
+    // Unauthenticated developer key routes -> 401
+    assert.equal((await fetch(`${baseUrl}/api/developer/keys`)).status, 401);
+
+    // Tenant A creates a scoped API key
+    const createRes = await fetch(`${baseUrl}/api/developer/keys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-user' },
+      body: JSON.stringify({
+        label: 'Tenant A Key',
+        scopes: ['industries:read', 'market:status'],
+        dailyQuota: 50,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()) as { apiKey: string; record: { id: string } };
+    assert.ok(created.apiKey.startsWith('v24_'));
+
+    // Authorized scope -> 200 + license header
+    const indRes = await fetch(`${baseUrl}/api/v1/industries`, {
+      headers: { 'X-Vista-API-Key': created.apiKey },
+    });
+    assert.equal(indRes.status, 200);
+    assert.equal(indRes.headers.get('x-vista-license'), 'metadata-attribution-only');
+    const indJson = (await indRes.json()) as { count: number };
+    assert.equal(indJson.count, 16);
+
+    // Missing scope (intelligence:read) -> 403
+    assert.equal(
+      (await fetch(`${baseUrl}/api/v1/intelligence`, { headers: { 'X-Vista-API-Key': created.apiKey } })).status,
+      403,
+    );
+
+    // Tenant B cannot revoke Tenant A's key -> 403
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/developer/keys/${created.record.id}`, {
+          method: 'DELETE',
+          headers: { Authorization: 'Bearer valid-user-2' },
+        })
+      ).status,
+      403,
+    );
+
+    // Tenant A revokes key -> 200, then key fails with 401
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/developer/keys/${created.record.id}`, {
+          method: 'DELETE',
+          headers: { Authorization: 'Bearer valid-user' },
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/v1/industries`, { headers: { 'X-Vista-API-Key': created.apiKey } })).status,
+      401,
+    );
   });
 });
 

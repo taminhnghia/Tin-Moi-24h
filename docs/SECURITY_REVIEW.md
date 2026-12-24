@@ -1,22 +1,16 @@
-# VISTA24 Security Review Summary (V4.8 / V4.9)
+# VISTA24 Security Review (V5.0.0-rc.1)
 
-**Date**: 2026-12-24  
-**Version**: `4.8.0`
+## 1. Summary of Verified Protections
 
-## Verified Protections
-1. **Authentication & Role Checks**: All Admin, CMS, Commercial Hub, Content Studio, Email Config, and Integration Status routes enforce server-side Firebase JWT verification and role checks (`401` unauthenticated, `403` insufficient role).
-2. **Tenant Isolation**: `/api/advertiser/*` routes scope reads and mutations strictly by `ownerUid`, blocking cross-account access (`403`). Matching ownership rules are deployed in `firestore.rules`.
-3. **Firestore Security Rules**: Default-deny fallback with strict field allowlists, ID format checks, ownership immutability, and server timestamp requirements. Linted cleanly (`npx eslint firestore.rules`, exit `0`) and deployed to database `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f`. *Owners should review rules in the Firebase Console before broad public launch.*
-4. **Outbound Request & Input Guards**: RSS fetching, image proxying, and advertiser URLs validate `http:`/`https:` schemes and block loopback/private/metadata hosts. CSV exports neutralize spreadsheet formula prefixes. User-supplied text is rendered safely via React text bindings.
-5. **Credential Boundaries**: Private secrets (AI keys, AdSense OAuth, Redis token, email keys, payment keys) stay strictly server-side (`process.env`). Error responses redact sensitive tokens. Structured logs omit request bodies, tokens, and personal emails.
-6. **Abuse Prevention & Auditability**: Per-route rate limiting (`X-RateLimit-*` headers), `X-Request-Id` tracing, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Robots-Tag: noindex` on private/admin paths, and server audit log records on administrative actions.
-7. **Financial Safety**: Silent in-memory fallback for financial invoice writes is blocked in production (`HTTP 503`) unless explicitly saved as a `draft_pending_sync`. Automated billing and auto-publish stay disabled.
+- **Authentication & Role Access:** Firebase ID tokens verified server-side for protected routes. Administrative, commercial, and integration endpoints reject missing credentials (`401`) and insufficient roles (`403`).
+- **Tenant Isolation:** Advertisers can only read/submit their own campaigns and invoices; developers can only list/revoke their own API keys (`403` on cross-tenant access).
+- **API Key Hashing & One-Time Display:** B2B Data API keys (`v24_*`) are shown once at creation, stored only as SHA-256 hashes, enforce per-key scopes (`403`), daily quotas (`429`), and immediate revocation (`401`).
+- **Input & Network Safety:** URL validation blocks private/loopback/metadata hosts and unsafe schemes (`javascript:`, `data:`). RSS parsing safely handles compressed feeds and strips BOMs. Untrusted text passed to AI models is wrapped inside strict boundary delimiters. CSV exports neutralize spreadsheet formula prefixes.
+- **Indexing & Headers:** `X-Content-Type-Options: nosniff` and `X-Request-Id` set on API responses; `X-Robots-Tag: noindex, nofollow` applied to `/admin`, `/cms`, `/advertiser`, `/developers`, and `/api`; `public/robots.txt` disallows crawling private portals.
+- **Zero Secret Leakage:** No API secrets or service credentials are exposed in frontend bundles; structured server logs omit credentials and personal data.
 
-## Dependency Audit (`bun audit`)
-- Result: **3 moderate transitive advisories** in `glob@11.1.0` and `minimatch` inside `vite-plugin-pwa` (`workbox-build`) and `eslint` dev/build packages.
-- Impact: Build/lint toolchain only; not exposed to untrusted runtime requests.
-- Follow-up: Monitor upstream `vite-plugin-pwa` and `eslint` releases and upgrade when patched versions drop.
+## 2. Known Operational Caveats (Pre-GA)
 
-## Honest Residual Risks
-- In-memory rate limits, audit logs, and non-financial analytics counters reset on serverless cold starts until `UPSTASH_REDIS_REST_*` or server IAM Firestore credentials are configured on Vercel.
-- Email dispatch remains disabled until sender domain SPF/DKIM verification completes.
+- **In-memory API Key Store:** Hashed developer API keys live in bounded server memory until persistent Redis/Firestore storage is connected on Vercel. Keys will reset across serverless cold starts.
+- **Dependency Advisories:** Previous audit noted 3 moderate transitive advisories inside build/lint tooling (`glob` / `minimatch` via `vite-plugin-pwa` / `eslint`), not in runtime request handling.
+- **Owner Review:** Review deployed `firestore.rules` and configure Upstash Redis + verified email sender + Firebase Admin credentials on Vercel before enabling commercial billing or public developer signups.

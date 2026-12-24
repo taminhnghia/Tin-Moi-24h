@@ -1,56 +1,30 @@
-# VISTA24 V4.8 / V4.9 — Production Readiness & Release Gates
+# VISTA24 Production Readiness (V5.0.0-rc.1)
 
-**Date**: 2026-12-24  
-**Version**: `4.8.0`  
-**Target**: Vercel Preview → Production (`https://vista24.asia/`)
+**Overall Status:** **Release Candidate Ready for Vercel Preview — Not Yet GA for Automated Billing/Email/Push**
 
-## Mandatory Release Gates
+---
 
-| Gate | Status | Evidence |
-| :--- | :--- | :--- |
-| TypeScript (`tsc --noEmit`) | **PASS** | `0` errors |
-| Production build (`vite build`) | **PASS** | Clean output in `dist/` |
-| Firestore rules lint (`npx eslint firestore.rules`) | **PASS** | Exit `0`, deployed to `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f` |
-| Unit tests (`npm test`) | **PASS** | `16/16` passed |
-| Integration tests (`npm run test:integration`) | **PASS** | `32/32` passed (`8/8` suites) |
-| Playwright Chromium E2E (`e2e/vista.spec.ts`) | **PASS** | `5/5` passed against `http://127.0.0.1:3000` |
-| Synthetic/fake metrics removed | **PASS** | Zero fake revenue, audience, prices, or debate vote counts |
-| Billing & auto-publish safety gates | **PASS (OFF)** | `VISTA_ENABLE_BILLING=false`, `VISTA_ENABLE_AUTO_PUBLISH=false` |
-| Server durable Redis/IAM Firestore | **PENDING OWNER** | Configure on Vercel (`UPSTASH_REDIS_REST_*` optional free tier) |
-| Verified Email Sender (`RESEND_API_KEY` / SMTP) | **PENDING OWNER** | Unverified sender keeps dispatch disabled |
-| Payment Gateway credentials | **INTENTIONALLY OFF** | Keep disabled until legal/tax/gateway approval |
-| Google AdSense OAuth & CMP live check | **PENDING OWNER** | Verify on `https://vista24.asia/` |
+## Verified Passed Gates (Evidence)
 
-## Commercial Readiness Split
-- **V4.8 (Ready for Vercel Preview)**: All P0 code/security/data-engine/SEO/routing fixes complete and verified (**53/53 automated tests passing**).
-- **V4.9 (Ready After External Credentials)**: Enable Redis REST, verified email sender, AI provider key, and AdSense OAuth in Vercel Production, then verify live traffic, field CWV, and preview smoke tests before promoting to Production.
+| Gate | Result |
+|---|---|
+| Production build (`vite build`) | PASS (lazy route chunks; `DeveloperPortalView` 18K) |
+| TypeScript check (`tsc --noEmit`) | PASS (0 errors) |
+| Unit tests (`npm test`) | PASS (**19/19**) |
+| Integration tests (`npm run test:integration`) | PASS (**33/33** across 8 suites) |
+| Playwright Chromium E2E (`e2e/vista.spec.ts`) | PASS (**5/5**, incl. `/developers` & mobile 390px) |
+| Live API verification | `/api/health` (`5.0.0-rc.1`, 216 cached articles), `/api/vista/master-data`, `/api/market-intelligence/catalog`, `/api/v1/meta` (`X-Vista-License` + `X-Request-Id`) |
+| `ads.txt` & sitemaps | `200 OK` (`/ads.txt`, `/sitemap.xml`, `/sitemap-news.xml`, `/sitemap-categories.xml`, `/rss.xml`) |
+| `firestore.rules` | Linted & deployed to `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f` |
 
-## Deployment & Rollback Instructions
-### Deploy (Vercel Preview First)
-```bash
-bun install --frozen-lockfile
-bun run lint
-bun run test
-bun run test:integration
-bun run build
-# Push to a non-production branch for Vercel Preview, or:
-npx vercel
-```
-Verify on the Preview URL:
-1. `GET /api/health` (`version: "4.8.0"`, `autoPublishEnabled: false`, `billingEnabled: false`)
-2. `GET /api/ready` (`ready: true`, `X-Request-Id` header present)
-3. `GET /ads.txt` (`HTTP 200`, `text/plain`, `pub-3643806559525282`)
-4. `GET /sitemap.xml`, `GET /sitemap-news.xml`, `GET /sitemap-categories.xml`, `GET /rss.xml`
-5. Home page initial HTML contains `<meta name="google-site-verification" ... />`
-6. Routes `/media-kit`, `/intelligence`, `/original`, and Admin CMS → Commercial Hub load cleanly.
+---
 
-### Promote to Production
-Promote only after Preview smoke checks pass:
-```bash
-npx vercel --prod
-```
+## Remaining External Gates Before V5.0 GA
 
-### Rollback
-- In Vercel Dashboard → **Deployments**, click **Instant Rollback** on the previous verified production deployment (`V4.7.0` or prior stable build).
-- Because Firestore changes are strictly **additive** (`advertiserProfiles`, `commercialCampaigns`, `commercialInvoices`, `commercialInquiries`), rolling back the app bundle does **not** break existing V4.7.0 collections or user data.
-- Re-deploy previous `firestore.rules` only if strictly necessary from git history.
+1. **Vercel Production Environment & Verification:** Confirm env vars, Firebase Auth proxy (`/__/auth/*`), and custom domain (`vista24.asia`) in Vercel Preview → Production.
+2. **Distributed Persistence:** Provision Upstash Redis (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`) and server-side Firebase Admin credentials so API keys, rate limits, dedup, analytics, and financial records survive cold starts and multi-instance scaling.
+3. **Email Provider & Sender Verification:** Configure `RESEND_API_KEY` (or SMTP) and a verified `vista24.asia` sender domain before enabling newsletter sending.
+4. **Licensed Market Feeds:** Connect licensed APIs for gold, FX, coffee, energy, and VN-Index before populating `MARKET_INTELLIGENCE_CATALOG` values.
+5. **AdSense & Compliance Sign-off:** Verify real Slot IDs, Google-certified CMP where required, and legal pages on `vista24.asia`.
+6. **Owner Review of `firestore.rules`:** Review deployed rules before broad public traffic ramp-up.
+7. **Package Manager Note:** Repository uses `bun.lock` (no `package-lock.json`); CI should use `bun install --frozen-lockfile` rather than `npm ci`.

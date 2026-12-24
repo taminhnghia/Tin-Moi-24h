@@ -203,3 +203,154 @@ export function buildIntelligenceSnapshot(
     signals: signals.slice(0, 40),
   };
 }
+
+function foldVi(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const OPINION_MARKERS = ['nhan dinh', 'du bao', 'co the', 'ky vong', 'quan diem', 'binh luan', 'chuyen gia cho rang', 'theo uoc tinh'];
+
+export function semanticSearchArticles(articles: PublicFeedItemLite[], query: string, limit = 20) {
+  const cleanQ = foldVi(query);
+  const terms = cleanQ.split(' ').filter((t) => t.length >= 2).slice(0, 12);
+  if (terms.length === 0) {
+    return {
+      query: String(query || '').trim(),
+      totalMatches: 0,
+      results: [] as (IntelligenceSignal & { relevanceScore: number; matchedTerms: string[] })[],
+      disclaimer: 'Vui lòng nhập từ khóa tối thiểu 2 ký tự.',
+    };
+  }
+
+  const scored = articles
+    .slice(0, 300)
+    .map((a) => {
+      const titleFold = foldVi(a.titleVi);
+      const summaryFold = foldVi(a.summaryVi || '');
+      const matchedTerms: string[] = [];
+      let score = 0;
+
+      if (titleFold.includes(cleanQ)) score += 6;
+      else if (summaryFold.includes(cleanQ)) score += 3;
+
+      for (const term of terms) {
+        if (titleFold.includes(term)) {
+          score += 3;
+          matchedTerms.push(term);
+        } else if (summaryFold.includes(term)) {
+          score += 1;
+          matchedTerms.push(term);
+        }
+      }
+      return {
+        articleId: a.id,
+        title: a.titleVi,
+        sourceName: String(a.sourceName || 'Nguồn công khai').trim(),
+        sourceUrl: a.sourceUrl || '',
+        publishedAt: a.publishedAt || '',
+        sectors: classifyArticleSectors(a),
+        classification: 'verified_source_report' as const,
+        relevanceScore: score,
+        matchedTerms: Array.from(new Set(matchedTerms)),
+      };
+    })
+    .filter((r) => r.relevanceScore > 0)
+    .sort((a, b) => b.relevanceScore - a.relevanceScore || (b.publishedAt || '').localeCompare(a.publishedAt || ''));
+
+  return {
+    query: String(query || '').trim(),
+    totalMatches: scored.length,
+    results: scored.slice(0, Math.max(1, Math.min(50, limit))),
+    disclaimer:
+      'Kết quả xếp hạng từ tiêu đề và tóm tắt RSS công khai đã ghi nguồn. Không phải kết quả sinh tự động.',
+  };
+}
+
+export function compareAndVerifySources(articles: PublicFeedItemLite[], query: string) {
+  const search = semanticSearchArticles(articles, query, 24);
+  const sources = new Map<string, number>();
+  let opinionCueCount = 0;
+  let factualReportCount = 0;
+
+  const compared = search.results.map((item) => {
+    sources.set(item.sourceName, (sources.get(item.sourceName) || 0) + 1);
+    const titleFold = foldVi(item.title);
+    const hasOpinionCue = OPINION_MARKERS.some((m) => titleFold.includes(m));
+    if (hasOpinionCue) opinionCueCount += 1;
+    else factualReportCount += 1;
+
+    return {
+      ...item,
+      contentSignal: hasOpinionCue ? ('commentary_or_estimate' as const) : ('news_report' as const),
+    };
+  });
+
+  const uniqueSourceCount = sources.size;
+  const evidenceQuality =
+    uniqueSourceCount >= 4 ? 'high_diversity' : uniqueSourceCount >= 2 ? 'moderate_diversity' : 'single_or_no_source';
+
+  return {
+    query: search.query,
+    totalMatched: search.totalMatches,
+    uniqueSourceCount,
+    sourceBreakdown: Array.from(sources.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count),
+    evidenceQuality,
+    factVsOpinionSummary: {
+      newsReports: factualReportCount,
+      commentaryOrEstimates: opinionCueCount,
+    },
+    items: compared,
+    truthDisclaimer:
+      'Chỉ báo đa nguồn và phân loại nhận định/tin tức chỉ mang tính hỗ trợ minh bạch — KHÔNG phải phán quyết tuyệt đối về sự thật.',
+  };
+}
+
+export function buildRadarReport(
+  articles: PublicFeedItemLite[],
+  opts: { industryKeywords: string[]; industryLabel: string; period?: 'daily' | 'weekly' | 'monthly' },
+) {
+  const period = opts.period === 'weekly' || opts.period === 'monthly' ? opts.period : 'daily';
+  const windowHours = period === 'daily' ? 48 : period === 'weekly' ? 168 : 720;
+  const cutoffMs = Date.now() - windowHours * 60 * 60 * 1000;
+  const foldedKws = opts.industryKeywords.map(foldVi).filter(Boolean);
+
+  const matched = articles
+    .filter((a) => {
+      const t = Date.parse(a.publishedAt || '');
+      const withinWindow = Number.isNaN(t) || t >= cutoffMs;
+      if (!withinWindow) return false;
+      const hay = foldVi(`${a.titleVi} ${a.summaryVi || ''}`);
+      return foldedKws.some((kw) => hay.includes(kw));
+    })
+    .slice(0, 30)
+    .map((a) => ({
+      articleId: a.id,
+      title: a.titleVi,
+      sourceName: String(a.sourceName || 'Nguồn công khai').trim(),
+      sourceUrl: a.sourceUrl || '',
+      publishedAt: a.publishedAt || '',
+    }));
+
+  const uniqueSources = Array.from(new Set(matched.map((m) => m.sourceName)));
+  return {
+    generatedAt: new Date().toISOString(),
+    industry: opts.industryLabel,
+    period,
+    windowHours,
+    signalCount: matched.length,
+    sourceCount: uniqueSources.length,
+    sources: uniqueSources,
+    items: matched,
+    attributionNote: 'Báo cáo tổng hợp từ nguồn RSS công khai có dẫn link gốc. Không tự tạo dữ liệu hoặc nhận định giả.',
+  };
+}
+

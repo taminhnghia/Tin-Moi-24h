@@ -47,7 +47,7 @@ export function parseSeoLocation(
   articleId: string | null;
   category: CategoryId | null;
   searchQuery: string | null;
-  specialRoute: 'media_kit' | 'advertiser' | 'original' | 'intelligence' | null;
+  specialRoute: 'media_kit' | 'advertiser' | 'original' | 'intelligence' | 'developers' | null;
 } {
   const params = new URLSearchParams(search || '');
   let articleId: string | null = params.get('article');
@@ -58,11 +58,12 @@ export function parseSeoLocation(
   }
 
   const cleanPath = (pathname || '/').replace(/\/+$/, '') || '/';
-  let specialRoute: 'media_kit' | 'advertiser' | 'original' | 'intelligence' | null = null;
+  let specialRoute: 'media_kit' | 'advertiser' | 'original' | 'intelligence' | 'developers' | null = null;
   if (cleanPath === '/media-kit') specialRoute = 'media_kit';
   else if (cleanPath === '/advertiser') specialRoute = 'advertiser';
   else if (cleanPath === '/original') specialRoute = 'original';
   else if (cleanPath === '/intelligence') specialRoute = 'intelligence';
+  else if (cleanPath === '/developers') specialRoute = 'developers';
 
   if (!articleId && cleanPath.startsWith('/tin/')) {
     const rest = cleanPath.slice(5);
