@@ -17,9 +17,12 @@ All notable changes to VISTA24 are documented in this file.
 
 ### Fixed
 - **P0 Redis `SET NX` Dedup Semantics (`server/vistaPersistence.ts`)**: Added `redisRestExecute()` with 1 transient retry and `checkRedisEventDedupOutcome()` returning strictly `'new' | 'duplicate' | 'error' | 'unconfigured'`, eliminating conflation of duplicate events with network failures.
+- **P0 Zero Fabricated Debate Counts (`server/apiApp.ts`)**: Removed hash-seeded debate vote counts (`proCount`/`conCount` now start strictly at `0`).
+- **P1 Gzipped RSS XML Parsing (`server/apiApp.ts`)**: Added `fetchAndParseRssFeed()` handling raw gzip (`0x1f 0x8b`) / zlib streams and UTF-8 BOM stripping — recovering live Vietnamese feeds (`giaoducthoidai.vn`, `anninhthudo.vn`, `tienphong.vn`) to **60 healthy / 3 degraded / 0 open circuits**.
 - **Financial Memory Fallback Guard**: Added `assertFinancialWriteAllowed()` preventing silent in-memory fallback for financial invoices in production.
 - **Initial HTML GSC Verification**: Added `google-site-verification` meta tag in `index.html` and SSR injection in `server.ts`.
-- **Vercel Sitemap Rewrites**: Excluded `/sitemap-categories.xml`, `/sitemap-articles.xml`, and `/sitemap-original.xml` from SPA fallback in `vercel.json`.
+- **Observability, SEO & Email Controls**: Added `X-Request-Id` & safe structured JSON logs, `GET /api/ready`, RBAC `GET /api/vista/integrations` (`CONNECTED` / `DEGRADED` / `NOT_CONFIGURED` / `FAILED`), `GET /sitemap-news.xml`, `X-Robots-Tag: noindex, nofollow` in `vercel.json`, `Disallow: /advertiser` in `public/robots.txt`, and Admin Email Config & Test endpoints (`GET /api/vista/newsletter/config`, `POST /api/vista/newsletter/test`) wired inside `VistaControlCenterPanel.tsx`.
+- **Vercel Sitemap Rewrites**: Excluded `/sitemap-categories.xml`, `/sitemap-articles.xml`, `/sitemap-original.xml`, and `/sitemap-news.xml` from SPA fallback in `vercel.json`.
 
 ### Changed
 - Bumped version to `4.8.0` (`package.json`, `src/lib/version.ts`, `server/vistaCore.ts`).

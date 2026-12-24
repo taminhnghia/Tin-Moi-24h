@@ -13,6 +13,19 @@
         {
           "key": "Cross-Origin-Opener-Policy",
           "value": "same-origin-allow-popups"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        }
+      ]
+    },
+    {
+      "source": "/(admin|cms|advertiser|api)(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
         }
       ]
     }
@@ -47,6 +60,10 @@
       "destination": "/api?__route=/sitemap-original.xml"
     },
     {
+      "source": "/sitemap-news.xml",
+      "destination": "/api?__route=/sitemap-news.xml"
+    },
+    {
       "source": "/rss.xml",
       "destination": "/api?__route=/rss.xml"
     },
@@ -55,7 +72,7 @@
       "destination": "/api?__route=/:path*"
     },
     {
-      "source": "/((?!api/|__/|robots\\.txt|ads\\.txt|sitemap(?:-categories|-articles|-original)?\\.xml|rss\\.xml).*)",
+      "source": "/((?!api/|__/|robots\\.txt|ads\\.txt|sitemap(?:-categories|-articles|-original|-news)?\\.xml|rss\\.xml).*)",
       "destination": "/index.html"
     }
   ]

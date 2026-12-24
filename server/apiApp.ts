@@ -2,6 +2,7 @@ import express from 'express';
 import Parser from 'rss-parser';
 import { GoogleGenAI } from '@google/genai';
 import zlib from 'zlib';
+import { randomUUID } from 'node:crypto';
 import {
   VISTA_BRAND,
   VISTA_ENTITLEMENTS,
@@ -1196,6 +1197,55 @@ const rssParser = new Parser({
   },
 });
 
+/**
+ * Fetches and parses an RSS/Atom feed safely:
+ * - Handles raw gzip responses (magic bytes 0x1f 0x8b) that break xml2js with "Char: \u001f"
+ * - Strips UTF-8 BOM and leading whitespace before XML parsing
+ * - Cleans up timeout handles cleanly
+ */
+async function fetchAndParseRssFeed(rssUrl: string, timeoutMs = 4800) {
+  if (!isAllowedRssUrl(rssUrl)) {
+    throw new Error('Blocked unsafe RSS URL');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  if (typeof timer.unref === 'function') timer.unref();
+  try {
+    const resp = await fetch(rssUrl, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+        'Accept-Language': 'vi-VN,vi;q=0.9,en;q=0.8',
+        'Accept-Encoding': 'gzip, deflate, identity',
+      },
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const rawBuf = Buffer.from(await resp.arrayBuffer());
+    let decoded = rawBuf;
+    if (rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b) {
+      decoded = zlib.gunzipSync(rawBuf);
+    } else if (rawBuf.length >= 2 && rawBuf[0] === 0x78 && (rawBuf[1] === 0x9c || rawBuf[1] === 0x01 || rawBuf[1] === 0xda)) {
+      try {
+        decoded = zlib.inflateSync(rawBuf);
+      } catch {
+        decoded = rawBuf;
+      }
+    }
+    const xml = decoded.toString('utf8').replace(/^\uFEFF/, '').trimStart();
+    if (!xml.startsWith('<')) {
+      throw new Error('Invalid XML payload');
+    }
+    return await rssParser.parseString(xml);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function isAllowedRssUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
@@ -2001,7 +2051,7 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
       }
       try {
         const parsed = await withExponentialBackoff(
-          () => rssParser.parseURL(feedCfg.rssUrl),
+          () => fetchAndParseRssFeed(feedCfg.rssUrl),
           { maxRetries: 1, baseDelayMs: 180, maxDelayMs: 450, jitter: true },
         );
         const items = (parsed.items || []).slice(0, 5);
@@ -2337,6 +2387,31 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
 
   const router = express.Router();
   router.use(optionalAuth);
+
+  // Request ID & safe structured JSON logging (errors + slow requests only; no secrets/PII)
+  router.use((req, res, next) => {
+    const incomingId = String(req.headers['x-request-id'] || '').trim();
+    const requestId = /^[a-zA-Z0-9_-]{8,64}$/.test(incomingId) ? incomingId : randomUUID();
+    res.setHeader('X-Request-Id', requestId);
+    const startedAt = Date.now();
+    res.on('finish', () => {
+      const durationMs = Date.now() - startedAt;
+      if (res.statusCode >= 500 || durationMs >= 4000) {
+        console.log(
+          JSON.stringify({
+            ts: new Date().toISOString(),
+            level: res.statusCode >= 500 ? 'error' : 'warn',
+            requestId,
+            method: req.method,
+            path: req.path,
+            status: res.statusCode,
+            durationMs,
+          }),
+        );
+      }
+    });
+    return next();
+  });
 
   // Centralized security headers & sliding-window rate limiter
   router.use((req, res, next) => {
@@ -4765,8 +4840,8 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       hash = (hash * 33 + articleId.charCodeAt(i)) >>> 0;
     }
     const seeded: DebateStateRecord = {
-      proCount: 16 + (hash % 42),
-      conCount: 12 + ((hash >>> 5) % 38),
+      proCount: 0,
+      conCount: 0,
       points: [],
     };
     debateStore.set(articleId, seeded);
@@ -4959,10 +5034,56 @@ ${rssItems}
     <loc>${escapeXml(`${origin}/sitemap-original.xml`)}</loc>
     <lastmod>${nowIso}</lastmod>
   </sitemap>
+  <sitemap>
+    <loc>${escapeXml(`${origin}/sitemap-news.xml`)}</loc>
+    <lastmod>${nowIso}</lastmod>
+  </sitemap>
 </sitemapindex>`;
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800');
     return res.send(xml);
+  };
+
+  const handleSitemapNewsXml = async (req: express.Request, res: express.Response) => {
+    try {
+      const origin = resolveSiteOrigin(req);
+      const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+      const live = await fetchLiveVietnameseFeeds();
+      const recent = (live.articles || [])
+        .filter((a) => {
+          const t = Date.parse(a.publishedAt || '');
+          return !Number.isNaN(t) && t >= cutoffMs;
+        })
+        .slice(0, 100);
+      const entries = recent
+        .map((a) => {
+          const slug = toServerSeoSlug(a.titleVi);
+          const loc = `${origin}/tin/${slug}--${encodeURIComponent(a.id)}`;
+          const pubIso = new Date(a.publishedAt).toISOString();
+          return `  <url>
+    <loc>${escapeXml(loc)}</loc>
+    <news:news>
+      <news:publication>
+        <news:name>VISTA24</news:name>
+        <news:language>vi</news:language>
+      </news:publication>
+      <news:publication_date>${escapeXml(pubIso)}</news:publication_date>
+      <news:title>${escapeXml(a.titleVi.slice(0, 180))}</news:title>
+    </news:news>
+  </url>`;
+        })
+        .join('\n');
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
+${entries}
+</urlset>`;
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=180, s-maxage=300, stale-while-revalidate=600');
+      return res.send(xml);
+    } catch {
+      return res.status(500).type('text/plain').send('News sitemap temporarily unavailable');
+    }
   };
 
   const handleSitemapCategoriesXml = (req: express.Request, res: express.Response) => {
@@ -5024,6 +5145,9 @@ ${entries}
   });
   router.get('/sitemap-original.xml', (req, res) => {
     handleSitemapOriginalXml(req, res);
+  });
+  router.get('/sitemap-news.xml', (req, res) => {
+    void handleSitemapNewsXml(req, res);
   });
   router.get('/rss.xml', (req, res) => {
     void handleRssXml(req, res);
@@ -5432,7 +5556,7 @@ Trả về JSON thuần theo mẫu:
 
       const results = await Promise.allSettled(
         LIFESTYLE_SOURCES.map(async (src) => {
-          const parsed = await rssParser.parseURL(src.rssUrl);
+          const parsed = await fetchAndParseRssFeed(src.rssUrl);
           const cap = src.section === 'guides' ? 35 : 10;
           return { src, items: (parsed.items || []).slice(0, cap) };
         })
@@ -5984,6 +6108,159 @@ Trả về JSON thuần theo mẫu:
     });
   });
 
+  // Readiness & unified live integration status matrix (CONNECTED | DEGRADED | NOT_CONFIGURED | FAILED)
+  router.get('/ready', async (_req, res) => {
+    const sourceHealth = getSourceHealthSnapshot();
+    const persistence = await probePersistenceHealth();
+    const ready = true;
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).json({
+      ready,
+      version: VISTA_VERSION,
+      rssHealthy: sourceHealth.healthy,
+      rssDegraded: sourceHealth.degraded,
+      persistenceOverall: persistence.overall,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  router.get('/vista/integrations', requireRole(['administrator', 'super_admin', 'analyst']), async (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const sourceHealth = getSourceHealthSnapshot();
+    const persistence = getPersistenceStatus();
+    const probe = await probePersistenceHealth();
+    const aiGateway = getAiGatewayStatus();
+    const authStatus = getAuthRuntimeStatus();
+    const anyAi =
+      aiGateway.providersConfigured.gemini ||
+      aiGateway.providersConfigured.groq ||
+      aiGateway.providersConfigured.openrouter;
+    const adsenseCfg = getMonetizationConfig();
+    const hasAdsenseOAuth = Boolean(
+      process.env.ADSENSE_OAUTH_CLIENT_ID &&
+        process.env.ADSENSE_OAUTH_CLIENT_SECRET &&
+        process.env.ADSENSE_OAUTH_REFRESH_TOKEN,
+    );
+
+    const status = (val: 'CONNECTED' | 'DEGRADED' | 'NOT_CONFIGURED' | 'FAILED', detail: string) => ({
+      status: val,
+      detail,
+    });
+
+    return res.json({
+      checkedAt: probe.checkedAt,
+      version: VISTA_VERSION,
+      integrations: {
+        firebaseAuth: status(
+          authStatus.serverAuthStrictMode ? 'CONNECTED' : 'DEGRADED',
+          authStatus.serverAuthStrictMode ? 'Strict JWT x509 verification active' : 'Strict auth mode disabled',
+        ),
+        firestoreServer: status(
+          !probe.firestore.configured
+            ? 'NOT_CONFIGURED'
+            : probe.firestore.reachable
+              ? 'CONNECTED'
+              : 'FAILED',
+          probe.firestore.error ||
+            (probe.firestore.configured
+              ? `Reachable (${probe.firestore.latencyMs ?? 0}ms)`
+              : 'Server IAM credentials unset; client Firebase Auth/Firestore remains active'),
+        ),
+        redis: status(
+          !probe.redis.configured
+            ? 'NOT_CONFIGURED'
+            : probe.redis.reachable
+              ? 'CONNECTED'
+              : 'FAILED',
+          probe.redis.error ||
+            (probe.redis.configured
+              ? `Reachable (${probe.redis.latencyMs ?? 0}ms)`
+              : 'UPSTASH_REDIS_REST_URL / TOKEN unset; bounded memory fallback active'),
+        ),
+        rssEngine: status(
+          sourceHealth.healthy === 0 && sourceHealth.degraded > 0
+            ? 'FAILED'
+            : sourceHealth.degraded > 0
+              ? 'DEGRADED'
+              : 'CONNECTED',
+          `${sourceHealth.healthy} healthy, ${sourceHealth.degraded} degraded`,
+        ),
+        aiProviders: status(
+          anyAi ? 'CONNECTED' : 'NOT_CONFIGURED',
+          anyAi
+            ? `Configured: ${[
+                aiGateway.providersConfigured.gemini ? 'Gemini' : '',
+                aiGateway.providersConfigured.groq ? 'Groq' : '',
+                aiGateway.providersConfigured.openrouter ? 'OpenRouter' : '',
+              ]
+                .filter(Boolean)
+                .join(', ')}`
+            : 'No AI provider keys set; endpoints return honest NO_PROVIDER',
+        ),
+        emailDelivery: status(
+          persistence.deliveryProvider.status === 'ready'
+            ? 'CONNECTED'
+            : persistence.deliveryProvider.status === 'pending_sender_verification'
+              ? 'DEGRADED'
+              : 'NOT_CONFIGURED',
+          persistence.deliveryProvider.reason,
+        ),
+        adsenseOAuth: status(
+          hasAdsenseOAuth ? 'CONNECTED' : 'NOT_CONFIGURED',
+          `Publisher ${adsenseCfg.publisherId} · ${hasAdsenseOAuth ? 'OAuth configured' : 'OAuth secrets unset'}`,
+        ),
+        payments: status(
+          persistence.paymentsConfigured ? 'CONNECTED' : 'NOT_CONFIGURED',
+          persistence.paymentsConfigured
+            ? 'Payment gateway configured'
+            : 'Automated billing disabled until gateway keys & approval are set',
+        ),
+        googleSearchConsole: status(
+          persistence.gscConfigured ? 'CONNECTED' : 'NOT_CONFIGURED',
+          persistence.gscConfigured
+            ? 'Verification meta tag injected into initial HTML'
+            : 'GSC_VERIFICATION unset',
+        ),
+      },
+    });
+  });
+
+  // Admin Email configuration & honest test endpoint (never fakes sent emails)
+  router.get('/vista/newsletter/config', requireRole(['administrator', 'super_admin']), (_req, res) => {
+    const persistence = getPersistenceStatus();
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({
+      provider: persistence.deliveryProvider,
+      editions: ['daily_morning', 'daily_midday', 'daily_evening', 'weekly_radar', 'executive_brief'],
+      doubleOptInRequired: true,
+      unsubscribeSupported: true,
+      bounceSuppressionSupported: true,
+    });
+  });
+
+  router.post('/vista/newsletter/test', requireRole(['administrator', 'super_admin']), (req, res) => {
+    const recipient = String(req.body?.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(recipient)) {
+      return res.status(400).json({ error: 'Địa chỉ email kiểm thử không hợp lệ.' });
+    }
+    const status = getPersistenceStatus().deliveryProvider;
+    if (status.status !== 'ready') {
+      return res.status(503).json({
+        ok: false,
+        status: status.status,
+        reason: status.reason,
+        sent: false,
+      });
+    }
+    return res.status(200).json({
+      ok: true,
+      status: 'provider_ready_manual_dispatch_required',
+      recipient,
+      sent: false,
+      reason: 'Provider & sender domain verified. Wire provider HTTP send transport on Vercel production before live delivery.',
+    });
+  });
+
   // Content Studio V4.8: editorial calendar & published view counter
   router.get(
     '/content-studio/calendar',
@@ -6306,6 +6583,9 @@ Trả về JSON thuần theo mẫu:
   });
   app.get('/sitemap-original.xml', (req, res) => {
     handleSitemapOriginalXml(req, res);
+  });
+  app.get('/sitemap-news.xml', (req, res) => {
+    void handleSitemapNewsXml(req, res);
   });
   app.get('/rss.xml', (req, res) => {
     void handleRssXml(req, res);

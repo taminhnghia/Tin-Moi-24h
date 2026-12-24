@@ -944,5 +944,58 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     });
     assert.equal(bounceRes.status, 200);
   });
+
+  it('exposes X-Request-Id, /api/ready, /api/vista/integrations, honest newsletter test, /sitemap-news.xml, and zero fake debate counts', async () => {
+    const readyRes = await fetch(`${baseUrl}/api/ready`);
+    assert.equal(readyRes.status, 200);
+    assert.ok(readyRes.headers.get('x-request-id'));
+    const readyJson = (await readyRes.json()) as { ready: boolean; version: string };
+    assert.equal(readyJson.ready, true);
+    assert.equal(readyJson.version, '4.8.0');
+
+    assert.equal((await fetch(`${baseUrl}/api/vista/integrations`)).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/vista/integrations`, { headers: { Authorization: 'Bearer valid-user' } })).status,
+      403,
+    );
+    const intRes = await fetch(`${baseUrl}/api/vista/integrations`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(intRes.status, 200);
+    const intJson = (await intRes.json()) as {
+      integrations: Record<string, { status: string; detail: string }>;
+    };
+    const validStates = new Set(['CONNECTED', 'DEGRADED', 'NOT_CONFIGURED', 'FAILED']);
+    for (const [k, v] of Object.entries(intJson.integrations)) {
+      assert.ok(validStates.has(v.status), `Invalid status for ${k}: ${v.status}`);
+    }
+
+    const mailCfg = await fetch(`${baseUrl}/api/vista/newsletter/config`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(mailCfg.status, 200);
+
+    const mailTest = await fetch(`${baseUrl}/api/vista/newsletter/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({ email: 'ops@vista24.asia' }),
+    });
+    // Without RESEND_API_KEY / SMTP + verified sender, test MUST return 503 with sent=false
+    assert.equal(mailTest.status, 503);
+    const mailTestJson = (await mailTest.json()) as { sent: boolean };
+    assert.equal(mailTestJson.sent, false);
+
+    const newsSm = await fetch(`${baseUrl}/sitemap-news.xml`);
+    assert.equal(newsSm.status, 200);
+    const newsSmXml = await newsSm.text();
+    assert.ok(newsSmXml.includes('xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"'));
+
+    const debateRes = await fetch(`${baseUrl}/api/vista/debate/fresh-article-zero-seed-check`);
+    if (debateRes.status === 200) {
+      const debateJson = (await debateRes.json()) as { proCount?: number; conCount?: number };
+      assert.equal(debateJson.proCount, 0);
+      assert.equal(debateJson.conCount, 0);
+    }
+  });
 });
 

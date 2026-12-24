@@ -1,16 +1,16 @@
-# VISTA24 — V5.0 Public Beta Roadmap
+# VISTA24 V5 Roadmap
 
-## Why V4.5.0 Instead of V5.0.0-beta Today
-V5.0 Public Beta requires **executed** end-to-end browser verification and durable production operational controls. Inside this build container, Playwright/Chromium is not installed and persistent Redis/Firestore server-side cache adapters are not yet configured. Following strict honesty standards, this release ships as **`4.5.0`** rather than claiming `5.0.0-beta`.
+**Current Verified Baseline**: `4.8.0` (2026-12-24)  
+**Next Milestone**: `4.9.0` (Live Commercial Activation on Vercel) → `5.0.0` (AI Intelligence & Media Platform)
 
-## Acceptance Gates for `5.0.0-beta`
-1. **Executed Playwright E2E Suite** — Run `.github/workflows/ci.yml` `e2e` job on GitHub Actions with Chromium installed covering public reading, VI/EN switching, My Day 2.0, Event Graph 2.0, Business Radar 2.0, and ArticleReader AI error states.
-2. **Durable Server-Side State** — Enable `FirestoreCacheAdapter` or `RedisCacheAdapter` (`REDIS_URL`) for cross-instance RSS snapshots, circuit breakers, AI quota counters (`quotaScope: 'global'`), corrections intake, and audit logs.
-3. **IAM & Token Revocation** — Optional Firebase Admin SDK service account for server-side token revocation checks and automated Auth account deletion.
-4. **External Verification** — Run real Lighthouse / Core Web Vitals checks against deployed `https://vista24.asia/` and confirm `public/ads.txt` if enabling Google AdSense.
-5. **Legal & Compliance Review** — Complete publisher attribution review, privacy policy localization audit, and keep commercial billing/auto-publish disabled until sign-off.
+## V4.9 — Live Production Activation Gates
+1. **Cross-Instance Persistence**: Provision Upstash Redis REST (`UPSTASH_REDIS_REST_*`) and optional IAM Firestore credentials on Vercel.
+2. **Email Delivery**: Configure Resend/SMTP + SPF/DKIM DNS verification (`NEWSLETTER_SENDER_VERIFIED=true`) and verify live double opt-in & bounce handling.
+3. **AdSense & CMP**: Verify `ads.txt`, Search Console sitemaps, Funding Choices TCF v2.2 consent withdrawal, real Slot IDs, and read-only OAuth earnings on `https://vista24.asia/`.
+4. **Core Web Vitals**: Measure real CrUX field `LCP`/`CLS`/`INP` and split `firebase-vendor` (`1.7M` raw) further if needed.
 
-## Non-Goals Before Beta Approval
-- Enabling automated unattended publishing (`VISTA_ENABLE_AUTO_PUBLISH` stays `false`).
-- Enabling live payments (`VISTA_ENABLE_BILLING` stays `false`).
-- Bypassing publisher paywalls.
+## V5.0 — Intelligence & Commercial Scale
+- **Paid Subscriptions & Checkout**: Enable Stripe/VNPay/MoMo only after legal, tax, e-invoicing, and webhook signature verification.
+- **Multi-Model AI Intelligence**: Cost-budgeted Gemini/Groq/OpenRouter routing with citation verification, sector briefings, and executive digests.
+- **Advertiser Self-Service Analytics**: Durable campaign pacing, viewability reports, automated invoice PDFs, and verified agency commissions.
+- **Continuous CI/CD**: Automated GitHub Actions running `bun install --frozen-lockfile`, `tsc`, `eslint firestore.rules`, unit/integration/E2E tests, and Vercel Preview promotion gates.

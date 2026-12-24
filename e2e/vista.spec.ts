@@ -32,6 +32,14 @@ test.describe('VISTA24 V4.8 Smoke E2E', () => {
 
     const rss = await request.get('/rss.xml');
     expect(rss.status()).toBe(200);
+
+    const newsSm = await request.get('/sitemap-news.xml');
+    expect(newsSm.status()).toBe(200);
+    expect(await newsSm.text()).toContain('sitemap-news/0.9');
+
+    const ready = await request.get('/api/ready');
+    expect(ready.status()).toBe(200);
+    expect(ready.headers()['x-request-id']).toBeTruthy();
   });
 
   test('renders V4.8 public routes (/media-kit, /intelligence, /original) cleanly', async ({ page }) => {

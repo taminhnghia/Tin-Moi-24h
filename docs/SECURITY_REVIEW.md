@@ -1,16 +1,22 @@
-# VISTA24 V4.0 — Security Review
+# VISTA24 Security Review Summary (V4.8 / V4.9)
 
-## Controls Implemented
-- **Server Auth & RBAC (`server/vistaAuth.ts`):** Verifies RS256 Firebase ID tokens against Google's public x509 certs (`iss`, `aud`, `exp`, `iat`, `auth_time`, `sub`). Enforces 8 roles (`guest`, `user`, `workspace_member`, `contributor`, `workspace_admin`, `editor`, `administrator`, `super_admin`). Protected endpoints fail closed (`401`/`403`/`503`).
-- **CORS Allowlist:** Explicit allowlist (`https://vista24.asia`, `https://www.vista24.asia`, configured `VISTA_ALLOWED_ORIGINS`, local dev/preview hosts). Untrusted origins receive HTTP `403`.
-- **Trusted Proxy & Request Size Limits:** `app.set('trust proxy', 1)` and `express.json({ limit: '1mb' })`.
-- **SSRF Defense:** Both allowlist hostname validation AND DNS resolution validation (`assertSafeResolvedHost`) blocking loopback, RFC1918, CGNAT, link-local/cloud metadata, multicast, and IPv6 unique-local addresses across initial requests and redirect hops.
-- **Image Proxy Hardening:** Strict CDN suffix allowlist, SVG blocked (`415`), 6MB cap, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`.
-- **Prompt-Injection Defense:** External article content wrapped inside untrusted boundary markers via `wrapUntrustedContent`.
-- **Secret Redaction & Audit Log:** `redactSecrets()` scrubs API keys, bearer tokens, JWTs, and password fields from error responses and server audit logs.
-- **CSV Export Safety:** `escapeCsvCell()` neutralizes spreadsheet formula injection (`=`, `+`, `-`, `@`).
+**Date**: 2026-12-24  
+**Version**: `4.8.0`
 
-## Known Limitations (Honest Disclosure)
-- Token revocation checking (`checkRevoked: true`) requires IAM-backed Firebase Admin Auth and is currently inactive (`revocationCheckActive: false`).
-- Rate limits, server audit logs, and AI Gateway quotas are per-instance in-memory stores.
-- Multi-tenant organization workspace sharing remains disabled until server-side tenant authorization is backed by persistent storage.
+## Verified Protections
+1. **Authentication & Role Checks**: All Admin, CMS, Commercial Hub, Content Studio, Email Config, and Integration Status routes enforce server-side Firebase JWT verification and role checks (`401` unauthenticated, `403` insufficient role).
+2. **Tenant Isolation**: `/api/advertiser/*` routes scope reads and mutations strictly by `ownerUid`, blocking cross-account access (`403`). Matching ownership rules are deployed in `firestore.rules`.
+3. **Firestore Security Rules**: Default-deny fallback with strict field allowlists, ID format checks, ownership immutability, and server timestamp requirements. Linted cleanly (`npx eslint firestore.rules`, exit `0`) and deployed to database `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f`. *Owners should review rules in the Firebase Console before broad public launch.*
+4. **Outbound Request & Input Guards**: RSS fetching, image proxying, and advertiser URLs validate `http:`/`https:` schemes and block loopback/private/metadata hosts. CSV exports neutralize spreadsheet formula prefixes. User-supplied text is rendered safely via React text bindings.
+5. **Credential Boundaries**: Private secrets (AI keys, AdSense OAuth, Redis token, email keys, payment keys) stay strictly server-side (`process.env`). Error responses redact sensitive tokens. Structured logs omit request bodies, tokens, and personal emails.
+6. **Abuse Prevention & Auditability**: Per-route rate limiting (`X-RateLimit-*` headers), `X-Request-Id` tracing, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Robots-Tag: noindex` on private/admin paths, and server audit log records on administrative actions.
+7. **Financial Safety**: Silent in-memory fallback for financial invoice writes is blocked in production (`HTTP 503`) unless explicitly saved as a `draft_pending_sync`. Automated billing and auto-publish stay disabled.
+
+## Dependency Audit (`bun audit`)
+- Result: **3 moderate transitive advisories** in `glob@11.1.0` and `minimatch` inside `vite-plugin-pwa` (`workbox-build`) and `eslint` dev/build packages.
+- Impact: Build/lint toolchain only; not exposed to untrusted runtime requests.
+- Follow-up: Monitor upstream `vite-plugin-pwa` and `eslint` releases and upgrade when patched versions drop.
+
+## Honest Residual Risks
+- In-memory rate limits, audit logs, and non-financial analytics counters reset on serverless cold starts until `UPSTASH_REDIS_REST_*` or server IAM Firestore credentials are configured on Vercel.
+- Email dispatch remains disabled until sender domain SPF/DKIM verification completes.

@@ -3,9 +3,11 @@ Allow: /
 Disallow: /api/
 Disallow: /admin
 Disallow: /cms
+Disallow: /advertiser
 Allow: /api/sitemap.xml
 Allow: /api/rss.xml
 Allow: /sitemap.xml
+Allow: /sitemap-news.xml
 Allow: /rss.xml
 Allow: /ads.txt
 
@@ -18,3 +20,4 @@ User-agent: Mediapartners-Google
 Allow: /
 
 Sitemap: https://vista24.asia/sitemap.xml
+Sitemap: https://vista24.asia/sitemap-news.xml

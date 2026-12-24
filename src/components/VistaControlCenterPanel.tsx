@@ -9,6 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Lang } from '../types';
+import { auth } from '../lib/firebase';
 import { loadAuditLogs, type AuditLogEntry } from '../lib/vistaPlatform';
 
 interface VistaStatusResponse {
@@ -101,6 +102,15 @@ export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
   const [sources, setSources] = useState<SourceRegistryResponse | null>(null);
   const [corrections, setCorrections] = useState<{ id: string; type: string; status: string; summary: string; createdAt: string }[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => loadAuditLogs());
+  const [liveIntegrations, setLiveIntegrations] = useState<
+    Record<string, { status: 'CONNECTED' | 'DEGRADED' | 'NOT_CONFIGURED' | 'FAILED'; detail: string }>
+  >({});
+  const [emailConfig, setEmailConfig] = useState<{
+    provider: { status: string; provider: string; senderDomainVerified: boolean; fromAddress: string | null; reason: string };
+    editions: string[];
+  } | null>(null);
+  const [testEmail, setTestEmail] = useState('');
+  const [testEmailResult, setTestEmailResult] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
 
@@ -108,10 +118,19 @@ export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
     setLoading(true);
     setErr('');
     try {
-      const [stRes, srcRes, corrRes] = await Promise.all([
+      let headers: Record<string, string> = {};
+      try {
+        const tok = await auth.currentUser?.getIdToken();
+        if (tok) headers = { Authorization: `Bearer ${tok}` };
+      } catch {
+        headers = {};
+      }
+      const [stRes, srcRes, corrRes, intRes, mailRes] = await Promise.all([
         fetch('/api/vista/status'),
         fetch('/api/vista/sources'),
         fetch('/api/vista/corrections'),
+        headers.Authorization ? fetch('/api/vista/integrations', { headers }) : Promise.resolve(null),
+        headers.Authorization ? fetch('/api/vista/newsletter/config', { headers }) : Promise.resolve(null),
       ]);
       if (!stRes.ok || !srcRes.ok) throw new Error('Failed to load platform status');
       setStatus((await stRes.json()) as VistaStatusResponse);
@@ -120,11 +139,40 @@ export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
         const corrJson = (await corrRes.json()) as { records?: typeof corrections };
         setCorrections(Array.isArray(corrJson.records) ? corrJson.records : []);
       }
+      if (intRes && intRes.ok) {
+        const intJson = (await intRes.json()) as { integrations?: typeof liveIntegrations };
+        if (intJson.integrations) setLiveIntegrations(intJson.integrations);
+      }
+      if (mailRes && mailRes.ok) {
+        setEmailConfig((await mailRes.json()) as typeof emailConfig);
+      }
       setAuditLogs(loadAuditLogs());
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Unable to reach /api/vista/status');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleTestEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTestEmailResult(null);
+    try {
+      const tok = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/vista/newsletter/test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        },
+        body: JSON.stringify({ email: testEmail }),
+      });
+      const json = (await res.json()) as { status?: string; reason?: string; error?: string; sent?: boolean };
+      setTestEmailResult(
+        json.error || `[${json.status || res.status}] sent=${Boolean(json.sent)} — ${json.reason || ''}`,
+      );
+    } catch {
+      setTestEmailResult(lang === 'vi' ? 'Không thể kết nối API kiểm thử email.' : 'Failed to reach email test API.');
     }
   };
 
@@ -410,6 +458,76 @@ export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
               );
             })}
           </div>
+        </div>
+      )}
+
+      {/* Live Operations Integration Matrix (V4.8/V4.9) */}
+      {Object.keys(liveIntegrations).length > 0 && (
+        <div className="border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] overflow-hidden">
+          <div className="px-4 py-3 border-b border-stone-200 dark:border-stone-800 text-xs font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300">
+            {lang === 'vi'
+              ? 'Ma trận kết nối thực tế (CONNECTED / DEGRADED / NOT_CONFIGURED / FAILED)'
+              : 'Live Integration Status Matrix'}
+          </div>
+          <div className="divide-y divide-stone-100 dark:divide-stone-800 text-xs">
+            {Object.entries(liveIntegrations).map(([key, info]) => {
+              const tone =
+                info.status === 'CONNECTED'
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : info.status === 'FAILED'
+                    ? 'text-red-700 dark:text-red-400'
+                    : info.status === 'DEGRADED'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-stone-500 dark:text-stone-400';
+              return (
+                <div key={key} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono font-semibold text-stone-800 dark:text-stone-200 mr-2">{key}</span>
+                    <span className="text-stone-500 dark:text-stone-400">{info.detail}</span>
+                  </div>
+                  <span className={`font-mono text-[10px] font-bold tracking-wider ${tone}`}>
+                    {info.status}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Admin Email Configuration & Test Panel */}
+      {emailConfig && (
+        <div className="border border-stone-200 dark:border-stone-800 rounded-lg bg-white dark:bg-[#191614] p-4 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300">
+              {lang === 'vi' ? 'Cấu hình Email & Kiểm thử Bản tin' : 'Email Provider & Newsletter Test Panel'}
+            </span>
+            <span className="font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+              {emailConfig.provider.status} ({emailConfig.provider.provider})
+            </span>
+          </div>
+          <p className="text-stone-500 dark:text-stone-400">{emailConfig.provider.reason}</p>
+          <form onSubmit={(e) => void handleTestEmail(e)} className="flex flex-wrap items-center gap-2">
+            <input
+              type="email"
+              required
+              value={testEmail}
+              onChange={(e) => setTestEmail(e.target.value)}
+              placeholder={lang === 'vi' ? 'admin@vista24.asia' : 'test@example.com'}
+              className="px-3 py-1.5 rounded border border-stone-300 dark:border-stone-700 bg-transparent w-64"
+            />
+            <button
+              type="submit"
+              className="px-3 py-1.5 rounded bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 font-medium"
+            >
+              {lang === 'vi' ? 'Kiểm tra cấu hình gửi' : 'Test Delivery Status'}
+            </button>
+          </form>
+          {testEmailResult && (
+            <div className="p-2.5 rounded border border-stone-200 dark:border-stone-700 font-mono text-[11px] text-stone-700 dark:text-stone-300">
+              {testEmailResult}
+            </div>
+          )}
         </div>
       )}
 
