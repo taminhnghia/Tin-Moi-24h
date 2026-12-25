@@ -1,0 +1,560 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  Bot,
+  Briefcase,
+  CheckCircle2,
+  Cpu,
+  Download,
+  DollarSign,
+  Globe,
+  Play,
+  Plug,
+  RefreshCw,
+  Share2,
+  Shield,
+  Users,
+  Workflow,
+  ClipboardList,
+} from 'lucide-react';
+import type { Lang } from '../types';
+import { auth } from '../lib/firebase';
+
+type OpsSection =
+  | 'executive'
+  | 'automation'
+  | 'newsroom'
+  | 'sources'
+  | 'social'
+  | 'audience'
+  | 'crm'
+  | 'agents'
+  | 'finance'
+  | 'integrations'
+  | 'cost'
+  | 'security';
+
+interface VistaOperationsSuiteProps {
+  lang: Lang;
+}
+
+export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang }) => {
+  const isVi = lang === 'vi';
+  const [section, setSection] = useState<OpsSection>('executive');
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<Record<string, any>>({});
+
+  // Quick form states
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [newSocialCaption, setNewSocialCaption] = useState('');
+  const [newSocialChannel, setNewSocialChannel] = useState('facebook');
+  const [newCrmCompany, setNewCrmCompany] = useState('');
+  const [newCrmEmail, setNewCrmEmail] = useState('');
+  const [newFinDesc, setNewFinDesc] = useState('');
+  const [newFinAmount, setNewFinAmount] = useState('');
+  const [newFinType, setNewFinType] = useState<'revenue' | 'expense'>('expense');
+  const [newFinCertainty, setNewFinCertainty] = useState<'actual' | 'forecast' | 'estimated'>('forecast');
+
+  const endpointMap: Record<OpsSection, string> = {
+    executive: '/api/ops/executive',
+    automation: '/api/ops/automation',
+    newsroom: '/api/ops/newsroom',
+    sources: '/api/ops/sources',
+    social: '/api/ops/social',
+    audience: '/api/ops/audience',
+    crm: '/api/ops/crm',
+    agents: '/api/ops/agents',
+    finance: '/api/ops/finance',
+    integrations: '/api/ops/integrations',
+    cost: '/api/ops/cost-control',
+    security: '/api/ops/security',
+  };
+
+  const authedFetch = async (url: string, init?: RequestInit) => {
+    const token = await auth.currentUser?.getIdToken();
+    return fetch(url, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(init?.headers || {}),
+      },
+    });
+  };
+
+  const loadSection = async (sec: OpsSection) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await authedFetch(endpointMap[sec]);
+      const json = await res.json();
+      if (!res.ok) setError(json.error || `HTTP ${res.status}`);
+      else setData((prev) => ({ ...prev, [sec]: json }));
+    } catch {
+      setError(isVi ? 'Không thể kết nối API vận hành.' : 'Unable to reach operations API.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadSection(section);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section]);
+
+  const flash = (msg: string) => {
+    setMessage(msg);
+    setTimeout(() => setMessage(null), 4000);
+  };
+
+  const runWorkflow = async (id: string, humanApproved = false) => {
+    const res = await authedFetch(`/api/ops/automation/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      body: JSON.stringify({ humanApproved }),
+    });
+    const json = await res.json();
+    if (!res.ok) setError(json.log?.summary || json.error || 'Workflow stopped');
+    else flash(json.log?.summary || 'Done');
+    void loadSection('automation');
+  };
+
+  const toggleWorkflow = async (id: string, enabled: boolean) => {
+    await authedFetch(`/api/ops/automation/${encodeURIComponent(id)}/toggle`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    });
+    void loadSection('automation');
+  };
+
+  const addAssignment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await authedFetch('/api/ops/newsroom', {
+      method: 'POST',
+      body: JSON.stringify({ title: newTaskTitle }),
+    });
+    const json = await res.json();
+    if (!res.ok) setError(json.error);
+    else {
+      setNewTaskTitle('');
+      flash(isVi ? 'Đã tạo nhiệm vụ biên tập.' : 'Assignment created.');
+      void loadSection('newsroom');
+    }
+  };
+
+  const addSocialDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await authedFetch('/api/ops/social', {
+      method: 'POST',
+      body: JSON.stringify({ channel: newSocialChannel, articleTitle: 'VISTA24 Update', caption: newSocialCaption }),
+    });
+    const json = await res.json();
+    if (!res.ok) setError(json.error);
+    else {
+      setNewSocialCaption('');
+      flash(isVi ? 'Đã lưu bản nháp MXH (chờ duyệt).' : 'Social draft saved (awaiting approval).');
+      void loadSection('social');
+    }
+  };
+
+  const addCrmLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await authedFetch('/api/ops/crm', {
+      method: 'POST',
+      body: JSON.stringify({ companyName: newCrmCompany, email: newCrmEmail, kind: 'lead' }),
+    });
+    const json = await res.json();
+    if (!res.ok) setError(json.error);
+    else {
+      setNewCrmCompany('');
+      setNewCrmEmail('');
+      flash(isVi ? 'Đã thêm lead CRM.' : 'CRM lead added.');
+      void loadSection('crm');
+    }
+  };
+
+  const addFinanceItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await authedFetch('/api/ops/finance/entries', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: newFinType,
+        category: newFinType === 'expense' ? 'operations' : 'direct_ads',
+        certainty: newFinCertainty,
+        amountVnd: Number(newFinAmount),
+        description: newFinDesc,
+        allowDegradedDraft: true,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok) setError(json.error);
+    else {
+      setNewFinDesc('');
+      setNewFinAmount('');
+      flash(isVi ? 'Đã ghi nhận mục tài chính.' : 'Ledger entry recorded.');
+      void loadSection('finance');
+    }
+  };
+
+  const runAgent = async (id: string, humanApproved = false) => {
+    const res = await authedFetch(`/api/ops/agents/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      body: JSON.stringify({ humanApproved }),
+    });
+    const json = await res.json();
+    if (!res.ok) setError(json.error || 'Agent blocked');
+    else flash(json.log?.detail || 'Completed');
+    void loadSection('agents');
+  };
+
+  const downloadBackup = async () => {
+    const res = await authedFetch('/api/ops/export');
+    if (!res.ok) {
+      setError(`Export failed (HTTP ${res.status})`);
+      return;
+    }
+    const blob = new Blob([JSON.stringify(await res.json(), null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'vista24-ops-backup.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    flash(isVi ? 'Đã tải bản sao lưu cấu hình.' : 'Config backup downloaded.');
+  };
+
+  const navItems: { id: OpsSection; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'executive', label: isVi ? 'Executive' : 'Executive', Icon: Activity },
+    { id: 'automation', label: isVi ? 'Automation' : 'Automation', Icon: Workflow },
+    { id: 'newsroom', label: 'Newsroom 360', Icon: ClipboardList },
+    { id: 'sources', label: isVi ? 'Nguồn tin' : 'Sources', Icon: Globe },
+    { id: 'social', label: 'Social / SOCIVI', Icon: Share2 },
+    { id: 'audience', label: 'Audience 360', Icon: Users },
+    { id: 'crm', label: 'CRM', Icon: Briefcase },
+    { id: 'agents', label: 'AI Agents (9)', Icon: Bot },
+    { id: 'finance', label: isVi ? 'Tài chính' : 'Finance', Icon: DollarSign },
+    { id: 'integrations', label: isVi ? 'Tích hợp (14)' : 'Integrations', Icon: Plug },
+    { id: 'cost', label: isVi ? 'Chi phí' : 'Cost Control', Icon: Cpu },
+    { id: 'security', label: isVi ? 'Bảo mật & DR' : 'Security & DR', Icon: Shield },
+  ];
+
+  const cur = data[section];
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#B91C1C]">
+            VISTA24 V5.3 – V5.5
+          </p>
+          <h2 className="font-serif text-xl font-bold">
+            {isVi ? 'Trung tâm Tự động hóa & Vận hành Hợp nhất' : 'Unified Automation & Operations Suite'}
+          </h2>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadSection(section)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-lg"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            {isVi ? 'Làm mới' : 'Refresh'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void downloadBackup()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-stone-300 dark:border-stone-700 rounded-lg"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {isVi ? 'Sao lưu JSON' : 'Export Backup'}
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {navItems.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setSection(id)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+              section === id
+                ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 border-stone-900'
+                : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+            }`}
+          >
+            <Icon className="w-3.5 h-3.5" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {message && (
+        <div className="p-3 rounded-lg border border-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          {message}
+        </div>
+      )}
+      {error && (
+        <div className="p-3 rounded-lg border border-amber-400 bg-amber-50 dark:bg-amber-950/30 text-xs">
+          {error}
+        </div>
+      )}
+
+      {/* EXECUTIVE */}
+      {section === 'executive' && cur?.metrics && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          {Object.entries(cur.metrics).map(([k, v]) => (
+            <div key={k} className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
+              <p className="text-[10px] font-mono uppercase text-stone-500">{k}</p>
+              <p className="text-base font-bold mt-1">{String(v)}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* AUTOMATION */}
+      {section === 'automation' && (
+        <div className="space-y-3">
+          {(cur?.workflows || []).map((wf: any) => (
+            <div key={wf.id} className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="space-y-0.5">
+                <p className="font-bold">
+                  {isVi ? wf.nameVi : wf.nameEn}{' '}
+                  <span className="font-mono font-normal text-stone-500">({wf.scheduleCron})</span>
+                </p>
+                <p className="text-stone-500">{wf.actionSummary}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void toggleWorkflow(wf.id, !wf.enabled)}
+                  className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700 font-semibold"
+                >
+                  {wf.enabled ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void runWorkflow(wf.id, !wf.requiresHumanApproval)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#B91C1C] text-white font-semibold"
+                >
+                  <Play className="w-3 h-3" />
+                  Run
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* NEWSROOM */}
+      {section === 'newsroom' && (
+        <div className="space-y-3 text-xs">
+          <form onSubmit={addAssignment} className="flex gap-2">
+            <input
+              value={newTaskTitle}
+              onChange={(e) => setNewTaskTitle(e.target.value)}
+              placeholder={isVi ? 'Giao bài mới (vd: Phân tích lãi suất quý tới)...' : 'New assignment title...'}
+              className="flex-1 px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent"
+            />
+            <button type="submit" className="px-3 py-2 rounded-lg bg-[#B91C1C] text-white font-semibold">
+              {isVi ? 'Thêm' : 'Add'}
+            </button>
+          </form>
+          {(cur?.assignments || []).map((a: any) => (
+            <div key={a.id} className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex justify-between">
+              <span className="font-semibold">{a.title}</span>
+              <span className="font-mono text-stone-500">{a.stage}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* SOURCES */}
+      {section === 'sources' && cur && (
+        <div className="space-y-3 text-xs">
+          <p className="text-stone-500">
+            Total: <strong>{cur.totalSources}</strong> · Healthy: <strong>{cur.healthy}</strong> · Degraded: <strong>{cur.degraded}</strong> · Suspended: <strong>{cur.suspended}</strong>
+          </p>
+          <div className="max-h-96 overflow-y-auto space-y-1.5">
+            {(cur.sources || []).slice(0, 60).map((s: any) => (
+              <div key={s.id} className="p-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex justify-between gap-2">
+                <span><strong>{s.name}</strong> ({s.category})</span>
+                <span className="font-mono">{s.ok ? `OK ${s.latencyMs}ms · R:${s.reliabilityScore}` : 'DEGRADED'}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* SOCIAL */}
+      {section === 'social' && (
+        <div className="space-y-3 text-xs">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+            {(cur?.channels || []).map((c: any) => (
+              <div key={c.channel} className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex justify-between">
+                <span className="font-semibold">{c.label}</span>
+                <span className="font-mono text-[10px]">{c.status}</span>
+              </div>
+            ))}
+          </div>
+          <form onSubmit={addSocialDraft} className="flex flex-wrap gap-2">
+            <select value={newSocialChannel} onChange={(e) => setNewSocialChannel(e.target.value)} className="px-2.5 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161412]">
+              <option value="facebook">Facebook</option>
+              <option value="linkedin">LinkedIn</option>
+              <option value="threads">Threads</option>
+              <option value="telegram">Telegram</option>
+              <option value="socivi_webhook">SOCIVI Webhook</option>
+            </select>
+            <input
+              value={newSocialCaption}
+              onChange={(e) => setNewSocialCaption(e.target.value)}
+              placeholder={isVi ? 'Caption bài đăng chờ duyệt...' : 'Post caption draft...'}
+              className="flex-1 min-w-[200px] px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent"
+            />
+            <button type="submit" className="px-3 py-2 rounded-lg bg-[#B91C1C] text-white font-semibold">
+              {isVi ? 'Lưu nháp' : 'Save Draft'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* AUDIENCE */}
+      {section === 'audience' && cur && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
+            <p className="text-stone-500">Registered Users</p>
+            <p className="font-bold mt-1">{cur.registeredUsers}</p>
+          </div>
+          <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
+            <p className="text-stone-500">Newsletter Confirmed</p>
+            <p className="font-bold mt-1">{cur.newsletter?.confirmed ?? 0}</p>
+          </div>
+          <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
+            <p className="text-stone-500">Consented</p>
+            <p className="font-bold mt-1">{cur.consentedCount}</p>
+          </div>
+          <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
+            <p className="text-stone-500">Page Views (30d)</p>
+            <p className="font-bold mt-1">{cur.measuredEngagement30d?.pageViews ?? 0}</p>
+          </div>
+        </div>
+      )}
+
+      {/* CRM */}
+      {section === 'crm' && (
+        <div className="space-y-3 text-xs">
+          <form onSubmit={addCrmLead} className="flex flex-wrap gap-2">
+            <input value={newCrmCompany} onChange={(e) => setNewCrmCompany(e.target.value)} placeholder={isVi ? 'Tên công ty...' : 'Company name...'} className="px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent" />
+            <input value={newCrmEmail} onChange={(e) => setNewCrmEmail(e.target.value)} placeholder="contact@company.com" className="px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent" />
+            <button type="submit" className="px-3 py-2 rounded-lg bg-[#B91C1C] text-white font-semibold">{isVi ? 'Thêm Lead' : 'Add Lead'}</button>
+          </form>
+          {(cur?.records || []).map((r: any) => (
+            <div key={r.id} className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex justify-between">
+              <span><strong>{r.companyName}</strong> ({r.email || '—'})</span>
+              <span className="font-mono uppercase">{r.stage}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* AI AGENTS */}
+      {section === 'agents' && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          {(cur?.agents || []).map((ag: any) => (
+            <div key={ag.id} className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-2">
+              <div className="flex justify-between gap-2">
+                <strong>{isVi ? ag.nameVi : ag.nameEn}</strong>
+                <span className="font-mono text-[10px]">{ag.lastStatus}</span>
+              </div>
+              <p className="text-stone-500 font-mono text-[10px]">
+                {ag.runsToday}/{ag.dailyRunCap} · {ag.requiresApproval ? 'APPROVAL_REQ' : 'READ_ONLY'}
+              </p>
+              <button
+                type="button"
+                onClick={() => void runAgent(ag.id, false)}
+                className="px-2.5 py-1 rounded bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 font-semibold"
+              >
+                {isVi ? 'Kiểm tra / Chạy' : 'Run / Check'}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* FINANCE */}
+      {section === 'finance' && cur?.totals && (
+        <div className="space-y-3 text-xs">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
+              <p className="text-stone-500">Actual Revenue</p>
+              <p className="font-bold mt-1">{Number(cur.totals.actualRevenueVnd).toLocaleString()}₫</p>
+            </div>
+            <div className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
+              <p className="text-stone-500">Actual Expense</p>
+              <p className="font-bold mt-1">{Number(cur.totals.actualExpenseVnd).toLocaleString()}₫</p>
+            </div>
+            <div className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
+              <p className="text-stone-500">Forecast Revenue</p>
+              <p className="font-bold mt-1">{Number(cur.totals.forecastRevenueVnd).toLocaleString()}₫</p>
+            </div>
+            <div className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
+              <p className="text-stone-500">Receivables</p>
+              <p className="font-bold mt-1">{Number(cur.commercialInvoices?.receivablesVnd || 0).toLocaleString()}₫</p>
+            </div>
+          </div>
+          <form onSubmit={addFinanceItem} className="flex flex-wrap gap-2">
+            <select value={newFinType} onChange={(e) => setNewFinType(e.target.value as any)} className="px-2.5 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161412]">
+              <option value="expense">Expense</option>
+              <option value="revenue">Revenue</option>
+            </select>
+            <select value={newFinCertainty} onChange={(e) => setNewFinCertainty(e.target.value as any)} className="px-2.5 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161412]">
+              <option value="forecast">Forecast</option>
+              <option value="estimated">Estimated</option>
+              <option value="actual">Actual</option>
+            </select>
+            <input value={newFinAmount} onChange={(e) => setNewFinAmount(e.target.value)} type="number" placeholder="VND" className="w-32 px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent" />
+            <input value={newFinDesc} onChange={(e) => setNewFinDesc(e.target.value)} placeholder={isVi ? 'Mô tả...' : 'Description...'} className="flex-1 min-w-[160px] px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent" />
+            <button type="submit" className="px-3 py-2 rounded-lg bg-[#B91C1C] text-white font-semibold">{isVi ? 'Ghi nhận' : 'Record'}</button>
+          </form>
+        </div>
+      )}
+
+      {/* INTEGRATIONS */}
+      {section === 'integrations' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+          {(cur?.integrations || []).map((item: any) => (
+            <div key={item.id} className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-1">
+              <div className="flex justify-between gap-2">
+                <strong>{item.name}</strong>
+                <span className="font-mono text-[10px]">{item.status}</span>
+              </div>
+              <p className="text-stone-500">{item.detail}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* COST CONTROL */}
+      {section === 'cost' && cur?.aiBudget && (
+        <div className="space-y-2 text-xs p-4 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
+          <p><strong>AI Budget Today:</strong> {cur.aiBudget.requestsToday} / {cur.aiBudget.dailyRequestCap} ({cur.aiBudget.utilizationPct}%)</p>
+          <p><strong>Paid Services Auto-Enabled:</strong> {String(cur.paidServicesAutoEnabled)}</p>
+          <p><strong>Cache Strategy:</strong> {cur.caching?.strategy}</p>
+        </div>
+      )}
+
+      {/* SECURITY */}
+      {section === 'security' && cur?.safetyGates && (
+        <div className="space-y-3 text-xs">
+          <div className="p-4 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-1">
+            <p><strong>Auth Strict Mode:</strong> {String(cur.authStrictMode)}</p>
+            <p><strong>Auto Publish:</strong> {String(cur.safetyGates.autoPublishEnabled)} · <strong>Billing:</strong> {String(cur.safetyGates.billingEnabled)}</p>
+            <p><strong>Audit Events:</strong> {cur.recentSummary?.totalEvents ?? 0} (Denied: {cur.recentSummary?.deniedCount ?? 0})</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -53,6 +53,28 @@ import {
   revokeDataApiKey,
   verifyAndConsumeDataApiKey,
 } from '../server/vistaDataApi.js';
+import {
+  approveSocialPost,
+  createNewsroomAssignment,
+  createSocialPostDraft,
+  dispatchSocialPost,
+  registerApprovedSource,
+  resetAutomationForTests,
+  runAutomationWorkflow,
+  updateNewsroomAssignment,
+} from '../server/vistaAutomation.js';
+import {
+  addFinanceEntry,
+  createCrmRecord,
+  getExecutiveDashboard,
+  getFinanceOverview,
+  getIntegrationHub,
+  listAiAgents,
+  listCrmRecords,
+  resetOperationsForTests,
+  triggerAiAgent,
+  updateCrmStage,
+} from '../server/vistaOperations.js';
 import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
@@ -437,6 +459,104 @@ test('V5.2 Data API key manager hashes secrets, isolates tenants, enforces scope
   // Revoke by owner -> subsequent verification fails with 401
   assert.equal(revokeDataApiKey(keyId, 'tenant-a', false).status, 200);
   assert.equal(verifyAndConsumeDataApiKey(rawKey, 'intelligence:read').status, 401);
+});
+
+test('V5.3 Automation enforces idempotency, human approval, SSRF-safe sources, and honest social dispatch', async () => {
+  resetAutomationForTests();
+
+  // Workflow requiring human approval returns 409 when unapproved
+  const blocked = await runAutomationWorkflow({
+    workflowId: 'social_draft_queue',
+    trigger: 'manual',
+    actor: 'admin@vista24.asia',
+    idempotencyKey: 'idem-soc-1',
+    humanApproved: false,
+    executor: async () => ({ summary: 'should not run' }),
+  });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.log.status, 'awaiting_approval');
+
+  // Normal workflow runs once then skips duplicate idempotency key
+  const first = await runAutomationWorkflow({
+    workflowId: 'source_health_check',
+    trigger: 'manual',
+    actor: 'admin@vista24.asia',
+    idempotencyKey: 'idem-health-1',
+    executor: async () => ({ summary: 'checked ok' }),
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.log.status, 'succeeded');
+
+  const dup = await runAutomationWorkflow({
+    workflowId: 'source_health_check',
+    trigger: 'manual',
+    actor: 'admin@vista24.asia',
+    idempotencyKey: 'idem-health-1',
+    executor: async () => ({ summary: 'must skip' }),
+  });
+  assert.equal(dup.log.status, 'skipped');
+
+  // Newsroom assignment requires source verification + fact check + human approval before done
+  const asg = createNewsroomAssignment({ title: 'Vietnam Coffee Export Report' });
+  assert.equal(asg.ok, true);
+  assert.equal(updateNewsroomAssignment(asg.item!.id, { stage: 'approved' }, 'ed@vista24.asia').status, 400);
+  assert.equal(
+    updateNewsroomAssignment(
+      asg.item!.id,
+      { sourcesVerified: true, factChecked: true, humanApproved: true, stage: 'approved' },
+      'ed@vista24.asia',
+    ).status,
+    200,
+  );
+
+  // Source registry blocks private SSRF URLs
+  assert.equal(
+    registerApprovedSource({ name: 'Bad Internal', url: 'http://127.0.0.1:8080/rss', category: 'thoi-su' }).status,
+    400,
+  );
+
+  // Social post requires human approval and returns honest 503 when provider unconfigured
+  const draft = createSocialPostDraft({ channel: 'telegram', articleTitle: 'Update', caption: 'Short briefing post' });
+  assert.equal(draft.ok, true);
+  assert.equal((await dispatchSocialPost(draft.post!.id, {})).status, 409);
+  assert.equal(approveSocialPost(draft.post!.id, 'ed@vista24.asia').ok, true);
+  const unconf = await dispatchSocialPost(draft.post!.id, {});
+  assert.equal(unconf.status, 503);
+  assert.equal(unconf.post?.providerStatus, 'NOT_CONFIGURED');
+});
+
+test('V5.4–V5.5 CRM tenant isolation, Finance certainty separation, 9 AI Agents & Integration Hub secret safety', () => {
+  resetOperationsForTests();
+
+  // CRM tenant isolation
+  const lead = createCrmRecord({ ownerUid: 'u1', companyName: 'Acme VN', email: 'sales@acme.vn' });
+  assert.equal(lead.ok, true);
+  assert.equal(listCrmRecords('u2', false).length, 0);
+  assert.equal(updateCrmStage(lead.item!.id, 'qualified', 'u2', false).status, 403);
+  assert.equal(updateCrmStage(lead.item!.id, 'qualified', 'u1', false).status, 200);
+
+  // Finance keeps actual vs forecast separate
+  assert.equal(addFinanceEntry({ type: 'revenue', category: 'direct_ads', certainty: 'actual', amountVnd: 10_000_000, description: 'Banner Q1', createdBy: 'admin' }).ok, true);
+  assert.equal(addFinanceEntry({ type: 'revenue', category: 'membership', certainty: 'forecast', amountVnd: 5_000_000, description: 'Plus est', createdBy: 'admin' }).ok, true);
+  assert.equal(addFinanceEntry({ type: 'expense', category: 'hosting', certainty: 'actual', amountVnd: 2_000_000, description: 'Cloud', createdBy: 'admin' }).ok, true);
+  const fin = getFinanceOverview();
+  assert.equal(fin.totals.forecastRevenueVnd, 5_000_000);
+  assert.equal(fin.totals.actualExpenseVnd, 2_000_000);
+
+  // 9 AI Agents with approval gating
+  assert.equal(listAiAgents().agents.length, 9);
+  assert.equal(triggerAiAgent({ agentId: 'editorial_assistant', actor: 'ed', humanApproved: false }).status, 409);
+  assert.equal(triggerAiAgent({ agentId: 'system_monitoring', actor: 'ed' }).status, 200);
+
+  // Integration hub exposes 14 providers and NEVER leaks secret values
+  const hub = getIntegrationHub({ GEMINI_API_KEY: 'super-secret-value-xyz' });
+  assert.equal(hub.length, 14);
+  assert.equal(JSON.stringify(hub).includes('super-secret-value-xyz'), false);
+
+  // Executive dashboard reports unavailable user metrics honestly
+  const exec = getExecutiveDashboard();
+  assert.equal(exec.metrics.monthlyActiveUsers, 'NOT AVAILABLE');
 });
 
 

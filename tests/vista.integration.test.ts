@@ -1094,5 +1094,69 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
       401,
     );
   });
+
+  it('V5.3–V5.5 enforces RBAC, human approvals, CRM tenant isolation, Finance, 9 AI Agents, Integration Hub & Backup Export', async () => {
+    // Unauthenticated & standard user blocked from admin ops routes
+    assert.equal((await fetch(`${baseUrl}/api/ops/executive`)).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/ops/integrations`, { headers: { Authorization: 'Bearer valid-user' } })).status,
+      403,
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/ops/export`, { headers: { Authorization: 'Bearer valid-user' } })).status,
+      403,
+    );
+
+    // Admin sees 10 workflows, 9 agents, 14 integrations, honest executive dashboard, and backup export
+    const autoRes = await fetch(`${baseUrl}/api/ops/automation`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(autoRes.status, 200);
+    assert.equal(((await autoRes.json()) as { workflows: unknown[] }).workflows.length, 10);
+
+    // Social workflow requires human approval (409)
+    const unapprovedRun = await fetch(`${baseUrl}/api/ops/automation/social_draft_queue/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({ humanApproved: false }),
+    });
+    assert.equal(unapprovedRun.status, 409);
+
+    const agentsRes = await fetch(`${baseUrl}/api/ops/agents`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(((await agentsRes.json()) as { agents: unknown[] }).agents.length, 9);
+
+    const hubRes = await fetch(`${baseUrl}/api/ops/integrations`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(((await hubRes.json()) as { integrations: unknown[] }).integrations.length, 14);
+
+    // CRM cross-tenant isolation
+    const crmCreate = await fetch(`${baseUrl}/api/ops/crm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-user' },
+      body: JSON.stringify({ companyName: 'Partner Alpha', email: 'alpha@example.com' }),
+    });
+    assert.equal(crmCreate.status, 201);
+    const crmId = ((await crmCreate.json()) as { record: { id: string } }).record.id;
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/ops/crm/${crmId}/stage`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-user-2' },
+          body: JSON.stringify({ stage: 'won' }),
+        })
+      ).status,
+      403,
+    );
+
+    const exportRes = await fetch(`${baseUrl}/api/ops/export`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(exportRes.status, 200);
+    const expJson = (await exportRes.json()) as { schemaVersion: string };
+    assert.equal(expJson.schemaVersion, 'vista24-ops-v5.5');
+  });
 });
 

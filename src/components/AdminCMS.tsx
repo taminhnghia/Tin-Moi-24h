@@ -60,6 +60,7 @@ import { MonetizationCenter } from './MonetizationCenter';
 import { CommercialHubView } from './CommercialHubView';
 import { ContentStudioView } from './ContentStudioView';
 import { VistaAnalyticsDashboard } from './VistaAnalyticsDashboard';
+import { VistaOperationsSuite } from './VistaOperationsSuite';
 import { appendAuditLog } from '../lib/vistaPlatform';
 import {
   buildEditorialCoverUrl,
@@ -95,6 +96,7 @@ type CmsTab =
   | 'seo'
   | 'adsense'
   | 'commercial'
+  | 'operations'
   | 'system';
 
 const ALL_ROLES: UserRole[] = ['super_admin', 'administrator', 'editor', 'author', 'contributor', 'subscriber'];
@@ -1089,6 +1091,18 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
             </div>
             <button
               type="button"
+              onClick={() => setActiveTab('operations')}
+              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'operations'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                  : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 shrink-0 text-[#B91C1C]" />
+              <span>{lang === 'vi' ? 'Vận hành V5.3–V5.5' : 'Operations V5.3–V5.5'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('system')}
               className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                 activeTab === 'system'
@@ -1097,7 +1111,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
               }`}
             >
               <Activity className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>{lang === 'vi' ? 'Hệ thống & V4.8' : 'System & V4.8'}</span>
+              <span>{lang === 'vi' ? 'Hệ thống & V5' : 'System & V5'}</span>
             </button>
           </nav>
 
@@ -1590,6 +1604,11 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
               user={user}
               onOpenAdSenseCenter={() => setActiveTab('adsense')}
             />
+          )}
+
+          {/* TAB 3.95: VISTA OPERATIONS SUITE V5.3–V5.5 */}
+          {activeTab === 'operations' && roleMeta.canModerateAll && (
+            <VistaOperationsSuite lang={lang} />
           )}
 
           {/* TAB 4: MONETIZATION & GOOGLE ADSENSE CENTER V1.0 */}

@@ -152,6 +152,42 @@ import {
   verifyAndConsumeDataApiKey,
   type DataApiScope,
 } from './vistaDataApi.js';
+import {
+  approveSocialPost,
+  createNewsroomAssignment,
+  createSocialPostDraft,
+  dispatchSocialPost,
+  getSocialChannelStatuses,
+  getSourceIntelligenceReport,
+  listAutomationLogs,
+  listAutomationWorkflows,
+  listNewsroomAssignments,
+  listSocialPosts,
+  registerApprovedSource,
+  runAutomationWorkflow,
+  setSourceGovernance,
+  setWorkflowEnabled,
+  updateNewsroomAssignment,
+  type SocialChannel,
+  type WorkflowId,
+} from './vistaAutomation.js';
+import {
+  addFinanceEntry,
+  buildNonDestructiveBackupExport,
+  createCrmRecord,
+  getAudience360Overview,
+  getCostControlSnapshot,
+  getExecutiveDashboard,
+  getFinanceOverview,
+  getIntegrationHub,
+  getSecurityCenterSnapshot,
+  listAiAgents,
+  listCrmRecords,
+  triggerAiAgent,
+  updateCrmStage,
+  type AgentId,
+  type CrmStage,
+} from './vistaOperations.js';
 
 // Lightweight zero-dependency Brotli / Gzip response compressor for JSON, XML, and text API payloads
 function createResponseCompressionMiddleware(): express.RequestHandler {
@@ -6542,6 +6578,243 @@ Trả về JSON thuần theo mẫu:
       liveFeedConnected: false,
       indicators: MARKET_INTELLIGENCE_CATALOG,
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // VISTA24 V5.3–V5.5 — Unified Operations Suite (RBAC Protected)
+  // -------------------------------------------------------------------------
+  const OPS_VIEWERS = ['editor', 'analyst', 'support', 'commercial_manager', 'administrator', 'super_admin'] as const;
+  const OPS_EDITORS = ['editor', 'administrator', 'super_admin'] as const;
+  const OPS_ADMINS = ['administrator', 'super_admin'] as const;
+  const OPS_COMMERCIAL = ['commercial_manager', 'administrator', 'super_admin'] as const;
+
+  router.get('/ops/executive', requireRole([...OPS_VIEWERS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getExecutiveDashboard());
+  });
+
+  // V5.3 Automation Engine
+  router.get('/ops/automation', requireRole([...OPS_VIEWERS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({
+      workflows: listAutomationWorkflows(),
+      logs: listAutomationLogs(50),
+    });
+  });
+
+  router.put('/ops/automation/:id/toggle', requireRole([...OPS_ADMINS]), (req, res) => {
+    const wfId = String(req.params.id || '') as WorkflowId;
+    const out = setWorkflowEnabled(wfId, Boolean(req.body?.enabled));
+    if (!out.ok) return res.status(out.status).json({ error: out.error });
+    const user = getAuthenticatedUser(req);
+    appendServerAuditLog({
+      event: 'ops.automation.toggle',
+      outcome: 'allowed',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'administrator',
+      route: `/api/ops/automation/${wfId}/toggle`,
+      method: 'PUT',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `enabled=${Boolean(req.body?.enabled)}`,
+    });
+    return res.json({ ok: true, workflow: out.workflow });
+  });
+
+  router.post('/ops/automation/:id/run', requireRole([...OPS_ADMINS]), async (req, res) => {
+    const wfId = String(req.params.id || '') as WorkflowId;
+    const user = getAuthenticatedUser(req);
+    const out = await runAutomationWorkflow({
+      workflowId: wfId,
+      trigger: 'manual',
+      actor: user?.email || user?.uid || 'admin',
+      idempotencyKey: req.body?.idempotencyKey ? String(req.body.idempotencyKey).slice(0, 80) : undefined,
+      humanApproved: Boolean(req.body?.humanApproved),
+      executor: async () => {
+        if (wfId === 'rss_ingestion') {
+          const live = await fetchLiveVietnameseFeeds();
+          return { summary: `Đã làm mới ${(live.articles || []).length} bài viết RSS công khai.` };
+        }
+        if (wfId === 'source_health_check') {
+          const rep = getSourceIntelligenceReport();
+          return { summary: `Nguồn khỏe: ${rep.healthy}/${rep.totalSources}, suy giảm: ${rep.degraded}.` };
+        }
+        if (wfId === 'retention_cleanup') {
+          const clean = runRetentionCleanup();
+          return { summary: `Đã hoàn tất dọn dẹp dữ liệu hết hạn (${JSON.stringify(clean).slice(0, 100)}).` };
+        }
+        if (wfId === 'cost_budget_alert') {
+          const cc = getCostControlSnapshot();
+          return { summary: `AI utilization: ${cc.aiBudget.utilizationPct}% (${cc.aiBudget.requestsToday}/${cc.aiBudget.dailyRequestCap}).` };
+        }
+        return { summary: `Đã thực thi tác vụ ${wfId} (chờ rà soát biên tập nếu xuất bản).` };
+      },
+    });
+    return res.status(out.status).json(out);
+  });
+
+  // V5.3 Newsroom 360 Assignments
+  router.get('/ops/newsroom', requireRole([...OPS_VIEWERS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ assignments: listNewsroomAssignments() });
+  });
+
+  router.post('/ops/newsroom', requireRole([...OPS_EDITORS]), (req, res) => {
+    const out = createNewsroomAssignment(req.body || {});
+    return res.status(out.status).json(out.ok ? { assignment: out.item } : { error: out.error });
+  });
+
+  router.put('/ops/newsroom/:id', requireRole([...OPS_EDITORS]), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const out = updateNewsroomAssignment(
+      String(req.params.id || ''),
+      req.body || {},
+      user?.email || user?.uid || 'editor',
+    );
+    return res.status(out.status).json(out.ok ? { assignment: out.item } : { error: out.error });
+  });
+
+  // V5.3 Source Intelligence
+  router.get('/ops/sources', requireRole([...OPS_VIEWERS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getSourceIntelligenceReport());
+  });
+
+  router.post('/ops/sources', requireRole([...OPS_ADMINS]), (req, res) => {
+    const out = registerApprovedSource(req.body || {});
+    return res.status(out.status).json(out.ok ? { source: out.source } : { error: out.error });
+  });
+
+  router.put('/ops/sources/:id/governance', requireRole([...OPS_ADMINS]), (req, res) => {
+    const out = setSourceGovernance(String(req.params.id || ''), req.body || {});
+    return res.status(out.status).json(out);
+  });
+
+  // V5.3 Social Distribution & SOCIVI Webhook
+  router.get('/ops/social', requireRole([...OPS_VIEWERS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({
+      channels: getSocialChannelStatuses(),
+      posts: listSocialPosts(),
+    });
+  });
+
+  router.post('/ops/social', requireRole([...OPS_EDITORS]), (req, res) => {
+    const out = createSocialPostDraft({
+      channel: String(req.body?.channel || 'facebook') as SocialChannel,
+      articleTitle: String(req.body?.articleTitle || ''),
+      articleUrl: req.body?.articleUrl ? String(req.body.articleUrl) : undefined,
+      caption: String(req.body?.caption || ''),
+      imageUrl: req.body?.imageUrl ? String(req.body.imageUrl) : undefined,
+      scheduledAt: req.body?.scheduledAt ? String(req.body.scheduledAt) : undefined,
+    });
+    return res.status(out.status).json(out.ok ? { post: out.post } : { error: out.error });
+  });
+
+  router.post('/ops/social/:id/approve', requireRole([...OPS_EDITORS]), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const out = approveSocialPost(String(req.params.id || ''), user?.email || user?.uid || 'editor');
+    return res.status(out.status).json(out.ok ? { post: out.post } : { error: out.error });
+  });
+
+  router.post('/ops/social/:id/dispatch', requireRole([...OPS_ADMINS]), async (req, res) => {
+    const out = await dispatchSocialPost(String(req.params.id || ''));
+    return res.status(out.status).json(out);
+  });
+
+  // V5.4 Audience 360 & CRM
+  router.get('/ops/audience', requireRole([...OPS_ADMINS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getAudience360Overview());
+  });
+
+  router.get('/ops/crm', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const isStaff = ['commercial_manager', 'administrator', 'super_admin'].includes(user.role);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ records: listCrmRecords(user.uid, isStaff) });
+  });
+
+  router.post('/ops/crm', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const out = createCrmRecord({ ...(req.body || {}), ownerUid: user.uid });
+    return res.status(out.status).json(out.ok ? { record: out.item } : { error: out.error });
+  });
+
+  router.put('/ops/crm/:id/stage', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const isStaff = ['commercial_manager', 'administrator', 'super_admin'].includes(user.role);
+    const out = updateCrmStage(
+      String(req.params.id || ''),
+      String(req.body?.stage || 'lead') as CrmStage,
+      user.uid,
+      isStaff,
+    );
+    return res.status(out.status).json(out.ok ? { record: out.item } : { error: out.error });
+  });
+
+  // V5.4 AI Agent Workspace (9 internal agents)
+  router.get('/ops/agents', requireRole([...OPS_VIEWERS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(listAiAgents());
+  });
+
+  router.post('/ops/agents/:id/run', requireRole([...OPS_EDITORS]), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const out = triggerAiAgent({
+      agentId: String(req.params.id || '') as AgentId,
+      actor: user?.email || user?.uid || 'editor',
+      humanApproved: Boolean(req.body?.humanApproved),
+      cancel: Boolean(req.body?.cancel),
+    });
+    return res.status(out.status).json(out);
+  });
+
+  // V5.5 Finance, Integration Hub, Cost Control, Security Center & Disaster Recovery Export
+  router.get('/ops/finance', requireRole([...OPS_COMMERCIAL]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getFinanceOverview());
+  });
+
+  router.post('/ops/finance/entries', requireRole([...OPS_ADMINS]), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    const out = addFinanceEntry({
+      ...(req.body || {}),
+      createdBy: user?.email || user?.uid || 'admin',
+      allowDegradedDraft: Boolean(req.body?.allowDegradedDraft),
+    });
+    return res.status(out.status).json(out.ok ? { entry: out.entry } : { error: out.error });
+  });
+
+  router.get('/ops/integrations', requireRole([...OPS_ADMINS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ integrations: getIntegrationHub() });
+  });
+
+  router.get('/ops/cost-control', requireRole([...OPS_ADMINS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getCostControlSnapshot());
+  });
+
+  router.get('/ops/security', requireRole([...OPS_ADMINS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getSecurityCenterSnapshot());
+  });
+
+  router.get('/ops/export', requireRole([...OPS_ADMINS]), (req, res) => {
+    const user = getAuthenticatedUser(req);
+    appendServerAuditLog({
+      event: 'ops.backup.export',
+      outcome: 'allowed',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'administrator',
+      route: '/api/ops/export',
+      method: 'GET',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: 'Non-destructive config & metadata export',
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Disposition', 'attachment; filename="vista24-ops-backup.json"');
+    return res.json(buildNonDestructiveBackupExport());
   });
 
   // Public Media Kit & Campaign Inquiry intake

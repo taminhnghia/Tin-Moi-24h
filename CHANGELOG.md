@@ -2,6 +2,25 @@
 
 All notable changes to VISTA24 are documented in this file.
 
+## [5.0.0-rc.1 — Operations Suite V5.3–V5.5] — 2026-12-25
+
+### Added
+- **V5.3 Automation Engine, Newsroom 360, Source Intelligence & Social Distribution (`server/vistaAutomation.ts`)**: 10 server-side workflows with idempotency keys, timeouts, retries, execution logs, and mandatory human-approval gates (`409 awaiting_approval`); Newsroom 360 assignments enforcing `sourcesVerified + factChecked + humanApproved` before `approved`/`done`; Source Intelligence governance (licensing, duplicate-domain detection, suspension, safe URL validation); Social Distribution workspace supporting Facebook, LinkedIn, Threads, Telegram, and optional **SOCIVI** webhook (returns honest `503 NOT_CONFIGURED` until credentials exist).
+- **V5.4–V5.5 Operations Suite (`server/vistaOperations.ts`, `src/components/VistaOperationsSuite.tsx`, Admin CMS → `Operations V5.3–V5.5`)**:
+  - **Executive Dashboard** (unavailable user metrics explicitly labeled `NOT AVAILABLE`).
+  - **Audience 360** (real newsletter stats, consent/unsubscribe/suppression counts, privacy export).
+  - **Lightweight Commercial CRM** (tenant-isolated leads/customers/partners/support).
+  - **9 Internal AI Agents** with allowed tools, daily run caps, human-approval gating, cancellation, and honest `no_provider` status.
+  - **Finance & Revenue Ledger** strictly separating `actual` / `forecast` / `estimated` values and guarded by `assertFinancialWriteAllowed()`.
+  - **Integration Hub** reporting 14 providers (`NOT CONFIGURED` / `CONFIGURED` / `VERIFIED` / `DEGRADED` / `FAILED`) with zero secrets exposed.
+  - **Cost Control**, **Security Center**, and non-destructive **Disaster Recovery Backup Export** (`GET /api/ops/export`).
+- **Docs**: Added/updated `VISTA24_AUTOMATION_ARCHITECTURE.md`, `VISTA24_OPERATIONS_MANUAL.md`, `VISTA24_COMMERCIAL_MASTER_DATA.md`, `VISTA24_ROLE_PERMISSION_MATRIX.md`, `VISTA24_AI_AGENT_REGISTRY.md`, `VISTA24_INTEGRATION_GUIDE.md`, `VISTA24_COST_CONTROL.md`, `VISTA24_DISASTER_RECOVERY.md`, `PRODUCTION_READINESS.md`, and `TEST_RESULTS.md`.
+- Added optional social/SOCIVI/monitoring placeholders (empty, no secrets) to `.env.example`.
+
+### Verified
+- `vite build`: PASS · `tsc --noEmit`: PASS (0 errors) · `npm test`: **21/21** · `npm run test:integration`: **34/34** (8 suites) · Playwright Chromium E2E: **5/5** (**60/60** total).
+- Version intentionally kept at `5.0.0-rc.1` until external Vercel/Redis/Email/AdSense/Owner release gates pass.
+
 ## [5.0.0-rc.1] — 2026-12-24
 
 ### Added
