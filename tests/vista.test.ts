@@ -83,11 +83,26 @@ import {
   triggerAiAgent,
   updateCrmStage,
 } from '../server/vistaOperations.js';
+import {
+  buildPayosCheckoutGuard,
+  computePayosSignature,
+  getPayosAdapterStatus,
+  verifyPayosWebhookSignature,
+} from '../server/vistaPayos.js';
+import {
+  assertDurableStateWriteAllowed,
+  getDurableStoreReport,
+} from '../server/vistaStateStore.js';
+import {
+  getNewsroomTemplateById,
+  listNewsroomTemplates,
+} from '../server/vistaNewsroomTemplates.js';
+import { ASEAN_EXPANSION_CATALOG } from '../server/vistaMasterData.js';
 import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
   assert.equal(VISTA_BRAND, 'VISTA24');
-  assert.equal(VISTA_VERSION, '5.6.0-rc.1');
+  assert.equal(VISTA_VERSION, '6.0.0-rc.1');
   assert.equal(VISTA_MODULES.length, 9);
 });
 
@@ -557,9 +572,9 @@ test('V5.4–V5.5 CRM tenant isolation, Finance certainty separation, 9 AI Agent
   assert.equal(triggerAiAgent({ agentId: 'editorial_assistant', actor: 'ed', humanApproved: false }).status, 409);
   assert.equal(triggerAiAgent({ agentId: 'system_monitoring', actor: 'ed' }).status, 200);
 
-  // Integration hub exposes 14 providers and NEVER leaks secret values
+  // Integration hub exposes 21 P0-P2 providers and NEVER leaks secret values
   const hub = getIntegrationHub({ GEMINI_API_KEY: 'super-secret-value-xyz' });
-  assert.equal(hub.length, 14);
+  assert.equal(hub.length, 21);
   assert.equal(JSON.stringify(hub).includes('super-secret-value-xyz'), false);
 
   // Executive dashboard reports unavailable user metrics honestly
@@ -641,16 +656,19 @@ test('V5.6 Redis distributed lock, durable JSON helpers, dead-letter queue retry
   assert.equal(retried.job?.retried, true);
   assert.ok(pauseAllWorkflows() >= 1);
 
-  // 3. Integration Hub V5.6 statuses & live test without secret leak
+  // 3. Integration Hub V6.0 P0-P2 statuses & live test without secret leak
   resetOperationsForTests();
-  const hub = getIntegrationHub({ GEMINI_API_KEY: 'hidden-gemini-secret-999' });
-  const payments = hub.find((h) => h.id === 'payments');
+  const hub = getIntegrationHub({ GEMINI_API_KEY: 'hidden-gemini-secret-999', PAYOS_CHECKSUM_KEY: 'payos-secret-xyz' });
+  assert.equal(hub.length, 21);
+  assert.ok(hub.every((h) => h.registrationUrl.startsWith('https://') && h.howToObtain && h.troubleshooting));
+  const payments = hub.find((h) => h.id === 'payments_existing');
   assert.equal(payments?.status, 'DISABLED');
-  assert.ok(payments?.requiredEnv.length);
-  assert.ok(payments?.purpose);
+  const payos = hub.find((h) => h.id === 'payos');
+  assert.equal(payos?.status, 'DISABLED');
   assert.equal(JSON.stringify(hub).includes('hidden-gemini-secret-999'), false);
+  assert.equal(JSON.stringify(hub).includes('payos-secret-xyz'), false);
 
-  const payTest = await testIntegrationConnection('payments', {});
+  const payTest = await testIntegrationConnection('payos', {});
   assert.equal(payTest.ok, true);
   assert.equal(payTest.result?.outcome, 'DISABLED');
 
@@ -658,6 +676,39 @@ test('V5.6 Redis distributed lock, durable JSON helpers, dead-letter queue retry
   assert.equal(missingTest.ok, false);
   assert.equal(missingTest.status, 424);
   assert.equal(missingTest.result?.outcome, 'NOT CONFIGURED');
+});
+
+test('V5.7–V6.0 PayOS adapter, durable state fail-closed guard, 11 newsroom templates & ASEAN readiness', () => {
+  // 1. PayOS safety lock & canonical HMAC-SHA256 verification
+  assert.equal(getPayosAdapterStatus({}).status, 'DISABLED');
+  assert.equal(buildPayosCheckoutGuard({}).status, 503);
+
+  const payload = { orderCode: 1001, amount: 250000, status: 'PAID' };
+  const secret = 'test_checksum_key_987654';
+  const sig = computePayosSignature(payload, secret);
+  assert.equal(verifyPayosWebhookSignature(payload, sig, { PAYOS_CHECKSUM_KEY: secret }).valid, true);
+  assert.equal(verifyPayosWebhookSignature({ ...payload, amount: 1 }, sig, { PAYOS_CHECKSUM_KEY: secret }).valid, false);
+  assert.equal(verifyPayosWebhookSignature(payload, 'bad-sig', { PAYOS_CHECKSUM_KEY: secret }).valid, false);
+
+  // 2. Durable state coordinator fails closed in production for critical domains
+  const report = getDurableStoreReport({});
+  assert.equal(Object.keys(report.domains).length, 10);
+  const blocked = assertDurableStateWriteAllowed('finance_records', {
+    env: { NODE_ENV: 'production' },
+  });
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.status, 503);
+
+  // 3. All 11 reusable Newsroom templates present with citation minimums & approval lock
+  const templates = listNewsroomTemplates();
+  assert.equal(templates.length, 11);
+  assert.ok(templates.every((t) => t.requiresHumanApproval && t.minVerifiedCitations >= 1 && t.sectionsVi.length > 0));
+  assert.ok(getNewsroomTemplateById('research_report'));
+
+  // 4. ASEAN readiness keeps only Vietnam active primary
+  const activeMarkets = ASEAN_EXPANSION_CATALOG.filter((m) => m.status === 'active_primary');
+  assert.deepEqual(activeMarkets.map((m) => m.code), ['VN']);
+  assert.ok(ASEAN_EXPANSION_CATALOG.filter((m) => m.code !== 'VN').every((m) => m.status === 'planned_disabled'));
 });
 
 

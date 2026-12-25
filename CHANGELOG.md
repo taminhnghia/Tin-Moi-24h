@@ -2,6 +2,23 @@
 
 All notable changes to VISTA24 are documented in this file.
 
+## [6.0.0-rc.1] — 2026-12-25 (Consolidated V5.7 + V5.8 + V5.9 + V6.0 Foundation)
+
+### Added & Consolidated
+- **Consolidated Owner Setup Wizard (`src/components/OwnerSetupWizard.tsx`, Admin CMS → Operations → `Setup Wizard (21)`)**: Unified P0 → P1 → P2 workspace covering all **21 providers** (`vercel`, `firebase_firestore`, `firebase_auth`, `firebase_admin`, `redis`, `gemini`, `gsc`, `ga4`, `adsense`, `resend`, `smtp`, `sentry`, `groq`, `openrouter`, `socivi`, `facebook`, `linkedin`, `threads`, `telegram`, `payments_existing`, `payos`) with all 15 metadata fields (official URL, exact repo env var names, Preview/Prod separation, free-tier limits, commercial notes, estimated cost, troubleshooting, owner-approval indicator, and live **Test Connection** button).
+- **Exact Repo Env Var Alignment**: Fixed Integration Hub references to match `.env.example` (`APP_URL`, `ADSENSE_CLIENT_ID`, `VITE_ADSENSE_CLIENT_ID`, `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY`).
+- **Optional Vietnam PayOS Adapter (`server/vistaPayos.ts`, `GET /api/ops/payments/payos/status`)**: Timing-safe canonical HMAC-SHA256 webhook signature verifier, strict `DISABLED` status while `VISTA_ENABLE_BILLING=false`, zero secret leakage.
+- **Durable State Coordinator (`server/vistaStateStore.ts`, `GET /api/ops/persistence/report`)**: Maps all 10 durable operational/business domains, uses Redis REST locks for cross-instance snapshots, and fails closed (`503`) for critical production writes when durable storage is absent.
+- **11 Reusable Bilingual Newsroom Templates (`server/vistaNewsroomTemplates.ts`, `GET /api/ops/newsroom/templates`)**: Added `breaking_news`, `daily_brief`, `business_news`, `industry_report`, `market_report`, `explainer`, `interview`, `editorial_analysis`, `research_report`, `weekly_review`, and `monthly_outlook` with citation minimums, editorial checklists, and sponsored/disclosure notes. Wired into Newsroom 360 UI along with **Verify & Approve** buttons.
+- **V6.0 Foundation & ASEAN Expansion Readiness (`server/vistaMasterData.ts`)**: Added `ASEAN_EXPANSION_CATALOG` (`VN` active primary; `SG`, `TH`, `ID`, `MY`, `PH` strictly `planned_disabled`) and V6 foundation release flags.
+- **Export Schema**: Bumped non-destructive backup export to `vista24-ops-v6.0`.
+- **15 Documentation Deliverables**: Updated/created the full V6.0 documentation suite in `/docs/` and root `/CHANGELOG.md`.
+
+### Verified
+- `vite build`: PASS · `tsc --noEmit`: PASS (0 errors) · `npm test`: **23/23** · `npm run test:integration`: **34/34** (8 suites) · Playwright Chromium E2E: **5/5** (**62/62** total).
+- `bun audit`: 0 critical / 0 high (3 moderate transitive build/dev-tooling advisories in `glob` / `minimatch` kept stable without forced major overrides).
+- Live `curl` probes on `127.0.0.1:3000`: **13/13 PASS**.
+
 ## [5.6.0-rc.1] — 2026-12-25
 
 ### Changed & Hardened

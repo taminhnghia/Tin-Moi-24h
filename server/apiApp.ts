@@ -138,12 +138,16 @@ import {
   semanticSearchArticles,
 } from './vistaIntelligence.js';
 import {
+  ASEAN_EXPANSION_CATALOG,
   getV5ReleaseFlags,
   MARKET_INTELLIGENCE_CATALOG,
   MASTER_INDUSTRIES,
   MASTER_REGIONS,
   MEMBERSHIP_PLANS,
 } from './vistaMasterData.js';
+import { listNewsroomTemplates } from './vistaNewsroomTemplates.js';
+import { getPayosAdapterStatus } from './vistaPayos.js';
+import { getDurableStoreReport } from './vistaStateStore.js';
 import {
   ALLOWED_DATA_API_SCOPES,
   createDataApiKey,
@@ -6365,6 +6369,8 @@ Trả về JSON thuần theo mẫu:
       industries: MASTER_INDUSTRIES,
       regions: MASTER_REGIONS,
       membershipPlans: MEMBERSHIP_PLANS,
+      aseanExpansion: ASEAN_EXPANSION_CATALOG,
+      contentTemplatesCount: listNewsroomTemplates().length,
       releaseFlags: getV5ReleaseFlags(),
     });
   });
@@ -6700,10 +6706,28 @@ Trả về JSON thuần theo mẫu:
     return res.status(out.status).json(out);
   });
 
-  // V5.3 Newsroom 360 Assignments
+  // V5.3 Newsroom 360 Assignments & V5.8 Reusable Content Templates (11 types)
   router.get('/ops/newsroom', requireRole([...OPS_VIEWERS]), (_req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
-    return res.json({ assignments: listNewsroomAssignments() });
+    return res.json({
+      assignments: listNewsroomAssignments(),
+      templates: listNewsroomTemplates(),
+    });
+  });
+
+  router.get('/ops/newsroom/templates', requireRole([...OPS_VIEWERS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ templates: listNewsroomTemplates() });
+  });
+
+  router.get('/ops/persistence/report', requireRole([...OPS_ADMINS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getDurableStoreReport());
+  });
+
+  router.get('/ops/payments/payos/status', requireRole([...OPS_ADMINS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getPayosAdapterStatus());
   });
 
   router.post('/ops/newsroom', requireRole([...OPS_EDITORS]), (req, res) => {

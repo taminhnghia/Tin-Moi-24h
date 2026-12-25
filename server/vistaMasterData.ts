@@ -196,6 +196,23 @@ export const MARKET_INTELLIGENCE_CATALOG: MarketIndicatorSlot[] = [
   },
 ];
 
+export interface AseanMarketReadiness {
+  code: string;
+  name: string;
+  defaultLocale: string;
+  status: 'active_primary' | 'planned_disabled';
+  note: string;
+}
+
+export const ASEAN_EXPANSION_CATALOG: AseanMarketReadiness[] = [
+  { code: 'VN', name: 'Vietnam', defaultLocale: 'vi', status: 'active_primary', note: 'Primary active market (VI default, EN supported).' },
+  { code: 'SG', name: 'Singapore', defaultLocale: 'en', status: 'planned_disabled', note: 'Schema-ready only; not activated.' },
+  { code: 'TH', name: 'Thailand', defaultLocale: 'th', status: 'planned_disabled', note: 'Schema-ready only; not activated.' },
+  { code: 'ID', name: 'Indonesia', defaultLocale: 'id', status: 'planned_disabled', note: 'Schema-ready only; not activated.' },
+  { code: 'MY', name: 'Malaysia', defaultLocale: 'ms', status: 'planned_disabled', note: 'Schema-ready only; not activated.' },
+  { code: 'PH', name: 'Philippines', defaultLocale: 'en', status: 'planned_disabled', note: 'Schema-ready only; not activated.' },
+];
+
 export function getV5ReleaseFlags(env = process.env) {
   return {
     v5IntelligenceEngine: true,
@@ -205,6 +222,9 @@ export function getV5ReleaseFlags(env = process.env) {
     v5CommercialHub: true,
     v5MembershipCatalog: true,
     v5DataApiScaffold: true,
+    v6FoundationConsolidated: true,
+    v6OwnerSetupWizard: true,
+    v6AseanMarketsActive: ['VN'],
     marketDataLiveFeedConnected: false,
     autoPublishEnabled: String(env.VISTA_ENABLE_AUTO_PUBLISH || '').toLowerCase() === 'true',
     billingEnabled: String(env.VISTA_ENABLE_BILLING || '').toLowerCase() === 'true',

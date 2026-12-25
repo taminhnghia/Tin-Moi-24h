@@ -100,7 +100,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(h.status, 200);
     const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
     assert.equal(hj.brand, 'VISTA24');
-    assert.equal(hj.version, '5.6.0-rc.1');
+    assert.equal(hj.version, '6.0.0-rc.1');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
 
     const st = await fetch(`${baseUrl}/api/vista/status`);
@@ -109,7 +109,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
       version: string;
       integrations: Record<string, string>;
     };
-    assert.equal(stJson.version, '5.6.0-rc.1');
+    assert.equal(stJson.version, '6.0.0-rc.1');
     assert.equal(stJson.integrations.billing, 'DISABLED');
     assert.equal(stJson.integrations.autoPublish, 'DISABLED');
     assert.equal(stJson.integrations.backgroundPush, 'DISABLED');
@@ -951,7 +951,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     assert.ok(readyRes.headers.get('x-request-id'));
     const readyJson = (await readyRes.json()) as { ready: boolean; version: string };
     assert.equal(readyJson.ready, true);
-    assert.equal(readyJson.version, '5.6.0-rc.1');
+    assert.equal(readyJson.version, '6.0.0-rc.1');
 
     assert.equal((await fetch(`${baseUrl}/api/vista/integrations`)).status, 401);
     assert.equal(
@@ -1007,7 +1007,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
       regions: unknown[];
       releaseFlags: { billingEnabled: boolean; autoPublishEnabled: boolean };
     };
-    assert.equal(mdJson.version, '5.6.0-rc.1');
+    assert.equal(mdJson.version, '6.0.0-rc.1');
     assert.equal(mdJson.industries.length, 16);
     assert.equal(mdJson.regions.length, 5);
     assert.equal(mdJson.releaseFlags.billingEnabled, false);
@@ -1130,7 +1130,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     const hubRes = await fetch(`${baseUrl}/api/ops/integrations`, {
       headers: { Authorization: 'Bearer valid-admin' },
     });
-    assert.equal(((await hubRes.json()) as { integrations: unknown[] }).integrations.length, 14);
+    assert.equal(((await hubRes.json()) as { integrations: unknown[] }).integrations.length, 21);
 
     // CRM cross-tenant isolation
     const crmCreate = await fetch(`${baseUrl}/api/ops/crm`, {
@@ -1156,9 +1156,9 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     });
     assert.equal(exportRes.status, 200);
     const expJson = (await exportRes.json()) as { schemaVersion: string };
-    assert.equal(expJson.schemaVersion, 'vista24-ops-v5.6');
+    assert.equal(expJson.schemaVersion, 'vista24-ops-v6.0');
 
-    // V5.6 dead-letter queue, pause-all, integration live test & unknown API JSON 404
+    // V5.6–V6.0 dead-letter, pause-all, templates, durable store report, PayOS status & unknown API 404
     assert.equal((await fetch(`${baseUrl}/api/ops/automation/dead-letter`)).status, 401);
     assert.equal(
       (await fetch(`${baseUrl}/api/ops/automation/dead-letter`, { headers: { Authorization: 'Bearer valid-user' } })).status,
@@ -1175,7 +1175,25 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     });
     assert.equal(pauseRes.status, 200);
 
-    const intTestRes = await fetch(`${baseUrl}/api/ops/integrations/payments/test`, {
+    const tplRes = await fetch(`${baseUrl}/api/ops/newsroom/templates`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(tplRes.status, 200);
+    assert.equal(((await tplRes.json()) as { templates: unknown[] }).templates.length, 11);
+
+    const persistRep = await fetch(`${baseUrl}/api/ops/persistence/report`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(persistRep.status, 200);
+    assert.equal(((await persistRep.json()) as { criticalProductionFailClosed: boolean }).criticalProductionFailClosed, true);
+
+    const payosRes = await fetch(`${baseUrl}/api/ops/payments/payos/status`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(payosRes.status, 200);
+    assert.equal(((await payosRes.json()) as { status: string }).status, 'DISABLED');
+
+    const intTestRes = await fetch(`${baseUrl}/api/ops/integrations/payos/test`, {
       method: 'POST',
       headers: { Authorization: 'Bearer valid-admin' },
     });

@@ -19,8 +19,10 @@ import {
 } from 'lucide-react';
 import type { Lang } from '../types';
 import { auth } from '../lib/firebase';
+import { OwnerSetupWizard } from './OwnerSetupWizard';
 
 type OpsSection =
+  | 'setup'
   | 'executive'
   | 'automation'
   | 'newsroom'
@@ -58,6 +60,7 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
   const [newFinCertainty, setNewFinCertainty] = useState<'actual' | 'forecast' | 'estimated'>('forecast');
 
   const endpointMap: Record<OpsSection, string> = {
+    setup: '/api/ops/integrations',
     executive: '/api/ops/executive',
     automation: '/api/ops/automation',
     newsroom: '/api/ops/newsroom',
@@ -168,7 +171,18 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
     const json = await res.json();
     if (!res.ok) setError(json.result?.message || json.error || `HTTP ${res.status}`);
     else flash(json.result?.message || 'Integration test completed.');
-    void loadSection('integrations');
+    void loadSection(section === 'setup' ? 'setup' : 'integrations');
+  };
+
+  const approveAssignment = async (id: string) => {
+    const res = await authedFetch(`/api/ops/newsroom/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ sourcesVerified: true, factChecked: true, humanApproved: true, stage: 'approved' }),
+    });
+    const json = await res.json();
+    if (!res.ok) setError(json.error || 'Approval failed');
+    else flash(isVi ? 'Đã xác minh & phê duyệt nhiệm vụ.' : 'Assignment verified & approved.');
+    void loadSection('newsroom');
   };
 
   const addAssignment = async (e: React.FormEvent) => {
@@ -268,6 +282,7 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
   };
 
   const navItems: { id: OpsSection; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'setup', label: isVi ? 'Setup Wizard (21)' : 'Setup Wizard (21)', Icon: Plug },
     { id: 'executive', label: isVi ? 'Executive' : 'Executive', Icon: Activity },
     { id: 'automation', label: isVi ? 'Automation' : 'Automation', Icon: Workflow },
     { id: 'newsroom', label: 'Newsroom 360', Icon: ClipboardList },
@@ -277,7 +292,7 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
     { id: 'crm', label: 'CRM', Icon: Briefcase },
     { id: 'agents', label: 'AI Agents (9)', Icon: Bot },
     { id: 'finance', label: isVi ? 'Tài chính' : 'Finance', Icon: DollarSign },
-    { id: 'integrations', label: isVi ? 'Tích hợp (14)' : 'Integrations', Icon: Plug },
+    { id: 'integrations', label: isVi ? 'Tích hợp (21)' : 'Integrations (21)', Icon: Plug },
     { id: 'cost', label: isVi ? 'Chi phí' : 'Cost Control', Icon: Cpu },
     { id: 'security', label: isVi ? 'Bảo mật & DR' : 'Security & DR', Icon: Shield },
   ];
@@ -289,7 +304,7 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#B91C1C]">
-            VISTA24 V5.6.0-rc.1
+            VISTA24 V6.0.0-rc.1
           </p>
           <h2 className="font-serif text-xl font-bold">
             {isVi ? 'Trung tâm Tự động hóa & Vận hành Hợp nhất' : 'Unified Automation & Operations Suite'}
@@ -422,9 +437,19 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
         </div>
       )}
 
+      {/* OWNER SETUP WIZARD */}
+      {section === 'setup' && (
+        <OwnerSetupWizard
+          lang={lang}
+          providers={cur?.integrations || []}
+          onTest={testIntegration}
+          onRefresh={() => loadSection('setup')}
+        />
+      )}
+
       {/* NEWSROOM */}
       {section === 'newsroom' && (
-        <div className="space-y-3 text-xs">
+        <div className="space-y-4 text-xs">
           <form onSubmit={addAssignment} className="flex gap-2">
             <input
               value={newTaskTitle}
@@ -437,11 +462,38 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
             </button>
           </form>
           {(cur?.assignments || []).map((a: any) => (
-            <div key={a.id} className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex justify-between">
+            <div key={a.id} className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold">{a.title}</span>
-              <span className="font-mono text-stone-500">{a.stage}</span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-stone-500">{a.stage}</span>
+                {a.stage !== 'approved' && a.stage !== 'done' && (
+                  <button
+                    type="button"
+                    onClick={() => void approveAssignment(a.id)}
+                    className="px-2 py-1 rounded border border-stone-300 dark:border-stone-700 font-semibold"
+                  >
+                    {isVi ? 'Xác minh & Duyệt' : 'Verify & Approve'}
+                  </button>
+                )}
+              </div>
             </div>
           ))}
+          {(cur?.templates || []).length > 0 && (
+            <div className="space-y-2 pt-2">
+              <p className="font-bold uppercase tracking-wider text-stone-500">
+                {isVi ? `Mẫu nội dung biên tập (${cur.templates.length})` : `Editorial Templates (${cur.templates.length})`}
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                {cur.templates.map((tpl: any) => (
+                  <div key={tpl.id} className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-1">
+                    <p className="font-bold">{isVi ? tpl.nameVi : tpl.nameEn}</p>
+                    <p className="text-[10px] font-mono text-stone-500">min citations: {tpl.minVerifiedCitations} · {tpl.defaultCategory}</p>
+                    <p className="text-[11px] text-stone-500">{(isVi ? tpl.sectionsVi : tpl.sectionsEn).join(' · ')}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

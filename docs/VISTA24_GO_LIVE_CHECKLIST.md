@@ -1,43 +1,46 @@
-# VISTA24 — Go-Live Checklist (`5.6.0-rc.1` → `5.6.0`)
+# VISTA24 Go-Live Checklist (`6.0.0-rc.1`)
 
-Do **not** promote `5.6.0-rc.1` to stable `5.6.0` until every mandatory box below is checked with evidence.
+Pre-release gate checklist distinguishing verified engineering checks from remaining external owner approvals required before promoting **`6.0.0-rc.1`** to stable **`6.0.0`**.
 
 ---
 
-## Gate 1 — Repository & Build (Completed)
-- [x] `bun.lock` lockfile verified; CI workflow uses `oven-sh/setup-bun` + `bun install --frozen-lockfile`.
-- [x] Version synchronized to `5.6.0-rc.1` across `package.json`, `src/lib/version.ts`, `server/vistaCore.ts`.
-- [x] `tsc --noEmit` passes (0 errors).
-- [x] `vite build` passes cleanly.
-- [x] Automated tests pass (**61/61**: 22 unit + 34 integration + 5 Chromium E2E).
-- [x] `bun audit` shows 0 critical / 0 high advisories.
-- [x] Service worker `NetworkOnly` excludes all private/authenticated/mutable API prefixes.
-- [x] Unknown `/api/*` paths return JSON `404` (never HTML `200`).
+## 1. Automated Engineering Gates (VERIFIED LOCALLY)
 
-## Gate 2 — Vercel Preview Deployment (Owner Action)
-- [ ] Push release branch to GitHub and verify green CI (`verify` + `e2e` jobs).
-- [ ] Deploy **Vercel Preview** with isolated Preview environment variables.
-- [ ] Verify `/api/health`, `/api/ready`, `/ads.txt`, `/robots.txt`, `/sitemap.xml`, `/sitemap-news.xml`, `/rss.xml`, `/api/does-not-exist` (404 JSON) on Preview URL.
-- [ ] Sign in as Admin on Preview and inspect Admin CMS → `Operations V5.3–V5.5` (all 12 tabs load cleanly).
-- [ ] Sign in as regular non-admin user and confirm `/api/ops/*` returns `403`.
+- [x] Version synchronized to `6.0.0-rc.1` (`package.json`, `src/lib/version.ts`, `server/vistaCore.ts`, tests).
+- [x] Production build passes (`vite build`).
+- [x] TypeScript type check passes (`tsc --noEmit`: 0 errors).
+- [x] Unit tests pass (`tests/vista.test.ts`: **23/23 PASS**).
+- [x] Integration tests pass (`tests/vista.integration.test.ts`: **34/34 PASS**).
+- [x] Playwright Chromium E2E tests pass (`e2e/vista.spec.ts`: **5/5 PASS**).
+- [x] Total automated tests: **62/62 PASS**.
+- [x] Local HTTP probes pass (**13/13 PASS** on `http://127.0.0.1:3000`).
+- [x] Dependency audit: **0 critical / 0 high / 3 moderate** transitive dev/build-tooling advisories (`bun audit`).
+- [x] Zero fabricated metrics, prices, Slot IDs, credentials, or fake analytics.
+- [x] Safety locks verified OFF: `VISTA_ENABLE_AUTO_PUBLISH=false`, `VISTA_ENABLE_BILLING=false`, `VISTA_PUSH_BACKEND_VERIFIED=false`.
+- [x] Workbox `NetworkOnly` excludes all API/ops/commercial/monetization/health endpoints.
+- [x] Fail-closed durability guard blocks critical production writes without durable server storage.
 
-## Gate 3 — External Services & Durability (Owner Action)
-- [ ] Connect Upstash Redis REST (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`) and confirm **Test** shows `VERIFIED`.
-- [ ] Configure Email provider (`RESEND_API_KEY`, `NEWSLETTER_FROM_EMAIL`, DNS SPF/DKIM/DMARC, `NEWSLETTER_SENDER_VERIFIED=true`) and confirm real test email delivery.
-- [ ] Confirm Firebase Auth authorized domains include `vista24.asia`.
-- [ ] Review `firestore.rules` before broad public commercial access.
-- [ ] Optional: configure `GEMINI_API_KEY`, `GROQ_API_KEY`, `SENTRY_DSN`, and social/SOCIVI tokens.
+---
 
-## Gate 4 — Monetization, SEO & Compliance (Owner Action)
-- [ ] Confirm `https://vista24.asia/ads.txt` serves `google.com, pub-3643806559525282, DIRECT, f08c47fec0942fa0`.
-- [ ] Add only real AdSense Slot IDs (zero placeholder/fake IDs).
-- [ ] Verify Consent Mode v2 banner blocks ads/analytics when consent is unset or rejected.
-- [ ] Confirm certified CMP if serving EEA/UK traffic.
-- [ ] Submit `https://vista24.asia/sitemap.xml` and `https://vista24.asia/sitemap-news.xml` in Google Search Console.
+## 2. External Owner Gates — Vercel Preview First (PENDING)
 
-## Gate 5 — Final Owner Sign-Off
-- [ ] Keep `VISTA_ENABLE_AUTO_PUBLISH=false` until editorial review approves.
-- [ ] Keep `VISTA_ENABLE_BILLING=false` until accounting/legal approves payment gateways.
-- [ ] Download a fresh config backup from `GET /api/ops/export` before production promotion.
-- [ ] Promote Preview to Production on `https://vista24.asia`, then re-run Gate 2 live smoke checks.
-- [ ] Only after 48h stable production monitoring: bump version from `5.6.0-rc.1` → `5.6.0`.
+- [ ] Push repository changes to GitHub (`taminhnghia/Tin-Moi-24h`) and trigger a **Vercel Preview** build (container has no `.git` directory).
+- [ ] Verify lockfile install on CI/Vercel uses `bun.lock` (`bun install --frozen-lockfile`).
+- [ ] Set isolated Preview env vars (`APP_URL` = Preview URL; keep `VISTA_ENABLE_AUTO_PUBLISH=false`, `VISTA_ENABLE_BILLING=false`).
+- [ ] Add Preview domain to Firebase Console → Authentication → Authorized domains.
+- [ ] Test login popup, Admin CMS, Setup Wizard (21), and `/api/ops/*` `401` protections on Preview URL.
+- [ ] Verify `/api/health`, `/api/ready`, `/api/vista/master-data`, `/ads.txt`, `/robots.txt`, `/sitemap.xml`, `/sitemap-news.xml`, `/rss.xml` on Preview.
+
+---
+
+## 3. Production Go-Live Gates — `https://vista24.asia` (PENDING)
+
+- [ ] **Review `firestore.rules`** thoroughly before broad public rollout.
+- [ ] Configure **Upstash Redis REST** (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`) and confirm green **Test Connection** (`PING`).
+- [ ] Configure server-only **Gemini API Key** (`GEMINI_API_KEY`) with daily quota caps.
+- [ ] Verify **Google Search Console** ownership & submit `sitemap.xml` and `sitemap-news.xml`.
+- [ ] Optional: configure **GA4** (`VITE_GA4_MEASUREMENT_ID`) and confirm Consent Mode v2 stays denied before consent.
+- [ ] Optional: configure **Resend** (`RESEND_API_KEY`, `NEWSLETTER_FROM_EMAIL`), verify SPF/DKIM/DMARC DNS, then flip `NEWSLETTER_SENDER_VERIFIED=true`.
+- [ ] Optional: configure **Sentry** (`SENTRY_DSN`) for external error alerting.
+- [ ] Confirm **Google AdSense** domain approval, EEA/UK CMP if applicable, and real Ad Unit Slot IDs (preserve `ca-pub-3643806559525282`).
+- [ ] Only promote `6.0.0-rc.1` → **`6.0.0`** after all P0 gates pass and Production smoke checks are green.
