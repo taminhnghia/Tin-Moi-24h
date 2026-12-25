@@ -58,8 +58,8 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
           runtimeCaching: [
             {
-              // Never cache private, authenticated, CMS, AI, or mutable endpoints
-              urlPattern: /\/api\/(?:cms|editorial-pins|ai|polls|debate|vista|health).*/i,
+              // Never cache private, authenticated, CMS, ops, commercial, developer, AI, or mutable endpoints
+              urlPattern: /\/api\/(?:cms|editorial-pins|ai|polls|debate|vista|health|ready|status|ops|commercial|advertiser|developer|v1|intelligence|media-kit|monetization|analytics|newsletter).*/i,
               handler: 'NetworkOnly',
             },
             {

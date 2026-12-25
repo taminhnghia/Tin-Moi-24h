@@ -2,6 +2,23 @@
 
 All notable changes to VISTA24 are documented in this file.
 
+## [5.6.0-rc.1] — 2026-12-25
+
+### Changed & Hardened
+- **Version Synchronization**: Unified active Release Candidate version at `5.6.0-rc.1` across `package.json`, `src/lib/version.ts`, `server/vistaCore.ts`, `VistaOperationsSuite.tsx`, tests, and docs. Not promoted to stable `5.6.0` until external Vercel/Redis/Email/AdSense/Owner gates pass.
+- **Persistence & Concurrency (`server/vistaPersistence.ts`)**: Added Upstash Redis REST distributed locks (`acquireRedisLock` / `releaseRedisLock` using `SET NX EX` with ownership-verified release) and durable JSON helpers (`persistDurableJson` / `loadDurableJson`) for cross-instance operational state without requiring unverified IAM-backed Firebase Admin keys.
+- **Automation Reliability (`server/vistaAutomation.ts`)**: Added exponential backoff on retry attempts, a bounded **Dead-Letter Queue** (`listDeadLetterJobs`), manual retry (`retryDeadLetterJob`), and emergency **Pause All Workflows** (`pauseAllWorkflows`).
+- **Enhanced Integration Hub (`server/vistaOperations.ts`)**: Added `DISABLED` status (e.g., Payment Gateways intentionally off), `purpose`, `requiredEnv`, `requiredOrOptional`, `freeTierNote`, `estimatedCostNote`, `lastSuccessAt`, `lastError`, and live secret-free connectivity probe `testIntegrationConnection()`.
+- **Operations API & UI (`server/apiApp.ts`, `src/components/VistaOperationsSuite.tsx`)**: Added `GET /api/ops/automation/dead-letter`, `POST /api/ops/automation/dead-letter/:id/retry`, `POST /api/ops/automation/pause-all`, and `POST /api/ops/integrations/:id/test` (all admin-RBAC protected with audit logging). Eliminated raw `req.body` object spreads on CRM and Finance creation routes. Connected UI controls for Pause All, Dead-Letter Retry, Social Draft Approve/Dispatch, and Integration Hub Test.
+- **Service Worker Caching (`vite.config.ts`)**: Expanded Workbox `NetworkOnly` exclusion regex to cover `ops`, `commercial`, `advertiser`, `developer`, `v1`, `intelligence`, `media-kit`, `monetization`, `analytics`, `newsletter`, `ready`, and `status` API prefixes so private/authenticated/mutable responses are never cached.
+- **CI Workflow (`.github/workflows/ci.yml`)**: Added `bun audit --audit-level=high` step alongside `bun install --frozen-lockfile`, `bun run lint`, `bun run test`, `bun run test:integration`, `bun run build`, and Playwright E2E.
+- **Go-Live Documentation**: Updated/added all 9 V5.6 deliverables (`PRODUCTION_READINESS.md`, `TEST_RESULTS.md`, `CHANGELOG.md`, `VISTA24_FEATURE_MATRIX.md`, `VISTA24_PRODUCTION_SETUP.md`, `VISTA24_ENV_MASTER_DATA.md`, `VISTA24_SECURITY_AUDIT.md`, `VISTA24_GO_LIVE_CHECKLIST.md`, `VISTA24_ROLLBACK_GUIDE.md`).
+
+### Verified
+- `vite build`: PASS · `tsc --noEmit`: PASS (0 errors) · `npm test`: **22/22** · `npm run test:integration`: **34/34** (8 suites) · Playwright Chromium E2E: **5/5** (**61/61** total).
+- `bun audit`: 0 critical / 0 high (3 moderate transitive build/dev-tooling advisories in `glob` / `minimatch`).
+- Live `curl` probes on `127.0.0.1:3000`: `/api/health` 200, `/api/ready` 200, `/api/does-not-exist-v56` 404 JSON, `/ads.txt` 200, `/robots.txt` 200, `/sitemap.xml` 200, `/sitemap-news.xml` 200, `/rss.xml` 200, `/api/ops/*` 401 JSON.
+
 ## [5.0.0-rc.1 — Operations Suite V5.3–V5.5] — 2026-12-25
 
 ### Added

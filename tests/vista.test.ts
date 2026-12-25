@@ -30,8 +30,12 @@ import {
   datesOverlap,
 } from '../src/lib/commercial.js';
 import {
+  acquireRedisLock,
   assertFinancialWriteAllowed,
   checkRedisEventDedupOutcome,
+  loadDurableJson,
+  persistDurableJson,
+  releaseRedisLock,
   setRedisFetchForTests,
 } from '../server/vistaPersistence.js';
 import {
@@ -58,8 +62,11 @@ import {
   createNewsroomAssignment,
   createSocialPostDraft,
   dispatchSocialPost,
+  listDeadLetterJobs,
+  pauseAllWorkflows,
   registerApprovedSource,
   resetAutomationForTests,
+  retryDeadLetterJob,
   runAutomationWorkflow,
   updateNewsroomAssignment,
 } from '../server/vistaAutomation.js';
@@ -72,6 +79,7 @@ import {
   listAiAgents,
   listCrmRecords,
   resetOperationsForTests,
+  testIntegrationConnection,
   triggerAiAgent,
   updateCrmStage,
 } from '../server/vistaOperations.js';
@@ -79,7 +87,7 @@ import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
   assert.equal(VISTA_BRAND, 'VISTA24');
-  assert.equal(VISTA_VERSION, '5.0.0-rc.1');
+  assert.equal(VISTA_VERSION, '5.6.0-rc.1');
   assert.equal(VISTA_MODULES.length, 9);
 });
 
@@ -558,5 +566,99 @@ test('V5.4–V5.5 CRM tenant isolation, Finance certainty separation, 9 AI Agent
   const exec = getExecutiveDashboard();
   assert.equal(exec.metrics.monthlyActiveUsers, 'NOT AVAILABLE');
 });
+
+test('V5.6 Redis distributed lock, durable JSON helpers, dead-letter queue retry, pause-all & Integration Hub test', async () => {
+  // 1. Redis distributed lock & durable JSON adapter
+  const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const store = new Map<string, string>();
+  process.env.UPSTASH_REDIS_REST_URL = 'https://mock-upstash.example';
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'test-token-1234567890';
+  setRedisFetchForTests(async (_url, init) => {
+    const cmd = JSON.parse(String(init?.body || '[]')) as (string | number)[];
+    const op = String(cmd[0] || '').toUpperCase();
+    const key = String(cmd[1] || '');
+    if (op === 'SET') {
+      const hasNx = cmd.includes('NX');
+      if (hasNx && store.has(key)) {
+        return new Response(JSON.stringify({ result: null }), { status: 200 });
+      }
+      store.set(key, String(cmd[2] ?? ''));
+      return new Response(JSON.stringify({ result: 'OK' }), { status: 200 });
+    }
+    if (op === 'GET') {
+      return new Response(JSON.stringify({ result: store.get(key) ?? null }), { status: 200 });
+    }
+    if (op === 'DEL') {
+      const deleted = store.delete(key) ? 1 : 0;
+      return new Response(JSON.stringify({ result: deleted }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ result: 'PONG' }), { status: 200 });
+  });
+  try {
+    const l1 = await acquireRedisLock('rss-sync', 'worker-a', 30);
+    assert.equal(l1.acquired, true);
+    assert.equal(l1.outcome, 'acquired');
+    const l2 = await acquireRedisLock('rss-sync', 'worker-b', 30);
+    assert.equal(l2.acquired, false);
+    assert.equal(l2.outcome, 'busy');
+    assert.equal(await releaseRedisLock('rss-sync', 'worker-b'), false);
+    assert.equal(await releaseRedisLock('rss-sync', 'worker-a'), true);
+
+    assert.equal(await persistDurableJson('automation-dlq', [{ id: 'j1' }], 3600), true);
+    const loaded = await loadDurableJson<{ id: string }[]>('automation-dlq');
+    assert.deepEqual(loaded, [{ id: 'j1' }]);
+  } finally {
+    setRedisFetchForTests(null);
+    if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+    else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+    if (prevToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    else process.env.UPSTASH_REDIS_REST_TOKEN = prevToken;
+  }
+
+  // 2. Dead-letter queue capture, manual retry, and emergency pause-all
+  resetAutomationForTests();
+  const failed = await runAutomationWorkflow({
+    workflowId: 'source_health_check',
+    trigger: 'manual',
+    actor: 'admin@vista24.asia',
+    idempotencyKey: 'dlq-test-1',
+    executor: async () => {
+      throw new Error('simulated transient outage');
+    },
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.status, 500);
+  const dlq = listDeadLetterJobs();
+  assert.equal(dlq.length, 1);
+  assert.equal(dlq[0].workflowId, 'source_health_check');
+  assert.equal(dlq[0].retried, false);
+
+  const retried = await retryDeadLetterJob(dlq[0].id, 'admin@vista24.asia', async () => ({
+    summary: 'Recovered cleanly',
+  }));
+  assert.equal(retried.ok, true);
+  assert.equal(retried.job?.retried, true);
+  assert.ok(pauseAllWorkflows() >= 1);
+
+  // 3. Integration Hub V5.6 statuses & live test without secret leak
+  resetOperationsForTests();
+  const hub = getIntegrationHub({ GEMINI_API_KEY: 'hidden-gemini-secret-999' });
+  const payments = hub.find((h) => h.id === 'payments');
+  assert.equal(payments?.status, 'DISABLED');
+  assert.ok(payments?.requiredEnv.length);
+  assert.ok(payments?.purpose);
+  assert.equal(JSON.stringify(hub).includes('hidden-gemini-secret-999'), false);
+
+  const payTest = await testIntegrationConnection('payments', {});
+  assert.equal(payTest.ok, true);
+  assert.equal(payTest.result?.outcome, 'DISABLED');
+
+  const missingTest = await testIntegrationConnection('groq', {});
+  assert.equal(missingTest.ok, false);
+  assert.equal(missingTest.status, 424);
+  assert.equal(missingTest.result?.outcome, 'NOT CONFIGURED');
+});
+
 
 

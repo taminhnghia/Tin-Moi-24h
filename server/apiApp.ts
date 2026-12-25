@@ -161,9 +161,12 @@ import {
   getSourceIntelligenceReport,
   listAutomationLogs,
   listAutomationWorkflows,
+  listDeadLetterJobs,
   listNewsroomAssignments,
   listSocialPosts,
+  pauseAllWorkflows,
   registerApprovedSource,
+  retryDeadLetterJob,
   runAutomationWorkflow,
   setSourceGovernance,
   setWorkflowEnabled,
@@ -183,6 +186,7 @@ import {
   getSecurityCenterSnapshot,
   listAiAgents,
   listCrmRecords,
+  testIntegrationConnection,
   triggerAiAgent,
   updateCrmStage,
   type AgentId,
@@ -6599,7 +6603,51 @@ Trả về JSON thuần theo mẫu:
     return res.json({
       workflows: listAutomationWorkflows(),
       logs: listAutomationLogs(50),
+      deadLetter: listDeadLetterJobs(50),
     });
+  });
+
+  router.get('/ops/automation/dead-letter', requireRole([...OPS_ADMINS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ jobs: listDeadLetterJobs(100) });
+  });
+
+  router.post('/ops/automation/pause-all', requireRole([...OPS_ADMINS]), (req, res) => {
+    const pausedCount = pauseAllWorkflows();
+    const user = getAuthenticatedUser(req);
+    appendServerAuditLog({
+      event: 'ops.automation.pause_all',
+      outcome: 'allowed',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'administrator',
+      route: '/api/ops/automation/pause-all',
+      method: 'POST',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `paused=${pausedCount}`,
+    });
+    return res.json({ ok: true, pausedCount });
+  });
+
+  router.post('/ops/automation/dead-letter/:id/retry', requireRole([...OPS_ADMINS]), async (req, res) => {
+    const jobId = String(req.params.id || '');
+    const user = getAuthenticatedUser(req);
+    const out = await retryDeadLetterJob(
+      jobId,
+      user?.email || user?.uid || 'admin',
+      async () => ({ summary: `Đã thử lại job Dead-Letter ${jobId}.` }),
+      Boolean(req.body?.humanApproved),
+    );
+    appendServerAuditLog({
+      event: 'ops.automation.dead_letter_retry',
+      outcome: out.ok ? 'allowed' : 'error',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'administrator',
+      route: `/api/ops/automation/dead-letter/${jobId}/retry`,
+      method: 'POST',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `status=${out.status}`,
+    });
+    return res.status(out.status).json(out);
   });
 
   router.put('/ops/automation/:id/toggle', requireRole([...OPS_ADMINS]), (req, res) => {
@@ -6736,7 +6784,16 @@ Trả về JSON thuần theo mẫu:
 
   router.post('/ops/crm', requireAuth, (req, res) => {
     const user = getAuthenticatedUser(req)!;
-    const out = createCrmRecord({ ...(req.body || {}), ownerUid: user.uid });
+    const out = createCrmRecord({
+      ownerUid: user.uid,
+      kind: req.body?.kind,
+      companyName: String(req.body?.companyName || ''),
+      contactName: req.body?.contactName !== undefined ? String(req.body.contactName) : undefined,
+      email: req.body?.email !== undefined ? String(req.body.email) : undefined,
+      estimatedValueVnd: req.body?.estimatedValueVnd ?? null,
+      followUpDate: req.body?.followUpDate !== undefined ? String(req.body.followUpDate) : null,
+      notes: req.body?.notes !== undefined ? String(req.body.notes) : undefined,
+    });
     return res.status(out.status).json(out.ok ? { record: out.item } : { error: out.error });
   });
 
@@ -6778,7 +6835,12 @@ Trả về JSON thuần theo mẫu:
   router.post('/ops/finance/entries', requireRole([...OPS_ADMINS]), (req, res) => {
     const user = getAuthenticatedUser(req);
     const out = addFinanceEntry({
-      ...(req.body || {}),
+      type: req.body?.type === 'revenue' ? 'revenue' : 'expense',
+      category: req.body?.category || 'operations',
+      certainty: req.body?.certainty === 'actual' || req.body?.certainty === 'estimated' ? req.body.certainty : 'forecast',
+      amountVnd: Number(req.body?.amountVnd),
+      description: String(req.body?.description || ''),
+      period: req.body?.period ? String(req.body.period) : undefined,
       createdBy: user?.email || user?.uid || 'admin',
       allowDegradedDraft: Boolean(req.body?.allowDegradedDraft),
     });
@@ -6788,6 +6850,23 @@ Trả về JSON thuần theo mẫu:
   router.get('/ops/integrations', requireRole([...OPS_ADMINS]), (_req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json({ integrations: getIntegrationHub() });
+  });
+
+  router.post('/ops/integrations/:id/test', requireRole([...OPS_ADMINS]), async (req, res) => {
+    const integrationId = String(req.params.id || '').slice(0, 40);
+    const out = await testIntegrationConnection(integrationId);
+    const user = getAuthenticatedUser(req);
+    appendServerAuditLog({
+      event: 'ops.integrations.test',
+      outcome: out.ok ? 'allowed' : 'info',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'administrator',
+      route: `/api/ops/integrations/${integrationId}/test`,
+      method: 'POST',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `outcome=${out.result?.outcome || 'error'}`,
+    });
+    return res.status(out.status).json(out);
   });
 
   router.get('/ops/cost-control', requireRole([...OPS_ADMINS]), (_req, res) => {

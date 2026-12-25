@@ -58,6 +58,18 @@ export interface AutomationLogEntry {
   timestamp: string;
 }
 
+export interface DeadLetterJob {
+  id: string;
+  workflowId: WorkflowId;
+  idempotencyKey: string;
+  actor: string;
+  attempts: number;
+  error: string;
+  failedAt: string;
+  retried: boolean;
+  retriedAt: string | null;
+}
+
 const DEFAULT_WORKFLOWS: AutomationWorkflowDef[] = [
   {
     id: 'rss_ingestion',
@@ -245,8 +257,10 @@ const workflows = new Map<WorkflowId, AutomationWorkflowDef>(
   DEFAULT_WORKFLOWS.map((w) => [w.id, { ...w }]),
 );
 const executionLogs: AutomationLogEntry[] = [];
+const deadLetterQueue: DeadLetterJob[] = [];
 const idempotencySeen = new Map<string, string>();
 const MAX_LOGS = 200;
+const MAX_DEAD_LETTER = 100;
 const MAX_IDEMPOTENCY = 500;
 
 export function listAutomationWorkflows(): AutomationWorkflowDef[] {
@@ -255,6 +269,21 @@ export function listAutomationWorkflows(): AutomationWorkflowDef[] {
 
 export function listAutomationLogs(limit = 50): AutomationLogEntry[] {
   return executionLogs.slice(0, Math.max(1, Math.min(200, limit)));
+}
+
+export function listDeadLetterJobs(limit = 50): DeadLetterJob[] {
+  return deadLetterQueue.slice(0, Math.max(1, Math.min(MAX_DEAD_LETTER, limit))).map((j) => ({ ...j }));
+}
+
+export function pauseAllWorkflows(): number {
+  let count = 0;
+  for (const wf of workflows.values()) {
+    if (wf.enabled) {
+      wf.enabled = false;
+      count += 1;
+    }
+  }
+  return count;
 }
 
 export function setWorkflowEnabled(
@@ -379,6 +408,13 @@ export async function runAutomationWorkflow(input: {
     } catch (err) {
       if (timer) clearTimeout(timer);
       lastError = err instanceof Error ? err.message : String(err);
+      if (attempts <= wf.maxRetries) {
+        const backoffMs = Math.min(1000, 60 * 2 ** (attempts - 1));
+        await new Promise<void>((resolve) => {
+          const bt = setTimeout(resolve, backoffMs);
+          if (typeof bt.unref === 'function') bt.unref();
+        });
+      }
     }
   }
 
@@ -397,12 +433,45 @@ export async function runAutomationWorkflow(input: {
     status: 'failed',
     attempts,
     durationMs,
-    summary: `Thất bại sau ${attempts} lần thử.`,
+    summary: `Thất bại sau ${attempts} lần thử (đã đưa vào Dead-Letter Queue).`,
     error: lastError.slice(0, 200),
     timestamp: wf.lastRunAt,
   };
   recordLog(failLog);
+  deadLetterQueue.unshift({
+    id: `dlq_${crypto.randomBytes(4).toString('hex')}`,
+    workflowId: wf.id,
+    idempotencyKey: idemKey,
+    actor: input.actor,
+    attempts,
+    error: lastError.slice(0, 200),
+    failedAt: wf.lastRunAt,
+    retried: false,
+    retriedAt: null,
+  });
+  if (deadLetterQueue.length > MAX_DEAD_LETTER) deadLetterQueue.length = MAX_DEAD_LETTER;
   return { ok: false, status: 500, log: failLog, workflow: { ...wf } };
+}
+
+export async function retryDeadLetterJob(
+  jobId: string,
+  actor: string,
+  executor: () => Promise<{ summary: string }>,
+  humanApproved = false,
+): Promise<{ ok: boolean; status: number; job?: DeadLetterJob; log?: AutomationLogEntry; error?: string }> {
+  const job = deadLetterQueue.find((j) => j.id === jobId);
+  if (!job) return { ok: false, status: 404, error: 'Không tìm thấy job trong Dead-Letter Queue.' };
+  const result = await runAutomationWorkflow({
+    workflowId: job.workflowId,
+    trigger: 'manual',
+    actor,
+    idempotencyKey: `${job.idempotencyKey}:retry:${Date.now().toString(36)}`,
+    humanApproved,
+    executor,
+  });
+  job.retried = true;
+  job.retriedAt = new Date().toISOString();
+  return { ok: result.ok, status: result.status, job: { ...job }, log: result.log };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -796,6 +865,7 @@ export function resetAutomationForTests(): void {
   assignments.clear();
   socialPosts.clear();
   executionLogs.length = 0;
+  deadLetterQueue.length = 0;
   idempotencySeen.clear();
   customSources.clear();
   sourceOverrides.clear();

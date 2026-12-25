@@ -128,6 +128,49 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
     void loadSection('automation');
   };
 
+  const pauseAll = async () => {
+    const res = await authedFetch('/api/ops/automation/pause-all', { method: 'POST' });
+    const json = await res.json();
+    if (!res.ok) setError(json.error || 'Failed to pause workflows');
+    else flash(isVi ? `Đã tạm dừng ${json.pausedCount} workflow.` : `Paused ${json.pausedCount} workflows.`);
+    void loadSection('automation');
+  };
+
+  const retryDeadLetter = async (jobId: string) => {
+    const res = await authedFetch(`/api/ops/automation/dead-letter/${encodeURIComponent(jobId)}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({ humanApproved: false }),
+    });
+    const json = await res.json();
+    if (!res.ok) setError(json.error || 'Retry failed');
+    else flash(json.log?.summary || (isVi ? 'Đã thử lại job.' : 'Job retried.'));
+    void loadSection('automation');
+  };
+
+  const approveSocial = async (postId: string) => {
+    const res = await authedFetch(`/api/ops/social/${encodeURIComponent(postId)}/approve`, { method: 'POST' });
+    const json = await res.json();
+    if (!res.ok) setError(json.error || 'Approve failed');
+    else flash(isVi ? 'Đã duyệt bài đăng MXH.' : 'Social post approved.');
+    void loadSection('social');
+  };
+
+  const dispatchSocial = async (postId: string) => {
+    const res = await authedFetch(`/api/ops/social/${encodeURIComponent(postId)}/dispatch`, { method: 'POST' });
+    const json = await res.json();
+    if (!res.ok) setError(json.error || 'Provider not configured');
+    else flash(json.post?.providerNote || 'Dispatched.');
+    void loadSection('social');
+  };
+
+  const testIntegration = async (id: string) => {
+    const res = await authedFetch(`/api/ops/integrations/${encodeURIComponent(id)}/test`, { method: 'POST' });
+    const json = await res.json();
+    if (!res.ok) setError(json.result?.message || json.error || `HTTP ${res.status}`);
+    else flash(json.result?.message || 'Integration test completed.');
+    void loadSection('integrations');
+  };
+
   const addAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await authedFetch('/api/ops/newsroom', {
@@ -246,7 +289,7 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#B91C1C]">
-            VISTA24 V5.3 – V5.5
+            VISTA24 V5.6.0-rc.1
           </p>
           <h2 className="font-serif text-xl font-bold">
             {isVi ? 'Trung tâm Tự động hóa & Vận hành Hợp nhất' : 'Unified Automation & Operations Suite'}
@@ -317,6 +360,15 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
       {/* AUTOMATION */}
       {section === 'automation' && (
         <div className="space-y-3">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void pauseAll()}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-500 text-amber-700 dark:text-amber-300"
+            >
+              {isVi ? 'Tạm dừng tất cả' : 'Pause All Workflows'}
+            </button>
+          </div>
           {(cur?.workflows || []).map((wf: any) => (
             <div key={wf.id} className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="space-y-0.5">
@@ -345,6 +397,28 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
               </div>
             </div>
           ))}
+          {(cur?.deadLetter || []).length > 0 && (
+            <div className="space-y-2 pt-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                Dead-Letter Queue ({cur.deadLetter.length})
+              </p>
+              {cur.deadLetter.map((job: any) => (
+                <div key={job.id} className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/20 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <p className="font-mono font-bold">{job.workflowId} · {job.id}</p>
+                    <p className="text-stone-600 dark:text-stone-400">{job.error}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void retryDeadLetter(job.id)}
+                    className="px-2.5 py-1 rounded bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 font-semibold"
+                  >
+                    {isVi ? 'Thử lại' : 'Retry'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -417,6 +491,34 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
               {isVi ? 'Lưu nháp' : 'Save Draft'}
             </button>
           </form>
+          {(cur?.posts || []).map((post: any) => (
+            <div key={post.id} className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="font-semibold">[{post.channel}] {post.caption}</p>
+                <p className="font-mono text-[10px] text-stone-500">{post.status} · {post.providerStatus}</p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {!post.humanApproved && (
+                  <button
+                    type="button"
+                    onClick={() => void approveSocial(post.id)}
+                    className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700 font-semibold"
+                  >
+                    {isVi ? 'Duyệt' : 'Approve'}
+                  </button>
+                )}
+                {post.humanApproved && post.status !== 'published' && (
+                  <button
+                    type="button"
+                    onClick={() => void dispatchSocial(post.id)}
+                    className="px-2.5 py-1 rounded bg-[#B91C1C] text-white font-semibold"
+                  >
+                    {isVi ? 'Gửi kênh' : 'Dispatch'}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -525,12 +627,33 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
       {section === 'integrations' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
           {(cur?.integrations || []).map((item: any) => (
-            <div key={item.id} className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-1">
-              <div className="flex justify-between gap-2">
-                <strong>{item.name}</strong>
-                <span className="font-mono text-[10px]">{item.status}</span>
+            <div key={item.id} className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-1.5">
+              <div className="flex justify-between items-start gap-2">
+                <div>
+                  <strong>{item.name}</strong>
+                  <p className="text-[10px] text-stone-500">{item.category} · {item.requiredOrOptional}</p>
+                </div>
+                <span className="font-mono text-[10px] font-bold">{item.status}</span>
               </div>
+              <p className="text-stone-600 dark:text-stone-300">{item.purpose}</p>
               <p className="text-stone-500">{item.detail}</p>
+              <p className="text-[10px] font-mono text-stone-500">Env: {(item.requiredEnv || []).join(', ')}</p>
+              <p className="text-[10px] text-stone-500">{item.estimatedCostNote}</p>
+              {item.lastError && (
+                <p className="text-[10px] text-amber-700 dark:text-amber-300">Last error: {item.lastError}</p>
+              )}
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-[10px] text-stone-400">
+                  {item.lastSuccessAt ? `OK: ${new Date(item.lastSuccessAt).toLocaleTimeString()}` : 'Not tested'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void testIntegration(item.id)}
+                  className="px-2 py-1 rounded border border-stone-300 dark:border-stone-700 font-semibold hover:bg-stone-100 dark:hover:bg-stone-800"
+                >
+                  {isVi ? 'Kiểm tra' : 'Test'}
+                </button>
+              </div>
             </div>
           ))}
         </div>

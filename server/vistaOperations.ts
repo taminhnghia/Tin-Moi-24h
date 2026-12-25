@@ -390,16 +390,25 @@ export function triggerAiAgent(input: {
 /* 5. Integration Hub (14 Providers, Zero Secrets Returned)                   */
 /* -------------------------------------------------------------------------- */
 
-export type HubStatus = 'NOT CONFIGURED' | 'CONFIGURED' | 'VERIFIED' | 'DEGRADED' | 'FAILED';
+export type HubStatus = 'NOT CONFIGURED' | 'CONFIGURED' | 'VERIFIED' | 'DEGRADED' | 'FAILED' | 'DISABLED';
 
 export interface IntegrationHubItem {
   id: string;
   name: string;
   category: string;
   status: HubStatus;
+  purpose: string;
+  requiredEnv: string[];
+  requiredOrOptional: 'required' | 'recommended' | 'optional';
+  freeTierNote: string;
+  estimatedCostNote: string;
+  lastSuccessAt: string | null;
+  lastError: string | null;
   detail: string;
   setupHint: string;
 }
+
+const integrationProbeState = new Map<string, { lastSuccessAt: string | null; lastError: string | null; failed?: boolean }>();
 
 export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
   const auth = getAuthRuntimeStatus(env);
@@ -408,22 +417,235 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
   const social = getSocialChannelStatuses(env);
   const configuredSocial = social.filter((s) => s.status === 'CONFIGURED').length;
 
+  const attachProbe = (item: Omit<IntegrationHubItem, 'lastSuccessAt' | 'lastError'>): IntegrationHubItem => {
+    const probe = integrationProbeState.get(item.id);
+    const status: HubStatus = probe?.failed && item.status !== 'NOT CONFIGURED' && item.status !== 'DISABLED' ? 'FAILED' : item.status;
+    return {
+      ...item,
+      status,
+      lastSuccessAt: probe?.lastSuccessAt ?? null,
+      lastError: probe?.lastError ?? null,
+    };
+  };
+
   return [
-    { id: 'firebase', name: 'Firebase Auth & Firestore', category: 'Core', status: auth.enforcing ? 'VERIFIED' : 'NOT CONFIGURED', detail: auth.enforcing ? 'X509 JWT verification active.' : 'Missing FIREBASE_PROJECT_ID.', setupHint: 'Set FIREBASE_PROJECT_ID and deploy firestore.rules.' },
-    { id: 'vercel', name: 'Vercel Hosting', category: 'Core', status: env.VERCEL ? 'VERIFIED' : 'NOT CONFIGURED', detail: env.VERCEL ? 'Running in Vercel runtime.' : 'Running in local/dev runtime.', setupHint: 'Deploy Preview first with separate Preview env vars.' },
-    { id: 'gemini', name: 'Google Gemini API', category: 'AI', status: env.GEMINI_API_KEY ? 'CONFIGURED' : 'NOT CONFIGURED', detail: env.GEMINI_API_KEY ? 'Key present on server.' : 'No server API key.', setupHint: 'Set GEMINI_API_KEY in server env (never VITE_*).' },
-    { id: 'groq', name: 'Groq Fallback API', category: 'AI', status: env.GROQ_API_KEY ? 'CONFIGURED' : 'NOT CONFIGURED', detail: env.GROQ_API_KEY ? 'Fallback key present.' : 'Optional fallback unset.', setupHint: 'Set GROQ_API_KEY in server env.' },
-    { id: 'openrouter', name: 'OpenRouter Fallback API', category: 'AI', status: env.OPENROUTER_API_KEY ? 'CONFIGURED' : 'NOT CONFIGURED', detail: env.OPENROUTER_API_KEY ? 'Fallback key present.' : 'Optional fallback unset.', setupHint: 'Set OPENROUTER_API_KEY in server env.' },
-    { id: 'ga4', name: 'Google Analytics 4', category: 'Analytics', status: env.VITE_GA4_MEASUREMENT_ID ? 'CONFIGURED' : 'NOT CONFIGURED', detail: env.VITE_GA4_MEASUREMENT_ID ? 'Consent Mode v2 gated.' : 'Measurement ID unset.', setupHint: 'Set VITE_GA4_MEASUREMENT_ID.' },
-    { id: 'gsc', name: 'Google Search Console', category: 'SEO', status: persistence.gscConfigured ? 'VERIFIED' : 'NOT CONFIGURED', detail: persistence.gscConfigured ? 'Verification meta tag active in initial HTML.' : 'Token unset.', setupHint: 'Set GSC_VERIFICATION / VITE_GSC_VERIFICATION.' },
-    { id: 'adsense', name: 'Google AdSense', category: 'Monetization', status: ads.publisherId ? 'CONFIGURED' : 'NOT CONFIGURED', detail: `Publisher ${ads.publisherId || 'unset'}; /ads.txt live.`, setupHint: 'Add real Slot IDs and verify CMP on vista24.asia.' },
-    { id: 'redis', name: 'Upstash Redis REST', category: 'Persistence', status: persistence.redisUrlConfigured || persistence.redisRestConfigured ? 'CONFIGURED' : 'NOT CONFIGURED', detail: persistence.redisUrlConfigured || persistence.redisRestConfigured ? 'Redis config present.' : 'In-memory fallback active (not durable on serverless).', setupHint: 'Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.' },
-    { id: 'email', name: 'Email / Newsletter Provider', category: 'Growth', status: env.RESEND_API_KEY || env.SMTP_HOST ? (String(env.NEWSLETTER_SENDER_VERIFIED).toLowerCase() === 'true' ? 'CONFIGURED' : 'DEGRADED') : 'NOT CONFIGURED', detail: env.RESEND_API_KEY || env.SMTP_HOST ? 'Provider set; verify sender domain.' : 'Sending disabled (returns 503).', setupHint: 'Set RESEND_API_KEY, NEWSLETTER_FROM_EMAIL, NEWSLETTER_SENDER_VERIFIED=true.' },
-    { id: 'payments', name: 'Payment Gateways', category: 'Commercial', status: String(env.VISTA_ENABLE_BILLING).toLowerCase() === 'true' ? 'CONFIGURED' : 'NOT CONFIGURED', detail: 'Automated billing disabled by default.', setupHint: 'Configure Stripe/VNPay/MoMo + owner approval before enabling.' },
-    { id: 'social', name: 'Official Social APIs', category: 'Distribution', status: configuredSocial > 0 ? 'CONFIGURED' : 'NOT CONFIGURED', detail: `${configuredSocial}/${social.length} channels configured.`, setupHint: 'Set tokens per channel (Facebook, LinkedIn, Threads, Telegram).' },
-    { id: 'webhooks', name: 'SOCIVI / External Webhooks', category: 'Distribution', status: env.SOCIVI_WEBHOOK_URL ? 'CONFIGURED' : 'NOT CONFIGURED', detail: env.SOCIVI_WEBHOOK_URL ? 'Webhook URL set.' : 'Optional scheduler webhook unset.', setupHint: 'Set SOCIVI_WEBHOOK_URL & SOCIVI_WEBHOOK_SECRET.' },
-    { id: 'monitoring', name: 'Error Monitoring (Sentry/OTel)', category: 'Operations', status: env.SENTRY_DSN ? 'CONFIGURED' : 'NOT CONFIGURED', detail: env.SENTRY_DSN ? 'DSN present.' : 'Structured JSON logs active on stdout.', setupHint: 'Set SENTRY_DSN on server for external alerting.' },
+    attachProbe({
+      id: 'firebase', name: 'Firebase Auth & Firestore', category: 'Core',
+      status: auth.enforcing ? 'VERIFIED' : 'NOT CONFIGURED',
+      purpose: 'Authentication, RBAC, and durable client Firestore persistence.',
+      requiredEnv: ['FIREBASE_PROJECT_ID', 'VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_PROJECT_ID'],
+      requiredOrOptional: 'required',
+      freeTierNote: 'Firebase Spark free tier covers initial launch.',
+      estimatedCostNote: '$0 under Spark quota; Blaze pay-as-you-go if exceeded.',
+      detail: auth.enforcing ? 'X509 JWT verification active.' : 'Missing FIREBASE_PROJECT_ID.',
+      setupHint: 'Set FIREBASE_PROJECT_ID and deploy firestore.rules.',
+    }),
+    attachProbe({
+      id: 'vercel', name: 'Vercel Hosting', category: 'Core',
+      status: env.VERCEL ? 'VERIFIED' : 'NOT CONFIGURED',
+      purpose: 'Serverless API hosting, static CDN, and custom domain routing.',
+      requiredEnv: ['VERCEL', 'SITE_URL'],
+      requiredOrOptional: 'required',
+      freeTierNote: 'Hobby free tier for non-commercial preview; Pro recommended for production teams.',
+      estimatedCostNote: '$0 (Hobby) / ~$20/mo (Pro when commercial).',
+      detail: env.VERCEL ? 'Running in Vercel runtime.' : 'Running in local/dev runtime.',
+      setupHint: 'Deploy Preview first with separate Preview env vars.',
+    }),
+    attachProbe({
+      id: 'redis', name: 'Upstash Redis REST', category: 'Persistence',
+      status: persistence.redisRestConfigured ? 'CONFIGURED' : (persistence.redisUrlConfigured ? 'DEGRADED' : 'NOT CONFIGURED'),
+      purpose: 'Distributed cache, rate limits, SET NX EX dedup, locks, and operational state.',
+      requiredEnv: ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'],
+      requiredOrOptional: 'recommended',
+      freeTierNote: 'Upstash free tier supports early traffic.',
+      estimatedCostNote: '$0 free tier; metered pay-as-you-go at scale.',
+      detail: persistence.redisRestConfigured ? 'REST credentials present.' : 'In-memory fallback active (not durable on serverless).',
+      setupHint: 'Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.',
+    }),
+    attachProbe({
+      id: 'gemini', name: 'Google Gemini API', category: 'AI',
+      status: env.GEMINI_API_KEY ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Primary server-side summarization and intelligence synthesis.',
+      requiredEnv: ['GEMINI_API_KEY'],
+      requiredOrOptional: 'recommended',
+      freeTierNote: 'Google AI Studio free tier has daily rate limits.',
+      estimatedCostNote: '$0 within free tier; token-metered on paid tier.',
+      detail: env.GEMINI_API_KEY ? 'Key present on server.' : 'No server API key.',
+      setupHint: 'Set GEMINI_API_KEY in server env (never VITE_*).',
+    }),
+    attachProbe({
+      id: 'groq', name: 'Groq Fallback API', category: 'AI',
+      status: env.GROQ_API_KEY ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Secondary fast AI fallback when primary hits quota or fails.',
+      requiredEnv: ['GROQ_API_KEY'],
+      requiredOrOptional: 'optional',
+      freeTierNote: 'Free tier available with strict RPM limits.',
+      estimatedCostNote: '$0 free tier; usage-based paid tier.',
+      detail: env.GROQ_API_KEY ? 'Fallback key present.' : 'Optional fallback unset.',
+      setupHint: 'Set GROQ_API_KEY in server env.',
+    }),
+    attachProbe({
+      id: 'openrouter', name: 'OpenRouter Fallback API', category: 'AI',
+      status: env.OPENROUTER_API_KEY ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Tertiary AI gateway fallback.',
+      requiredEnv: ['OPENROUTER_API_KEY'],
+      requiredOrOptional: 'optional',
+      freeTierNote: 'Select free models have rate limits.',
+      estimatedCostNote: '$0 free models; prepaid credits for commercial.',
+      detail: env.OPENROUTER_API_KEY ? 'Fallback key present.' : 'Optional fallback unset.',
+      setupHint: 'Set OPENROUTER_API_KEY in server env.',
+    }),
+    attachProbe({
+      id: 'ga4', name: 'Google Analytics 4', category: 'Analytics',
+      status: env.VITE_GA4_MEASUREMENT_ID ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Consent-gated audience traffic & engagement measurement.',
+      requiredEnv: ['VITE_GA4_MEASUREMENT_ID'],
+      requiredOrOptional: 'recommended',
+      freeTierNote: 'GA4 standard property is free.',
+      estimatedCostNote: '$0.',
+      detail: env.VITE_GA4_MEASUREMENT_ID ? 'Consent Mode v2 gated.' : 'Measurement ID unset.',
+      setupHint: 'Set VITE_GA4_MEASUREMENT_ID.',
+    }),
+    attachProbe({
+      id: 'gsc', name: 'Google Search Console', category: 'SEO',
+      status: persistence.gscConfigured ? 'VERIFIED' : 'NOT CONFIGURED',
+      purpose: 'Search indexing verification and sitemap monitoring.',
+      requiredEnv: ['GSC_VERIFICATION', 'VITE_GSC_VERIFICATION'],
+      requiredOrOptional: 'required',
+      freeTierNote: 'Free Google webmaster tool.',
+      estimatedCostNote: '$0.',
+      detail: persistence.gscConfigured ? 'Verification meta tag active in initial HTML.' : 'Token unset.',
+      setupHint: 'Set GSC_VERIFICATION / VITE_GSC_VERIFICATION.',
+    }),
+    attachProbe({
+      id: 'adsense', name: 'Google AdSense', category: 'Monetization',
+      status: ads.publisherId ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Consent-gated display advertising across 8 managed placements.',
+      requiredEnv: ['ADSENSE_PUBLISHER_ID'],
+      requiredOrOptional: 'recommended',
+      freeTierNote: 'Revenue-share program; requires domain review.',
+      estimatedCostNote: '$0 cost (requires real Slot IDs).',
+      detail: `Publisher ${ads.publisherId || 'unset'}; /ads.txt live.`,
+      setupHint: 'Add real Slot IDs and verify CMP on vista24.asia.',
+    }),
+    attachProbe({
+      id: 'email', name: 'Email / Newsletter Provider', category: 'Growth',
+      status: env.RESEND_API_KEY || env.SMTP_HOST ? (String(env.NEWSLETTER_SENDER_VERIFIED).toLowerCase() === 'true' ? 'CONFIGURED' : 'DEGRADED') : 'NOT CONFIGURED',
+      purpose: 'Double opt-in confirmation & scheduled newsletter dispatch.',
+      requiredEnv: ['RESEND_API_KEY', 'NEWSLETTER_FROM_EMAIL', 'NEWSLETTER_SENDER_VERIFIED'],
+      requiredOrOptional: 'recommended',
+      freeTierNote: 'Resend free tier covers up to starter volume after DNS verification.',
+      estimatedCostNote: '$0 starter tier; ~$20/mo at higher send volume.',
+      detail: env.RESEND_API_KEY || env.SMTP_HOST ? 'Provider set; verify sender domain.' : 'Sending disabled (returns 503).',
+      setupHint: 'Set RESEND_API_KEY, NEWSLETTER_FROM_EMAIL, NEWSLETTER_SENDER_VERIFIED=true.',
+    }),
+    attachProbe({
+      id: 'payments', name: 'Payment Gateways', category: 'Commercial',
+      status: String(env.VISTA_ENABLE_BILLING).toLowerCase() === 'true' ? 'CONFIGURED' : 'DISABLED',
+      purpose: 'Paid memberships & self-serve ad checkout (disabled until approved).',
+      requiredEnv: ['VISTA_ENABLE_BILLING', 'STRIPE_SECRET_KEY / VNPAY_HASH_SECRET'],
+      requiredOrOptional: 'optional',
+      freeTierNote: 'Transaction fee based; no fixed cost while disabled.',
+      estimatedCostNote: 'Disabled ($0) until owner enables billing.',
+      detail: String(env.VISTA_ENABLE_BILLING).toLowerCase() === 'true' ? 'Billing flag enabled.' : 'Intentionally DISABLED until owner approval.',
+      setupHint: 'Configure Stripe/VNPay/MoMo + owner approval before enabling.',
+    }),
+    attachProbe({
+      id: 'social', name: 'Official Social APIs', category: 'Distribution',
+      status: configuredSocial > 0 ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Human-approved posting to Facebook, LinkedIn, Threads, Telegram.',
+      requiredEnv: ['FACEBOOK_PAGE_ACCESS_TOKEN', 'LINKEDIN_ACCESS_TOKEN', 'TELEGRAM_BOT_TOKEN'],
+      requiredOrOptional: 'optional',
+      freeTierNote: 'Official APIs are free within platform app limits.',
+      estimatedCostNote: '$0.',
+      detail: `${configuredSocial}/${social.length} channels configured.`,
+      setupHint: 'Set tokens per channel (Facebook, LinkedIn, Threads, Telegram).',
+    }),
+    attachProbe({
+      id: 'webhooks', name: 'SOCIVI / External Webhooks', category: 'Distribution',
+      status: env.SOCIVI_WEBHOOK_URL ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Outbound signed webhook for approved social scheduling.',
+      requiredEnv: ['SOCIVI_WEBHOOK_URL', 'SOCIVI_WEBHOOK_SECRET'],
+      requiredOrOptional: 'optional',
+      freeTierNote: 'Depends on external scheduler plan.',
+      estimatedCostNote: '$0 on VISTA24 side.',
+      detail: env.SOCIVI_WEBHOOK_URL ? 'Webhook URL set.' : 'Optional scheduler webhook unset.',
+      setupHint: 'Set SOCIVI_WEBHOOK_URL & SOCIVI_WEBHOOK_SECRET.',
+    }),
+    attachProbe({
+      id: 'monitoring', name: 'Error Monitoring (Sentry/OTel)', category: 'Operations',
+      status: env.SENTRY_DSN ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'External exception alerting and trace correlation.',
+      requiredEnv: ['SENTRY_DSN'],
+      requiredOrOptional: 'recommended',
+      freeTierNote: 'Sentry developer free tier covers low error volume.',
+      estimatedCostNote: '$0 free tier; paid tier for team retention.',
+      detail: env.SENTRY_DSN ? 'DSN present.' : 'Structured JSON logs active on stdout.',
+      setupHint: 'Set SENTRY_DSN on server for external alerting.',
+    }),
   ];
+}
+
+export async function testIntegrationConnection(
+  id: string,
+  env = process.env,
+): Promise<{ ok: boolean; status: number; result?: { id: string; outcome: HubStatus; latencyMs: number; message: string; checkedAt: string }; error?: string }> {
+  const checkedAt = new Date().toISOString();
+  const hub = getIntegrationHub(env);
+  const item = hub.find((h) => h.id === id);
+  if (!item) return { ok: false, status: 404, error: `Không tìm thấy integration "${id}".` };
+
+  const started = Date.now();
+  let outcome: HubStatus = item.status;
+  let message = item.detail;
+  let ok = false;
+
+  if (id === 'redis') {
+    const { probePersistenceHealth } = await import('./vistaPersistence.js');
+    const probe = await probePersistenceHealth(env);
+    outcome = probe.redis.reachable ? 'VERIFIED' : probe.redis.configured ? 'FAILED' : 'NOT CONFIGURED';
+    message = probe.redis.reachable
+      ? `Redis PING OK (${probe.redis.latencyMs}ms).`
+      : probe.redis.error || 'Redis not configured.';
+    ok = probe.redis.reachable;
+  } else if (id === 'firebase') {
+    const auth = getAuthRuntimeStatus(env);
+    outcome = auth.enforcing ? 'VERIFIED' : 'NOT CONFIGURED';
+    message = auth.enforcing
+      ? `X509 JWT verifier active for project ${auth.projectId}.`
+      : 'FIREBASE_PROJECT_ID missing.';
+    ok = auth.enforcing;
+  } else if (id === 'payments' && item.status === 'DISABLED') {
+    outcome = 'DISABLED';
+    message = 'Billing is intentionally disabled until owner approval.';
+    ok = true;
+  } else if (item.status === 'NOT CONFIGURED') {
+    outcome = 'NOT CONFIGURED';
+    message = `Missing required env vars: ${item.requiredEnv.join(', ')}.`;
+    ok = false;
+  } else {
+    outcome = item.status === 'VERIFIED' ? 'VERIFIED' : item.status;
+    message = `Configuration verified present (${item.category}); no external destructive action sent.`;
+    ok = outcome === 'VERIFIED' || outcome === 'CONFIGURED';
+  }
+
+  integrationProbeState.set(id, {
+    lastSuccessAt: ok ? checkedAt : (integrationProbeState.get(id)?.lastSuccessAt ?? null),
+    lastError: ok ? null : message,
+    failed: outcome === 'FAILED',
+  });
+
+  return {
+    ok,
+    status: ok ? 200 : item.status === 'NOT CONFIGURED' ? 424 : 503,
+    result: {
+      id,
+      outcome,
+      latencyMs: Date.now() - started,
+      message,
+      checkedAt,
+    },
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -518,7 +740,7 @@ export function getSecurityCenterSnapshot() {
 export function buildNonDestructiveBackupExport() {
   return {
     exportedAt: new Date().toISOString(),
-    schemaVersion: 'vista24-ops-v5.5',
+    schemaVersion: 'vista24-ops-v5.6',
     note: 'Bản sao lưu cấu hình & siêu dữ liệu vận hành (không chứa mật khẩu, API key hay token).',
     automationWorkflows: listAutomationWorkflows(),
     automationLogs: listAutomationLogs(50),
@@ -539,6 +761,7 @@ export function buildNonDestructiveBackupExport() {
 export function resetOperationsForTests(): void {
   crmRecords.clear();
   financeEntries.clear();
+  integrationProbeState.clear();
   agentLogs.length = 0;
   for (const a of DEFAULT_AGENTS) {
     agents.set(a.id, { ...a });

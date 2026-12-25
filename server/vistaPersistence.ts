@@ -401,6 +401,78 @@ export async function setRedisJson(key: string, value: unknown, ttlSec = 300): P
 }
 
 /**
+ * Distributed lock via Redis SET NX EX to prevent duplicate cron/automation runs
+ * across concurrent Vercel serverless instances.
+ */
+export async function acquireRedisLock(
+  lockName: string,
+  ownerToken: string,
+  ttlSec = 60,
+): Promise<{ acquired: boolean; outcome: 'acquired' | 'busy' | 'error' | 'unconfigured'; error?: string }> {
+  if (!isRedisRestConfigured()) {
+    return { acquired: false, outcome: 'unconfigured' };
+  }
+  const safeKey = `vista24:lock:${String(lockName).slice(0, 100)}`;
+  const ttl = Math.max(5, Math.min(3600, Math.round(ttlSec)));
+  const exec = await redisRestExecute<string | null>(['SET', safeKey, ownerToken, 'NX', 'EX', ttl]);
+  if (!exec.ok) {
+    return { acquired: false, outcome: 'error', error: exec.error };
+  }
+  if (exec.result === 'OK') {
+    return { acquired: true, outcome: 'acquired' };
+  }
+  return { acquired: false, outcome: 'busy' };
+}
+
+export async function releaseRedisLock(lockName: string, ownerToken: string): Promise<boolean> {
+  if (!isRedisRestConfigured()) return false;
+  const safeKey = `vista24:lock:${String(lockName).slice(0, 100)}`;
+  // Verify ownership before releasing to avoid removing another worker's lock
+  const current = await redisRestExecute<string | null>(['GET', safeKey]);
+  if (!current.ok || current.result !== ownerToken) return false;
+  const del = await redisRestExecute<number>(['DEL', safeKey]);
+  return del.ok && (del.result ?? 0) >= 1;
+}
+
+/**
+ * Durable JSON state persistence helper over Upstash Redis REST (no TTL or long TTL).
+ * Intended for non-financial operational state (automation logs, dead-letter queue,
+ * source governance overrides) across serverless cold starts.
+ */
+export async function persistDurableJson(
+  namespace: string,
+  value: unknown,
+  ttlSec = 30 * 86400,
+): Promise<boolean> {
+  if (!isRedisRestConfigured()) return false;
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized.length > 512_000) return false;
+    const safeKey = `vista24:state:${String(namespace).slice(0, 100)}`;
+    const args: (string | number)[] = ['SET', safeKey, serialized];
+    if (ttlSec > 0) {
+      args.push('EX', Math.max(60, Math.min(365 * 86400, Math.round(ttlSec))));
+    }
+    const exec = await redisRestExecute<string>(args);
+    return exec.ok && exec.result === 'OK';
+  } catch {
+    return false;
+  }
+}
+
+export async function loadDurableJson<T>(namespace: string): Promise<T | null> {
+  if (!isRedisRestConfigured()) return null;
+  const safeKey = `vista24:state:${String(namespace).slice(0, 100)}`;
+  const exec = await redisRestExecute<string | null>(['GET', safeKey]);
+  if (!exec.ok || typeof exec.result !== 'string') return null;
+  try {
+    return JSON.parse(exec.result) as T;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Live persistence connectivity check — pings Redis REST and probes Firestore REST
  * configuration rather than merely checking env var presence.
  */

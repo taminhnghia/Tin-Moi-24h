@@ -100,7 +100,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(h.status, 200);
     const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
     assert.equal(hj.brand, 'VISTA24');
-    assert.equal(hj.version, '5.0.0-rc.1');
+    assert.equal(hj.version, '5.6.0-rc.1');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
 
     const st = await fetch(`${baseUrl}/api/vista/status`);
@@ -109,7 +109,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
       version: string;
       integrations: Record<string, string>;
     };
-    assert.equal(stJson.version, '5.0.0-rc.1');
+    assert.equal(stJson.version, '5.6.0-rc.1');
     assert.equal(stJson.integrations.billing, 'DISABLED');
     assert.equal(stJson.integrations.autoPublish, 'DISABLED');
     assert.equal(stJson.integrations.backgroundPush, 'DISABLED');
@@ -951,7 +951,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     assert.ok(readyRes.headers.get('x-request-id'));
     const readyJson = (await readyRes.json()) as { ready: boolean; version: string };
     assert.equal(readyJson.ready, true);
-    assert.equal(readyJson.version, '5.0.0-rc.1');
+    assert.equal(readyJson.version, '5.6.0-rc.1');
 
     assert.equal((await fetch(`${baseUrl}/api/vista/integrations`)).status, 401);
     assert.equal(
@@ -1007,7 +1007,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
       regions: unknown[];
       releaseFlags: { billingEnabled: boolean; autoPublishEnabled: boolean };
     };
-    assert.equal(mdJson.version, '5.0.0-rc.1');
+    assert.equal(mdJson.version, '5.6.0-rc.1');
     assert.equal(mdJson.industries.length, 16);
     assert.equal(mdJson.regions.length, 5);
     assert.equal(mdJson.releaseFlags.billingEnabled, false);
@@ -1156,7 +1156,37 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     });
     assert.equal(exportRes.status, 200);
     const expJson = (await exportRes.json()) as { schemaVersion: string };
-    assert.equal(expJson.schemaVersion, 'vista24-ops-v5.5');
+    assert.equal(expJson.schemaVersion, 'vista24-ops-v5.6');
+
+    // V5.6 dead-letter queue, pause-all, integration live test & unknown API JSON 404
+    assert.equal((await fetch(`${baseUrl}/api/ops/automation/dead-letter`)).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/ops/automation/dead-letter`, { headers: { Authorization: 'Bearer valid-user' } })).status,
+      403,
+    );
+    const dlqRes = await fetch(`${baseUrl}/api/ops/automation/dead-letter`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(dlqRes.status, 200);
+
+    const pauseRes = await fetch(`${baseUrl}/api/ops/automation/pause-all`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(pauseRes.status, 200);
+
+    const intTestRes = await fetch(`${baseUrl}/api/ops/integrations/payments/test`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(intTestRes.status, 200);
+    const intTestJson = (await intTestRes.json()) as { ok: boolean; result: { outcome: string } };
+    assert.equal(intTestJson.ok, true);
+    assert.equal(intTestJson.result.outcome, 'DISABLED');
+
+    const missingApiRes = await fetch(`${baseUrl}/api/does-not-exist-v56`);
+    assert.equal(missingApiRes.status, 404);
+    assert.ok((missingApiRes.headers.get('content-type') || '').includes('application/json'));
   });
 });
 

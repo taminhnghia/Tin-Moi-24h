@@ -1,12 +1,16 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('VISTA24 V5.0 Smoke E2E', () => {
-  test('loads homepage, verifies GSC meta tag in initial HTML, and exposes health v5.0.0-rc.1', async ({ page, request }) => {
+test.describe('VISTA24 V5.6 Smoke E2E', () => {
+  test('loads homepage, verifies GSC meta tag in initial HTML, and exposes health v5.6.0-rc.1', async ({ page, request }) => {
     const health = await request.get('/api/health');
     expect(health.ok()).toBeTruthy();
     const json = await health.json();
     expect(json.brand).toBe('VISTA24');
-    expect(json.version).toBe('5.0.0-rc.1');
+    expect(json.version).toBe('5.6.0-rc.1');
+
+    const missingApi = await request.get('/api/does-not-exist-v56');
+    expect(missingApi.status()).toBe(404);
+    expect(missingApi.headers()['content-type'] || '').toContain('application/json');
 
     const rawHtml = await (await request.get('/')).text();
     expect(rawHtml).toContain('google-site-verification');
