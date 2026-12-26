@@ -122,17 +122,28 @@ import {
   listCampaignRequests,
   listCommercialInquiries,
   listCommercialInvoices,
+  createRefundRequest,
+  listCoupons,
   listPackages,
+  listRefundRequests,
   settleCommercialInvoiceFromWebhook,
   submitCommercialInquiry,
   transitionCampaignLifecycle,
   updateCommercialSettings,
+  updateRefundRequestStatus,
   upsertAdvertiserProfile,
   upsertAffiliate,
   upsertAgency,
+  upsertCoupon,
   upsertPackage,
+  validateCouponCode,
 } from './vistaCommercial.js';
-import { getDemoModeStatus } from './vistaDemoMode.js';
+import {
+  getDemoModeStatus,
+  getDemoRobotsHeader,
+  getSyntheticSandboxFixtures,
+  resetDemoSandboxState,
+} from './vistaDemoMode.js';
 import {
   buildIntelligenceSnapshot,
   buildRadarReport,
@@ -141,12 +152,22 @@ import {
   semanticSearchArticles,
 } from './vistaIntelligence.js';
 import {
+  AD_FORMAT_CATALOG,
   ASEAN_EXPANSION_CATALOG,
+  CONTENT_RIGHTS_PROFILES,
+  EDITORIAL_WORKFLOW_STAGES,
   getV5ReleaseFlags,
   MARKET_INTELLIGENCE_CATALOG,
+  MASTER_CATEGORIES,
   MASTER_INDUSTRIES,
   MASTER_REGIONS,
+  MASTER_ROLES,
   MEMBERSHIP_PLANS,
+  NOTIFICATION_TEMPLATES,
+  PAYMENT_STATUSES,
+  SOCIAL_CHANNEL_CATALOG,
+  SOURCE_RELIABILITY_TIERS,
+  SUPPORTED_LANGUAGES,
 } from './vistaMasterData.js';
 import { listNewsroomTemplates } from './vistaNewsroomTemplates.js';
 import {
@@ -2538,6 +2559,10 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    const demoRobots = getDemoRobotsHeader();
+    if (demoRobots) {
+      res.setHeader('X-Robots-Tag', demoRobots);
+    }
     const p = req.path || '';
     let kind: RateLimitClass = 'default';
     if (p.startsWith('/ai/')) kind = 'ai';
@@ -6446,8 +6471,18 @@ Trả về JSON thuần theo mẫu:
     res.setHeader('Cache-Control', buildSwrCacheHeader(300, 900));
     return res.json({
       version: VISTA_VERSION,
+      categories: MASTER_CATEGORIES,
       industries: MASTER_INDUSTRIES,
       regions: MASTER_REGIONS,
+      sourceReliabilityTiers: SOURCE_RELIABILITY_TIERS,
+      contentRightsProfiles: CONTENT_RIGHTS_PROFILES,
+      languages: SUPPORTED_LANGUAGES,
+      roles: MASTER_ROLES,
+      adFormats: AD_FORMAT_CATALOG,
+      paymentStatuses: PAYMENT_STATUSES,
+      editorialWorkflowStages: EDITORIAL_WORKFLOW_STAGES,
+      notificationTemplates: NOTIFICATION_TEMPLATES,
+      socialChannels: SOCIAL_CHANNEL_CATALOG,
       membershipPlans: MEMBERSHIP_PLANS,
       aseanExpansion: ASEAN_EXPANSION_CATALOG,
       contentTemplatesCount: listNewsroomTemplates().length,
@@ -6808,6 +6843,29 @@ Trả về JSON thuần theo mẫu:
   router.get('/ops/demo-mode', requireRole([...OPS_ADMINS]), (_req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json(getDemoModeStatus());
+  });
+
+  router.get('/ops/demo-mode/fixtures', requireRole([...OPS_ADMINS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const out = getSyntheticSandboxFixtures();
+    return res.status(out.enabled ? 200 : 403).json(out);
+  });
+
+  router.post('/ops/demo-mode/reset', requireRole([...OPS_ADMINS]), (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const user = getAuthenticatedUser(req);
+    const out = resetDemoSandboxState();
+    appendServerAuditLog({
+      event: 'demo_sandbox_reset',
+      outcome: out.ok ? 'allowed' : 'denied',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'guest',
+      route: '/api/ops/demo-mode/reset',
+      method: 'POST',
+      ip: req.ip || 'unknown',
+      detail: out.ok ? `Demo sandbox reset #${out.demoResetCount}` : out.error || 'blocked',
+    });
+    return res.status(out.status).json(out);
   });
 
   router.get('/ops/payments/payos/status', requireRole([...OPS_ADMINS]), (_req, res) => {
@@ -7307,6 +7365,51 @@ Trả về JSON thuần theo mẫu:
 
   router.get('/commercial/inquiries', requireRole([...COMMERCIAL_VIEWERS]), (_req, res) => {
     return res.json({ inquiries: listCommercialInquiries() });
+  });
+
+  // V6.0.0-rc.4 Coupons/Promotions & Refund Ledger (manual/fail-closed while VISTA_ENABLE_BILLING=false)
+  router.get('/commercial/coupons', requireRole([...COMMERCIAL_STAFF]), (_req, res) => {
+    return res.json({ coupons: listCoupons(), billingActive: String(process.env.VISTA_ENABLE_BILLING || '').toLowerCase() === 'true' });
+  });
+
+  router.post('/commercial/coupons', requireRole([...COMMERCIAL_STAFF]), (req, res) => {
+    const out = upsertCoupon(req.body || {});
+    return res.status(out.status).json(out);
+  });
+
+  router.post('/commercial/coupons/validate', requireAuth, (req, res) => {
+    const out = validateCouponCode(String(req.body?.code || ''), Number(req.body?.subtotalVnd || 0));
+    return res.status(out.valid ? 200 : 400).json(out);
+  });
+
+  router.get('/commercial/refunds', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const isStaff = ['finance_manager', 'commercial_manager', 'administrator', 'super_admin'].includes(user.role);
+    return res.json({ refunds: listRefundRequests({ ownerUid: user.uid, isStaff }) });
+  });
+
+  router.post('/commercial/refunds', requireAuth, (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const isStaff = ['finance_manager', 'commercial_manager', 'administrator', 'super_admin'].includes(user.role);
+    const out = createRefundRequest({
+      invoiceId: String(req.body?.invoiceId || ''),
+      requestedByUid: user.uid,
+      reason: String(req.body?.reason || ''),
+      isStaff,
+      source: 'server_api',
+      allowDegradedDraft: req.body?.allowDegradedDraft === true,
+    });
+    return res.status(out.status).json(out);
+  });
+
+  router.put('/commercial/refunds/:id/status', requireRole([...COMMERCIAL_STAFF]), (req, res) => {
+    const user = getAuthenticatedUser(req)!;
+    const out = updateRefundRequestStatus(
+      String(req.params.id || ''),
+      String(req.body?.status || '') as Parameters<typeof updateRefundRequestStatus>[1],
+      user.email || user.uid,
+    );
+    return res.status(out.status).json(out);
   });
 
   // Advertiser Self-Service Portal (strictly authenticated & tenant-isolated)

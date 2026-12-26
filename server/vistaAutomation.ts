@@ -411,8 +411,7 @@ export async function runAutomationWorkflow(input: {
       if (attempts <= wf.maxRetries) {
         const backoffMs = Math.min(1000, 60 * 2 ** (attempts - 1));
         await new Promise<void>((resolve) => {
-          const bt = setTimeout(resolve, backoffMs);
-          if (typeof bt.unref === 'function') bt.unref();
+          setTimeout(resolve, backoffMs);
         });
       }
     }
@@ -688,7 +687,15 @@ export function getSourceIntelligenceReport() {
 /* Social Distribution Workspace (with SOCIVI & Webhook Support)              */
 /* -------------------------------------------------------------------------- */
 
-export type SocialChannel = 'facebook' | 'linkedin' | 'threads' | 'telegram' | 'socivi_webhook';
+export type SocialChannel =
+  | 'facebook'
+  | 'youtube'
+  | 'tiktok'
+  | 'linkedin'
+  | 'threads'
+  | 'telegram'
+  | 'socivi_webhook'
+  | 'tim_tech_hub';
 
 export interface SocialPostDraft {
   id: string;
@@ -718,6 +725,18 @@ export function getSocialChannelStatuses(env = process.env) {
       requiredEnv: ['FACEBOOK_PAGE_ID', 'FACEBOOK_PAGE_ACCESS_TOKEN'],
     },
     {
+      channel: 'youtube' as SocialChannel,
+      label: 'YouTube Data API',
+      status: env.YOUTUBE_API_KEY && env.YOUTUBE_CHANNEL_ID ? 'CONFIGURED' : 'NOT CONFIGURED',
+      requiredEnv: ['YOUTUBE_CHANNEL_ID', 'YOUTUBE_API_KEY'],
+    },
+    {
+      channel: 'tiktok' as SocialChannel,
+      label: 'TikTok Content Posting API',
+      status: env.TIKTOK_ACCESS_TOKEN && env.TIKTOK_OPEN_ID ? 'CONFIGURED' : 'NOT CONFIGURED',
+      requiredEnv: ['TIKTOK_OPEN_ID', 'TIKTOK_ACCESS_TOKEN'],
+    },
+    {
       channel: 'linkedin' as SocialChannel,
       label: 'LinkedIn Organization API',
       status: env.LINKEDIN_ACCESS_TOKEN && env.LINKEDIN_ORG_URN ? 'CONFIGURED' : 'NOT CONFIGURED',
@@ -741,6 +760,12 @@ export function getSocialChannelStatuses(env = process.env) {
       status: env.SOCIVI_WEBHOOK_URL && isSafeExternalUrl(env.SOCIVI_WEBHOOK_URL) ? 'CONFIGURED' : 'NOT CONFIGURED',
       requiredEnv: ['SOCIVI_WEBHOOK_URL', 'SOCIVI_WEBHOOK_SECRET'],
     },
+    {
+      channel: 'tim_tech_hub' as SocialChannel,
+      label: 'TIM Tech Hub Webhook',
+      status: env.TIM_TECH_HUB_WEBHOOK_URL && isSafeExternalUrl(env.TIM_TECH_HUB_WEBHOOK_URL) ? 'CONFIGURED' : 'NOT CONFIGURED',
+      requiredEnv: ['TIM_TECH_HUB_WEBHOOK_URL', 'TIM_TECH_HUB_WEBHOOK_SECRET'],
+    },
   ];
 }
 
@@ -756,7 +781,16 @@ export function createSocialPostDraft(input: {
   imageUrl?: string;
   scheduledAt?: string;
 }): { ok: boolean; status: number; post?: SocialPostDraft; error?: string } {
-  const validChannels: SocialChannel[] = ['facebook', 'linkedin', 'threads', 'telegram', 'socivi_webhook'];
+  const validChannels: SocialChannel[] = [
+    'facebook',
+    'youtube',
+    'tiktok',
+    'linkedin',
+    'threads',
+    'telegram',
+    'socivi_webhook',
+    'tim_tech_hub',
+  ];
   if (!validChannels.includes(input.channel)) {
     return { ok: false, status: 400, error: 'Kênh mạng xã hội không hợp lệ.' };
   }
@@ -815,16 +849,24 @@ export async function dispatchSocialPost(
     return { ok: false, status: 409, error: 'Cần phê duyệt bởi con người trước khi gửi ra kênh mạng xã hội.' };
   }
 
-  // Only claim published after real HTTP 2xx acknowledgement from configured provider
-  if (post.channel === 'socivi_webhook' && env.SOCIVI_WEBHOOK_URL && isSafeExternalUrl(env.SOCIVI_WEBHOOK_URL)) {
+  // Only claim published after real HTTP 2xx acknowledgement from configured webhook provider
+  const webhookTarget =
+    post.channel === 'socivi_webhook'
+      ? { url: env.SOCIVI_WEBHOOK_URL, secret: env.SOCIVI_WEBHOOK_SECRET, label: 'SOCIVI' }
+      : post.channel === 'tim_tech_hub'
+        ? { url: env.TIM_TECH_HUB_WEBHOOK_URL, secret: env.TIM_TECH_HUB_WEBHOOK_SECRET, label: 'TIM Tech Hub' }
+        : null;
+
+  if (webhookTarget && webhookTarget.url && isSafeExternalUrl(webhookTarget.url)) {
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (env.SOCIVI_WEBHOOK_SECRET) headers['X-Vista-Webhook-Secret'] = env.SOCIVI_WEBHOOK_SECRET;
-      const resp = await fetch(env.SOCIVI_WEBHOOK_URL, {
+      if (webhookTarget.secret) headers['X-Vista-Webhook-Secret'] = webhookTarget.secret;
+      const resp = await fetch(webhookTarget.url, {
         method: 'POST',
         headers,
         body: JSON.stringify({
           source: 'VISTA24',
+          channel: post.channel,
           postId: post.id,
           title: post.articleTitle,
           url: post.articleUrl,
@@ -837,13 +879,13 @@ export async function dispatchSocialPost(
       if (!resp.ok) {
         post.status = 'failed';
         post.providerStatus = 'FAILED';
-        post.providerNote = `Webhook trả về HTTP ${resp.status}.`;
+        post.providerNote = `Webhook ${webhookTarget.label} trả về HTTP ${resp.status}.`;
         post.updatedAt = new Date().toISOString();
         return { ok: false, status: 502, post: { ...post }, error: post.providerNote };
       }
       post.status = 'published';
       post.providerStatus = 'PROVIDER_CONFIRMED';
-      post.providerNote = `Đã xác nhận gửi tới SOCIVI webhook (HTTP ${resp.status}).`;
+      post.providerNote = `Đã xác nhận gửi tới ${webhookTarget.label} webhook (HTTP ${resp.status}).`;
       post.updatedAt = new Date().toISOString();
       return { ok: true, status: 200, post: { ...post } };
     } catch (err) {

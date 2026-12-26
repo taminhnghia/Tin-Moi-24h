@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('VISTA24 V6.0 Smoke E2E', () => {
-  test('loads homepage, verifies GSC meta tag in initial HTML, and exposes health v6.0.0-rc.3', async ({ page, request }) => {
+  test('loads homepage, verifies GSC meta tag in initial HTML, and exposes health v6.0.0-rc.4', async ({ page, request }) => {
     const health = await request.get('/api/health');
     expect(health.ok()).toBeTruthy();
     expect(health.headers()['permissions-policy']).toContain('camera=()');
     const json = await health.json();
     expect(json.brand).toBe('VISTA24');
-    expect(json.version).toBe('6.0.0-rc.3');
+    expect(json.version).toBe('6.0.0-rc.4');
 
     const robots = await request.get('/robots.txt');
     expect(robots.status()).toBe(200);
@@ -76,12 +76,17 @@ test.describe('VISTA24 V6.0 Smoke E2E', () => {
     await expect(palette).toBeHidden();
   });
 
-  test('renders cleanly across mobile viewport without horizontal overflow', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/');
-    await expect(page.locator('body')).toContainText('VISTA24');
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
-    expect(overflow).toBeFalsy();
+  test('renders cleanly across mobile and tablet viewports without horizontal overflow', async ({ page }) => {
+    for (const vp of [
+      { width: 390, height: 844 },
+      { width: 768, height: 1024 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto('/');
+      await expect(page.locator('body')).toContainText('VISTA24');
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
+      expect(overflow).toBeFalsy();
+    }
   });
 });
 

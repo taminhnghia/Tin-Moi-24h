@@ -1,4 +1,4 @@
-# VISTA24 Rollback & Incident Recovery Guide (`6.0.0-rc.2`)
+# VISTA24 Rollback & Incident Recovery Guide (`6.0.0-rc.4`)
 
 Fast, non-destructive containment and rollback steps for Vercel Production, Firestore rules, automation, AI, ads, and payments.
 

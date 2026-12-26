@@ -1,23 +1,21 @@
-# VISTA24 Security Audit — `6.0.0-rc.3`
+# VISTA24 Security Audit — `6.0.0-rc.4`
 
-## Summary of RC3 Security Fixes
-- **State probe integrity fix:** Diagnostic round-trip probes (`verifyColdStartRoundTrip`) now use unique temporary keys (`diag:probe:<domain>:<probeId>`) with cleanup in `finally` rather than writing into real business domain keys (`domain:<domain>`).
-- **Payment webhook hardening:**
-  - Server-side order lookup is mandatory for live PayOS webhooks (`expectedAmountVnd: null` removed).
-  - Strict positive integer parsing rejects decimals/strings (`Math.round()` removed).
-  - Rejects non-`VND` currencies (`400`), non-`00` provider status codes (`400`), missing orders (`404`), cancelled invoices (`409`), and conflicting second settlement references (`409`).
-  - Fails closed (`503`) in production when durable Redis idempotency storage is missing or returns an error.
-  - Browser redirect query params are always rejected (`400`) as payment proof.
-- **Production demo isolation:** `server/vistaDemoMode.ts` prevents synthetic fixtures from activating when `NODE_ENV=production` even if `VISTA_DEMO_MODE=true`.
-- **Firestore access control:** 25/25 static invariants pass, `eslint firestore.rules` reports 0 errors / 0 warnings, and a real `@firebase/rules-unit-testing` runtime suite (`tests/firestore.emulator.test.ts`) is wired for JDK 21 CI.
-- **HTTP security headers verified live:** `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `X-Permitted-Cross-Domain-Policies: none`, `X-Request-Id`, `Cross-Origin-Opener-Policy: same-origin-allow-popups`.
+## Plain-Language Security Summary
+- **Server-side identity & role enforcement:** Protected API routes verify signed Firebase ID tokens against Google's public certificates and enforce an explicit 11-role newsroom hierarchy (`reader` through `editor_in_chief`, `administrator`, and `super_admin`). Unauthenticated requests to demo tools, payment audit trails, coupons, and refund endpoints are rejected with HTTP `401`.
+- **Safe demo/production separation:** Synthetic demo fixtures and demo reset actions are strictly blocked (`403`) in production and whenever `VISTA_DEMO_MODE` is not `true`. When demo mode is intentionally enabled in non-production, both HTTP headers (`X-Robots-Tag: noindex, nofollow`) and HTML meta tags prevent search engines from indexing demo pages.
+- **Payment & financial safety:** Automated online billing stays disabled (`VISTA_ENABLE_BILLING=false`). Live PayOS webhook handling requires valid signatures, exact integer VND amounts, matching `VND` currency, status code `00`, authoritative server-side invoice lookup, and durable duplicate protection (fails closed with HTTP `503` in production if Redis is missing). Browser redirect parameters are never accepted as proof of payment.
+- **Editorial AI oversight:** Drafts assisted by AI without citations, sponsored content, and sensitive topics (health, law, finance, tax, security, disasters) are automatically flagged `high` risk and require human review. Automated flags are clearly documented as warnings, never proof of factual accuracy.
+- **Outbound network & webhook protection:** External RSS, image, and ecosystem webhook URLs (including SOCIVI and TIM Tech Hub) pass strict URL validation and DNS-level private-network blocking before any request is sent.
+- **Firestore rules & indexes:** 25/25 static rule checks pass, ESLint reports 0 errors and 0 warnings, and composite indexes (`firestore.indexes.json`) match actual app queries. The runtime Java emulator test suite is ready to run in GitHub Actions.
+- **HTTP security headers verified live:** `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `X-Permitted-Cross-Domain-Policies: none`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Request-Id`, and `Cross-Origin-Opener-Policy: same-origin-allow-popups`.
 
 ## Dependency Security (`bun audit`)
 - **Critical:** 0
 - **High:** 0
-- **Moderate:** 3 (`glob@11.1.0` in `vite-plugin-pwa > workbox-build`; `minimatch` in `eslint`, `@firebase/eslint-plugin-security-rules`, and `vite-plugin-pwa`). All are dev/build-time tooling, not runtime browser/API dependencies; major forced overrides were avoided to prevent breaking toolchains.
+- **Moderate:** 3 (`glob` and `minimatch` inside dev/build tooling: `vite-plugin-pwa`, `eslint`, and `@firebase/eslint-plugin-security-rules`). None are runtime browser or API dependencies; forced major overrides were avoided to prevent breaking toolchains.
 
-## Open Operational Security Actions (Owner)
-- Confirm Upstash Redis REST is provisioned in Vercel Production before enabling live PayOS webhooks.
-- Keep `VISTA_ENABLE_BILLING=false` and `VISTA_ENABLE_AUTO_PUBLISH=false` until formal legal/owner sign-off.
-- Do not add IAM service-account credentials (`FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY`) unless project ownership and least-privilege `roles/datastore.user` scope are confirmed.
+## Owner Actions Before Going Live
+- Provision Upstash Redis REST in Vercel Production before turning on any live payment webhook.
+- Keep `VISTA_DEMO_MODE=false`, `VISTA_ENABLE_BILLING=false`, `VISTA_ENABLE_AUTO_PUBLISH=false`, and `VISTA_PUSH_BACKEND_VERIFIED=false` until formal legal/editorial approval.
+- Run the runtime Firestore rules emulator job in GitHub Actions after pushing `6.0.0-rc.4`, and deploy `firestore.indexes.json` when convenient.
+- Do not add broad service-account private keys unless project ownership and least-privilege access are confirmed.

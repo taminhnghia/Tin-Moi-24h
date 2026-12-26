@@ -798,6 +798,197 @@ export function getCommercialOverview() {
   };
 }
 
+/* ----------------------- Coupons/Promotions & Refund Ledger ----------------------- */
+
+export interface CommercialCoupon {
+  code: string;
+  discountPct: number;
+  maxDiscountVnd: number;
+  minSubtotalVnd: number;
+  active: boolean;
+  expiresAt: string | null;
+  note: string;
+  updatedAt: string;
+}
+
+export interface RefundRequestRecord {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  requestedByUid: string;
+  amountVnd: number;
+  reason: string;
+  status: 'requested' | 'under_review' | 'approved_manual' | 'rejected' | 'completed_manual';
+  reviewedBy: string | null;
+  executionMode: 'manual_only_billing_disabled';
+  createdAt: string;
+  updatedAt: string;
+}
+
+const coupons = new Map<string, CommercialCoupon>();
+const refundRequests = new Map<string, RefundRequestRecord>();
+
+export function listCoupons(): CommercialCoupon[] {
+  return Array.from(coupons.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function upsertCoupon(input: Partial<CommercialCoupon>): {
+  ok: boolean;
+  status: number;
+  error?: string;
+  coupon?: CommercialCoupon;
+} {
+  const code = String(input.code || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 24);
+  if (code.length < 3) {
+    return { ok: false, status: 400, error: 'Mã ưu đãi cần tối thiểu 3 ký tự chữ/số.' };
+  }
+  const discountPct = Math.max(0, Math.min(100, Number(input.discountPct ?? 0)));
+  if (discountPct <= 0) {
+    return { ok: false, status: 400, error: 'Tỷ lệ giảm giá phải lớn hơn 0%.' };
+  }
+  const coupon: CommercialCoupon = {
+    code,
+    discountPct,
+    maxDiscountVnd: Math.max(0, Math.round(Number(input.maxDiscountVnd ?? 0))),
+    minSubtotalVnd: Math.max(0, Math.round(Number(input.minSubtotalVnd ?? 0))),
+    active: input.active !== undefined ? Boolean(input.active) : true,
+    expiresAt: input.expiresAt ? String(input.expiresAt).slice(0, 32) : null,
+    note: String(input.note || '').trim().slice(0, 200),
+    updatedAt: new Date().toISOString(),
+  };
+  coupons.set(code, coupon);
+  return { ok: true, status: 200, coupon };
+}
+
+export function validateCouponCode(
+  rawCode: string,
+  subtotalVnd: number,
+  env = process.env,
+): {
+  valid: boolean;
+  billingActive: boolean;
+  discountVnd: number;
+  finalSubtotalVnd: number;
+  error?: string;
+  coupon?: CommercialCoupon;
+} {
+  const billingActive = String(env.VISTA_ENABLE_BILLING || '').trim().toLowerCase() === 'true';
+  const code = String(rawCode || '').trim().toUpperCase();
+  const safeSubtotal = Math.max(0, Math.round(Number(subtotalVnd) || 0));
+  const coupon = coupons.get(code);
+  if (!coupon || !coupon.active) {
+    return {
+      valid: false,
+      billingActive,
+      discountVnd: 0,
+      finalSubtotalVnd: safeSubtotal,
+      error: 'Mã ưu đãi không tồn tại hoặc đã ngừng áp dụng.',
+    };
+  }
+  if (coupon.expiresAt && Date.parse(coupon.expiresAt) < Date.now()) {
+    return {
+      valid: false,
+      billingActive,
+      discountVnd: 0,
+      finalSubtotalVnd: safeSubtotal,
+      error: 'Mã ưu đãi đã hết hạn.',
+    };
+  }
+  if (safeSubtotal < coupon.minSubtotalVnd) {
+    return {
+      valid: false,
+      billingActive,
+      discountVnd: 0,
+      finalSubtotalVnd: safeSubtotal,
+      error: `Giá trị đơn tối thiểu để áp dụng mã là ${coupon.minSubtotalVnd.toLocaleString('vi-VN')} VND.`,
+    };
+  }
+  const rawDiscount = Math.round((safeSubtotal * coupon.discountPct) / 100);
+  const discountVnd = coupon.maxDiscountVnd > 0 ? Math.min(rawDiscount, coupon.maxDiscountVnd) : rawDiscount;
+  return {
+    valid: true,
+    billingActive,
+    discountVnd,
+    finalSubtotalVnd: Math.max(0, safeSubtotal - discountVnd),
+    coupon,
+  };
+}
+
+export function listRefundRequests(opts?: { ownerUid?: string; isStaff?: boolean }): RefundRequestRecord[] {
+  const list = Array.from(refundRequests.values());
+  const filtered = opts?.isStaff
+    ? list
+    : list.filter((r) => opts?.ownerUid && r.requestedByUid === opts.ownerUid);
+  return filtered.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function createRefundRequest(input: {
+  invoiceId: string;
+  requestedByUid: string;
+  reason: string;
+  isStaff?: boolean;
+  source?: 'client_firestore' | 'server_api';
+  allowDegradedDraft?: boolean;
+}): { ok: boolean; status: number; error?: string; refund?: RefundRequestRecord } {
+  const guard = assertFinancialWriteAllowed({
+    source: input.source,
+    allowDegradedDraft: input.allowDegradedDraft,
+  });
+  if (!guard.allowed) {
+    return { ok: false, status: 503, error: guard.reason };
+  }
+  const inv = invoices.get(String(input.invoiceId || '').trim());
+  if (!inv) {
+    return { ok: false, status: 404, error: 'Không tìm thấy hóa đơn cần hoàn tiền.' };
+  }
+  if (!input.isStaff && inv.ownerUid !== input.requestedByUid) {
+    return { ok: false, status: 403, error: 'Không có quyền yêu cầu hoàn tiền cho hóa đơn của tài khoản khác.' };
+  }
+  if (inv.status !== 'paid') {
+    return { ok: false, status: 409, error: 'Chỉ có thể tạo yêu cầu hoàn tiền cho hóa đơn đã thanh toán.' };
+  }
+  const reason = String(input.reason || '').trim().slice(0, 300);
+  if (reason.length < 5) {
+    return { ok: false, status: 400, error: 'Vui lòng nêu rõ lý do hoàn tiền (tối thiểu 5 ký tự).' };
+  }
+  const now = new Date().toISOString();
+  const refund: RefundRequestRecord = {
+    id: genId('ref'),
+    invoiceId: inv.id,
+    invoiceNumber: inv.invoiceNumber,
+    requestedByUid: input.requestedByUid,
+    amountVnd: inv.totalVnd,
+    reason,
+    status: 'requested',
+    reviewedBy: null,
+    executionMode: 'manual_only_billing_disabled',
+    createdAt: now,
+    updatedAt: now,
+  };
+  refundRequests.set(refund.id, refund);
+  return { ok: true, status: 201, refund };
+}
+
+export function updateRefundRequestStatus(
+  id: string,
+  status: RefundRequestRecord['status'],
+  actorName: string,
+): { ok: boolean; status: number; error?: string; refund?: RefundRequestRecord } {
+  const existing = refundRequests.get(id);
+  if (!existing) return { ok: false, status: 404, error: 'Không tìm thấy yêu cầu hoàn tiền.' };
+  if (!['requested', 'under_review', 'approved_manual', 'rejected', 'completed_manual'].includes(status)) {
+    return { ok: false, status: 400, error: 'Trạng thái hoàn tiền không hợp lệ.' };
+  }
+  existing.status = status;
+  existing.reviewedBy = String(actorName || 'staff').slice(0, 100);
+  existing.updatedAt = new Date().toISOString();
+  return { ok: true, status: 200, refund: { ...existing } };
+}
+
 export function resetCommercialForTests(): void {
   agencies.clear();
   advertiserProfiles.clear();
@@ -805,5 +996,7 @@ export function resetCommercialForTests(): void {
   bookings.clear();
   invoices.clear();
   affiliates.clear();
+  coupons.clear();
+  refundRequests.clear();
   inquiries.length = 0;
 }

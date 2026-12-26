@@ -278,7 +278,13 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
       if (editingId === id) resetForm();
       await loadItems();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Delete failed');
+      setError(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Không thể xóa bản thảo'
+            : 'Delete failed',
+      );
     }
   };
 

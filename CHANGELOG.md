@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## [6.0.0-rc.4] — 2026-12-26 (Final Release Hardening & Production Readiness)
+Baseline cited: `6.0.0-rc.3`
+
+### Added & Hardened
+- **11-Role Newsroom Hierarchy (`server/vistaAuth.ts`):** Extended `VistaRole` and `ROLE_RANK` with `reader`, `subscriber`, `journalist`, `moderator`, `advertising_manager`, `finance_manager`, and `editor_in_chief` while keeping all legacy role aliases intact.
+- **Consolidated Master Data (`server/vistaMasterData.ts`, `GET /api/vista/master-data`):** Added single-source registries for `MASTER_CATEGORIES` (12), `SOURCE_RELIABILITY_TIERS` (4), `CONTENT_RIGHTS_PROFILES` (5), `SUPPORTED_LANGUAGES` (`vi`/`en`), `MASTER_ROLES` (13), `AD_FORMAT_CATALOG` (6), `PAYMENT_STATUSES` (7), `EDITORIAL_WORKFLOW_STAGES` (10), `NOTIFICATION_TEMPLATES` (6), and `SOCIAL_CHANNEL_CATALOG` (10).
+- **AI Editorial Risk Oversight (`server/vistaContentStudio.ts`):** Added `assessEditorialAiRisk()` populating `aiRiskLevel`, `aiRiskNote`, and `requiresHumanApproval` on every draft/update (explicitly clarifies automated warnings never prove factual accuracy) and authorized `editor_in_chief` for editorial approval/publishing.
+- **Coupons/Promotions & Refund Ledger (`server/vistaCommercial.ts`, `server/apiApp.ts`):** Added RBAC-gated `/api/commercial/coupons`, `/api/commercial/coupons/validate`, and tenant-isolated `/api/commercial/refunds` while keeping `VISTA_ENABLE_BILLING=false`.
+- **Social Ecosystem Expansion (`server/vistaAutomation.ts`, `server/vistaOperations.ts`, `.env.example`):** Added optional `youtube`, `tiktok`, and `tim_tech_hub` channels and Owner Setup Wizard entries (24 providers total), staying honestly `NOT CONFIGURED` / `503` until credentials are configured.
+- **Demo/Production Isolation & `noindex` Guard (`server/vistaDemoMode.ts`, `server/apiApp.ts`, `server.ts`):** Added `X-Robots-Tag: noindex, nofollow` and `<meta name="robots" content="noindex, nofollow">` in non-production demo mode plus admin-only `/api/ops/demo-mode/fixtures` and `/api/ops/demo-mode/reset` (strictly blocked `403` in production).
+- **Composite Firestore Indexes (`firestore.indexes.json`):** Created index definitions matching actual composite queries in `src/` (`articles`, `comments`, `payouts`).
+- **Root-Cause Fixes:** Removed erroneous `bt.unref()` on awaited retry backoff in `server/vistaAutomation.ts` (fixed intermittent early event-loop exit in workflow retries) and added `flex-wrap` to desktop/tablet footer rows in `src/App.tsx` (eliminated `111px` horizontal overflow at `768×1024`). Localized delete fallback message in `src/components/ContentStudioView.tsx`.
+- **Verified:** `bun install --frozen-lockfile --dry-run` (`22ms`), `tsc --noEmit` (0 errors), `vite build`, 27/27 unit tests (`1.50s`), 34/34 integration tests (`2.14s`), 25/25 static rules invariants, `eslint firestore.rules` (0 errors/warnings), 5/5 Chromium E2E across mobile/tablet/desktop (`13.8s`), `bun audit` (0 critical / 0 high / 3 moderate dev/build tooling).
+
 ## [6.0.0-rc.3] — 2026-12-26 (RC3 Final Remediation)
 Baseline cited: `6.0.0-rc.2` (`08cb21936907a5cb9ca084f72333bec3e3a67a53`)
 

@@ -52,6 +52,40 @@ export function assertDemoFixtureAllowed(env = process.env): { allowed: boolean;
   return { allowed: true };
 }
 
+export function getDemoRobotsHeader(env = process.env): string | null {
+  return getDemoModeStatus(env).enabled ? 'noindex, nofollow' : null;
+}
+
+let lastDemoResetAt: string | null = null;
+let demoResetCount = 0;
+
+export function getDemoResetMeta() {
+  return { lastDemoResetAt, demoResetCount };
+}
+
+export function resetDemoSandboxState(env = process.env): {
+  ok: boolean;
+  status: number;
+  error?: string;
+  lastDemoResetAt?: string;
+  demoResetCount?: number;
+  syntheticOnly?: true;
+} {
+  const guard = assertDemoFixtureAllowed(env);
+  if (!guard.allowed) {
+    return { ok: false, status: 403, error: guard.reason };
+  }
+  lastDemoResetAt = new Date().toISOString();
+  demoResetCount += 1;
+  return {
+    ok: true,
+    status: 200,
+    lastDemoResetAt,
+    demoResetCount,
+    syntheticOnly: true,
+  };
+}
+
 export function getSyntheticSandboxFixtures(env = process.env) {
   const guard = assertDemoFixtureAllowed(env);
   if (!guard.allowed) {
@@ -60,6 +94,8 @@ export function getSyntheticSandboxFixtures(env = process.env) {
   return {
     synthetic: true as const,
     enabled: true as const,
+    robotsDirective: 'noindex, nofollow' as const,
+    resetMeta: getDemoResetMeta(),
     fixtures: {
       ai: { label: '[DEMO] AI Summary Sandbox', provider: 'sandbox-deterministic', billingIncurred: false },
       email: { label: '[DEMO] Email Outbox Sink', deliveredExternally: false, mode: 'sink_only' },

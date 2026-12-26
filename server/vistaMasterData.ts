@@ -213,7 +213,121 @@ export const ASEAN_EXPANSION_CATALOG: AseanMarketReadiness[] = [
   { code: 'PH', name: 'Philippines', defaultLocale: 'en', status: 'planned_disabled', note: 'Schema-ready only; not activated.' },
 ];
 
+export interface MasterCategoryDef {
+  id: string;
+  labelVi: string;
+  labelEn: string;
+  slug: string;
+}
+
+export const MASTER_CATEGORIES: MasterCategoryDef[] = [
+  { id: 'thoi-su', slug: 'thoi-su', labelVi: 'Thời sự', labelEn: 'Current Affairs' },
+  { id: 'the-gioi', slug: 'the-gioi', labelVi: 'Thế giới', labelEn: 'World' },
+  { id: 'kinh-doanh', slug: 'kinh-doanh', labelVi: 'Kinh doanh', labelEn: 'Business' },
+  { id: 'bat-dong-san', slug: 'bat-dong-san', labelVi: 'Bất động sản', labelEn: 'Real Estate' },
+  { id: 'cong-nghe', slug: 'cong-nghe', labelVi: 'Công nghệ & AI', labelEn: 'Tech & AI' },
+  { id: 'xe', slug: 'xe', labelVi: 'Xe & Giao thông', labelEn: 'Auto & Mobility' },
+  { id: 'the-thao', slug: 'the-thao', labelVi: 'Thể thao', labelEn: 'Sports' },
+  { id: 'giai-tri', slug: 'giai-tri', labelVi: 'Giải trí', labelEn: 'Entertainment' },
+  { id: 'phap-luat', slug: 'phap-luat', labelVi: 'Pháp luật', labelEn: 'Law' },
+  { id: 'giao-duc', slug: 'giao-duc', labelVi: 'Giáo dục', labelEn: 'Education' },
+  { id: 'suc-khoe', slug: 'suc-khoe', labelVi: 'Sức khỏe', labelEn: 'Health' },
+  { id: 'du-lich', slug: 'du-lich', labelVi: 'Du lịch & Đời sống', labelEn: 'Travel & Life' },
+];
+
+export const SOURCE_RELIABILITY_TIERS = [
+  { id: 'tier_1_official', labelVi: 'Nguồn chính thống / Cơ quan nhà nước', labelEn: 'Official / Tier 1 Newsroom', reviewPolicy: 'Standard RSS attribution & excerpt only' },
+  { id: 'tier_2_established', labelVi: 'Báo chí / Tạp chí uy tín', labelEn: 'Established Publisher', reviewPolicy: 'Standard attribution & link back to source' },
+  { id: 'tier_3_specialist', labelVi: 'Nguồn chuyên ngành / Phân tích', labelEn: 'Specialist / Trade Media', reviewPolicy: 'Cross-check before high-risk briefs' },
+  { id: 'tier_4_review_required', labelVi: 'Chờ thẩm định bản quyền & độ tin cậy', labelEn: 'Pending Verification', reviewPolicy: 'Manual editorial approval required' },
+] as const;
+
+export const CONTENT_RIGHTS_PROFILES = [
+  { id: 'public_rss_excerpt', labelVi: 'Trích dẫn RSS công khai + liên kết gốc', labelEn: 'Public RSS Excerpt + Canonical Link', allowFullText: false },
+  { id: 'approved_api', labelVi: 'API đối tác có thỏa thuận', labelEn: 'Approved Partner API', allowFullText: false },
+  { id: 'original_vista24', labelVi: 'Nội dung gốc do VISTA24 sản xuất', labelEn: 'Original VISTA24 Content', allowFullText: true },
+  { id: 'sponsored_disclosure', labelVi: 'Nội dung tài trợ có nhãn minh bạch', labelEn: 'Sponsored Content with Disclosure', allowFullText: true },
+  { id: 'review_required', labelVi: 'Cần rà soát quyền sử dụng', labelEn: 'Rights Review Required', allowFullText: false },
+] as const;
+
+export const SUPPORTED_LANGUAGES = [
+  { code: 'vi', labelNative: 'Tiếng Việt', labelEn: 'Vietnamese', isDefault: true, status: 'active' },
+  { code: 'en', labelNative: 'English', labelEn: 'English', isDefault: false, status: 'active' },
+] as const;
+
+export const MASTER_ROLES = [
+  { id: 'super_admin', labelVi: 'Quản trị cấp cao', labelEn: 'Super Admin', rank: 100, permissions: ['*'] },
+  { id: 'administrator', labelVi: 'Quản trị viên', labelEn: 'Admin', rank: 70, permissions: ['cms:*', 'ops:*', 'commercial:*', 'users:manage'] },
+  { id: 'editor_in_chief', labelVi: 'Tổng biên tập', labelEn: 'Editor-in-Chief', rank: 60, permissions: ['cms:*', 'editorial:approve', 'editorial:publish', 'corrections:manage'] },
+  { id: 'commercial_manager', labelVi: 'Quản lý thương mại', labelEn: 'Commercial Manager', rank: 50, permissions: ['commercial:*', 'ads:manage', 'invoices:manage'] },
+  { id: 'finance_manager', labelVi: 'Quản lý tài chính', labelEn: 'Finance Manager', rank: 49, permissions: ['invoices:read', 'invoices:reconcile', 'refunds:review', 'reports:revenue'] },
+  { id: 'advertising_manager', labelVi: 'Quản lý quảng cáo', labelEn: 'Advertising Manager', rank: 48, permissions: ['ads:manage', 'campaigns:review', 'inventory:manage'] },
+  { id: 'editor', labelVi: 'Biên tập viên', labelEn: 'Editor', rank: 40, permissions: ['cms:read', 'cms:write', 'editorial:approve', 'editorial:publish', 'social:approve'] },
+  { id: 'analyst', labelVi: 'Chuyên viên phân tích', labelEn: 'Analyst', rank: 30, permissions: ['ops:read', 'analytics:read', 'intelligence:read'] },
+  { id: 'moderator', labelVi: 'Kiểm duyệt viên', labelEn: 'Moderator', rank: 28, permissions: ['comments:moderate', 'reports:review'] },
+  { id: 'journalist', labelVi: 'Phóng viên', labelEn: 'Journalist', rank: 24, permissions: ['cms:read', 'cms:draft', 'editorial:submit'] },
+  { id: 'contributor', labelVi: 'Cộng tác viên', labelEn: 'Contributor', rank: 20, permissions: ['cms:draft', 'editorial:submit'] },
+  { id: 'subscriber', labelVi: 'Độc giả thành viên', labelEn: 'Subscriber', rank: 11, permissions: ['read:*', 'library:sync', 'alerts:manage'] },
+  { id: 'reader', labelVi: 'Độc giả', labelEn: 'Reader', rank: 10, permissions: ['read:public'] },
+] as const;
+
+export const AD_FORMAT_CATALOG = [
+  { id: 'display_leaderboard', labelVi: 'Banner đầu trang (728×90 / 970×90)', labelEn: 'Leaderboard Banner', requiresDisclosure: true },
+  { id: 'display_sidebar', labelVi: 'Banner cột bên (300×250 / 300×600)', labelEn: 'Sidebar Display Unit', requiresDisclosure: true },
+  { id: 'infeed_native', labelVi: 'Thẻ Native xen kẽ dòng tin', labelEn: 'In-Feed Native Card', requiresDisclosure: true },
+  { id: 'sponsored_article', labelVi: 'Bài viết tài trợ (Branded Content)', labelEn: 'Sponsored Feature Article', requiresDisclosure: true },
+  { id: 'newsletter_sponsor', labelVi: 'Tài trợ bản tin Email', labelEn: 'Newsletter Sponsorship', requiresDisclosure: true },
+  { id: 'mobile_responsive', labelVi: 'Banner Responsive di động', labelEn: 'Mobile Responsive Unit', requiresDisclosure: true },
+] as const;
+
+export const PAYMENT_STATUSES = [
+  { id: 'draft', labelVi: 'Bản nháp', labelEn: 'Draft' },
+  { id: 'issued', labelVi: 'Đã phát hành', labelEn: 'Issued' },
+  { id: 'awaiting_payment', labelVi: 'Chờ thanh toán', labelEn: 'Awaiting Payment' },
+  { id: 'paid', labelVi: 'Đã thanh toán', labelEn: 'Paid' },
+  { id: 'refund_requested', labelVi: 'Yêu cầu hoàn tiền', labelEn: 'Refund Requested' },
+  { id: 'refunded', labelVi: 'Đã hoàn tiền', labelEn: 'Refunded' },
+  { id: 'cancelled', labelVi: 'Đã hủy', labelEn: 'Cancelled' },
+] as const;
+
+export const EDITORIAL_WORKFLOW_STAGES = [
+  { id: 'ingestion', order: 1, labelVi: 'Thu thập nguồn', labelEn: 'Ingestion' },
+  { id: 'draft', order: 2, labelVi: 'Bản thảo', labelEn: 'Draft' },
+  { id: 'editorial_review', order: 3, labelVi: 'Biên tập', labelEn: 'Editorial Review' },
+  { id: 'verification', order: 4, labelVi: 'Kiểm chứng', labelEn: 'Verification' },
+  { id: 'approval', order: 5, labelVi: 'Phê duyệt', labelEn: 'Approval' },
+  { id: 'scheduling', order: 6, labelVi: 'Lên lịch', labelEn: 'Scheduling' },
+  { id: 'publishing', order: 7, labelVi: 'Xuất bản', labelEn: 'Publishing' },
+  { id: 'distribution', order: 8, labelVi: 'Phân phối', labelEn: 'Distribution' },
+  { id: 'correction', order: 9, labelVi: 'Đính chính', labelEn: 'Correction' },
+  { id: 'archive', order: 10, labelVi: 'Lưu trữ', labelEn: 'Archive' },
+] as const;
+
+export const NOTIFICATION_TEMPLATES = [
+  { id: 'breaking_alert', channel: 'push', labelVi: 'Cảnh báo tin nóng', labelEn: 'Breaking News Alert' },
+  { id: 'daily_morning_digest', channel: 'email', labelVi: 'Bản tin sáng VISTA', labelEn: 'VISTA Morning Digest' },
+  { id: 'weekly_radar', channel: 'email', labelVi: 'Báo cáo tuần theo ngành', labelEn: 'Weekly Industry Radar' },
+  { id: 'editorial_review_assigned', channel: 'internal', labelVi: 'Giao việc kiểm duyệt bài viết', labelEn: 'Editorial Review Assigned' },
+  { id: 'correction_published', channel: 'internal', labelVi: 'Thông báo đính chính bài viết', labelEn: 'Article Correction Notice' },
+  { id: 'campaign_status_update', channel: 'email', labelVi: 'Cập nhật trạng thái chiến dịch', labelEn: 'Campaign Status Update' },
+] as const;
+
+export const SOCIAL_CHANNEL_CATALOG = [
+  { id: 'facebook', label: 'Facebook Page API', category: 'social', externalVerification: 'requires_credentials' },
+  { id: 'youtube', label: 'YouTube Data API', category: 'video', externalVerification: 'requires_credentials' },
+  { id: 'tiktok', label: 'TikTok Content Posting API', category: 'video', externalVerification: 'requires_credentials' },
+  { id: 'linkedin', label: 'LinkedIn Organization API', category: 'social', externalVerification: 'requires_credentials' },
+  { id: 'threads', label: 'Meta Threads API', category: 'social', externalVerification: 'requires_credentials' },
+  { id: 'telegram', label: 'Telegram Bot Channel', category: 'messaging', externalVerification: 'requires_credentials' },
+  { id: 'email_newsletter', label: 'Email Newsletter (Resend/SMTP)', category: 'newsletter', externalVerification: 'requires_verified_domain' },
+  { id: 'web_push', label: 'Web Push Notifications', category: 'push', externalVerification: 'requires_vapid_and_backend' },
+  { id: 'socivi_webhook', label: 'SOCIVI Scheduler Webhook', category: 'ecosystem', externalVerification: 'requires_webhook_secret' },
+  { id: 'tim_tech_hub', label: 'TIM Tech Hub Webhook', category: 'ecosystem', externalVerification: 'requires_webhook_secret' },
+] as const;
+
 export function getV5ReleaseFlags(env = process.env) {
+  const isProd = String(env.NODE_ENV || '').toLowerCase() === 'production';
+  const demoEnvSet = String(env.VISTA_DEMO_MODE || '').toLowerCase() === 'true';
   return {
     v5IntelligenceEngine: true,
     v5PulseAndRadar: true,
@@ -224,8 +338,10 @@ export function getV5ReleaseFlags(env = process.env) {
     v5DataApiScaffold: true,
     v6FoundationConsolidated: true,
     v6OwnerSetupWizard: true,
+    v6MasterDataConsolidated: true,
     v6AseanMarketsActive: ['VN'],
     marketDataLiveFeedConnected: false,
+    demoModeEnabled: !isProd && demoEnvSet,
     autoPublishEnabled: String(env.VISTA_ENABLE_AUTO_PUBLISH || '').toLowerCase() === 'true',
     billingEnabled: String(env.VISTA_ENABLE_BILLING || '').toLowerCase() === 'true',
     backgroundPushVerified: String(env.VISTA_PUSH_BACKEND_VERIFIED || '').toLowerCase() === 'true',

@@ -4593,7 +4593,7 @@ export default function App() {
       {!(selectedArticle && readerZenMode) && (
       <footer className="hidden md:block border-t border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#11100E] py-5">
         <div className="max-w-7xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-stone-500 dark:text-stone-400">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <BrandLogo size="sm" />
             <span>·</span>
             <span>
@@ -4606,7 +4606,7 @@ export default function App() {
               {lang === 'vi' ? 'Phiên bản' : 'Version'} {APP_VERSION}
             </span>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <button type="button" onClick={() => setShowReelsModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
               Tin Reels 60s
             </button>

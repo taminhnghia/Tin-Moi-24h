@@ -100,17 +100,43 @@ import {
   syncDomainSnapshot,
   verifyColdStartRoundTrip,
 } from '../server/vistaStateStore.js';
-import { getDemoModeStatus, getSyntheticSandboxFixtures } from '../server/vistaDemoMode.js';
+import {
+  getDemoModeStatus,
+  getDemoRobotsHeader,
+  getSyntheticSandboxFixtures,
+  resetDemoSandboxState,
+} from '../server/vistaDemoMode.js';
 import {
   getNewsroomTemplateById,
   listNewsroomTemplates,
 } from '../server/vistaNewsroomTemplates.js';
-import { ASEAN_EXPANSION_CATALOG } from '../server/vistaMasterData.js';
+import {
+  AD_FORMAT_CATALOG,
+  ASEAN_EXPANSION_CATALOG,
+  CONTENT_RIGHTS_PROFILES,
+  EDITORIAL_WORKFLOW_STAGES,
+  MASTER_CATEGORIES,
+  MASTER_ROLES,
+  NOTIFICATION_TEMPLATES,
+  PAYMENT_STATUSES,
+  SOCIAL_CHANNEL_CATALOG,
+  SOURCE_RELIABILITY_TIERS,
+  SUPPORTED_LANGUAGES,
+} from '../server/vistaMasterData.js';
+import { ROLE_RANK } from '../server/vistaAuth.js';
+import { assessEditorialAiRisk } from '../server/vistaContentStudio.js';
+import { getSocialChannelStatuses } from '../server/vistaAutomation.js';
+import {
+  createRefundRequest,
+  resetCommercialForTests,
+  upsertCoupon,
+  validateCouponCode,
+} from '../server/vistaCommercial.js';
 import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
   assert.equal(VISTA_BRAND, 'VISTA24');
-  assert.equal(VISTA_VERSION, '6.0.0-rc.3');
+  assert.equal(VISTA_VERSION, '6.0.0-rc.4');
   assert.equal(VISTA_MODULES.length, 9);
 });
 
@@ -580,9 +606,9 @@ test('V5.4–V5.5 CRM tenant isolation, Finance certainty separation, 9 AI Agent
   assert.equal(triggerAiAgent({ agentId: 'editorial_assistant', actor: 'ed', humanApproved: false }).status, 409);
   assert.equal(triggerAiAgent({ agentId: 'system_monitoring', actor: 'ed' }).status, 200);
 
-  // Integration hub exposes 21 P0-P2 providers and NEVER leaks secret values
+  // Integration hub exposes 24 P0-P2 providers and NEVER leaks secret values
   const hub = getIntegrationHub({ GEMINI_API_KEY: 'super-secret-value-xyz' });
-  assert.equal(hub.length, 21);
+  assert.equal(hub.length, 24);
   assert.equal(JSON.stringify(hub).includes('super-secret-value-xyz'), false);
 
   // Executive dashboard reports unavailable user metrics honestly
@@ -667,7 +693,7 @@ test('V5.6 Redis distributed lock, durable JSON helpers, dead-letter queue retry
   // 3. Integration Hub V6.0 P0-P2 statuses & live test without secret leak
   resetOperationsForTests();
   const hub = getIntegrationHub({ GEMINI_API_KEY: 'hidden-gemini-secret-999', PAYOS_CHECKSUM_KEY: 'payos-secret-xyz' });
-  assert.equal(hub.length, 21);
+  assert.equal(hub.length, 24);
   assert.ok(hub.every((h) => h.registrationUrl.startsWith('https://') && h.howToObtain && h.troubleshooting));
   const payments = hub.find((h) => h.id === 'payments_existing');
   assert.equal(payments?.status, 'DISABLED');
@@ -1032,5 +1058,103 @@ test('V6.0.0-rc.3 hardened PayOS live webhook rejects float, bad currency, bad c
   assert.equal(devDemo.synthetic, true);
 });
 
+test('V6.0.0-rc.4 newsroom role hierarchy, consolidated master data, AI risk, social channels, demo noindex, and coupon/refund guards', async () => {
+  // 1. Newsroom role hierarchy (11 core roles + backward-compatible aliases)
+  assert.ok(ROLE_RANK.reader < ROLE_RANK.subscriber);
+  assert.ok(ROLE_RANK.contributor < ROLE_RANK.journalist);
+  assert.ok(ROLE_RANK.journalist < ROLE_RANK.moderator);
+  assert.ok(ROLE_RANK.editor < ROLE_RANK.advertising_manager);
+  assert.ok(ROLE_RANK.advertising_manager < ROLE_RANK.finance_manager);
+  assert.ok(ROLE_RANK.finance_manager < ROLE_RANK.commercial_manager);
+  assert.ok(ROLE_RANK.commercial_manager < ROLE_RANK.editor_in_chief);
+  assert.ok(ROLE_RANK.editor_in_chief < ROLE_RANK.administrator);
+  assert.ok(ROLE_RANK.administrator < ROLE_RANK.super_admin);
 
+  // 2. Consolidated master data registries
+  assert.equal(MASTER_CATEGORIES.length, 12);
+  assert.equal(SOURCE_RELIABILITY_TIERS.length, 4);
+  assert.equal(CONTENT_RIGHTS_PROFILES.length, 5);
+  assert.equal(SUPPORTED_LANGUAGES.length, 2);
+  assert.ok(MASTER_ROLES.length >= 11);
+  assert.ok(AD_FORMAT_CATALOG.length >= 6);
+  assert.ok(PAYMENT_STATUSES.length >= 7);
+  assert.equal(EDITORIAL_WORKFLOW_STAGES.length, 10);
+  assert.ok(NOTIFICATION_TEMPLATES.length >= 6);
+  assert.equal(SOCIAL_CHANNEL_CATALOG.length, 10);
 
+  // 3. AI editorial risk flags sensitive topics & uncited AI drafts honestly
+  const highNoCite = assessEditorialAiRisk({
+    titleVi: 'Tổng hợp thị trường',
+    aiAssisted: true,
+    citationsCount: 0,
+  });
+  assert.equal(highNoCite.aiRiskLevel, 'high');
+  assert.equal(highNoCite.requiresHumanApproval, true);
+  assert.match(highNoCite.aiRiskNote, /không chứng minh/i);
+
+  const highSensitive = assessEditorialAiRisk({
+    titleVi: 'Cập nhật quy định thuế và chứng khoán',
+    category: 'kinh-doanh',
+    aiAssisted: true,
+    citationsCount: 2,
+  });
+  assert.equal(highSensitive.aiRiskLevel, 'high');
+
+  const lowOrig = assessEditorialAiRisk({
+    titleVi: 'Cẩm nang du lịch Đà Lạt cuối tuần',
+    category: 'du-lich',
+    aiAssisted: false,
+    citationsCount: 1,
+  });
+  assert.equal(lowOrig.aiRiskLevel, 'low');
+
+  // 4. YouTube, TikTok & TIM Tech Hub stay NOT CONFIGURED and fail closed with 503
+  resetAutomationForTests();
+  const statuses = getSocialChannelStatuses({});
+  for (const ch of ['youtube', 'tiktok', 'tim_tech_hub'] as const) {
+    const entry = statuses.find((s) => s.channel === ch);
+    assert.ok(entry, `Missing channel ${ch}`);
+    assert.equal(entry.status, 'NOT CONFIGURED');
+    const draft = createSocialPostDraft({
+      channel: ch,
+      articleTitle: 'Briefing',
+      caption: 'Honest dispatch check caption',
+    });
+    assert.equal(draft.ok, true);
+    approveSocialPost(draft.post!.id, 'chief@vista24.asia');
+    const dispatched = await dispatchSocialPost(draft.post!.id, {});
+    assert.equal(dispatched.ok, false);
+    assert.equal(dispatched.status, 503);
+    assert.equal(dispatched.post?.providerStatus, 'NOT_CONFIGURED');
+  }
+
+  // 5. Demo mode enforces X-Robots-Tag: noindex, nofollow & blocks reset in production
+  assert.equal(getDemoRobotsHeader({ NODE_ENV: 'production', VISTA_DEMO_MODE: 'true' }), null);
+  assert.equal(getDemoRobotsHeader({ NODE_ENV: 'development', VISTA_DEMO_MODE: 'false' }), null);
+  assert.equal(getDemoRobotsHeader({ NODE_ENV: 'development', VISTA_DEMO_MODE: 'true' }), 'noindex, nofollow');
+  const blockedReset = resetDemoSandboxState({ NODE_ENV: 'production', VISTA_DEMO_MODE: 'true' });
+  assert.equal(blockedReset.ok, false);
+  assert.equal(blockedReset.status, 403);
+  const okReset = resetDemoSandboxState({ NODE_ENV: 'development', VISTA_DEMO_MODE: 'true' });
+  assert.equal(okReset.ok, true);
+  assert.equal(okReset.syntheticOnly, true);
+
+  // 6. Coupons/promotions & refund request ledger respect billing-disabled flag
+  resetCommercialForTests();
+  const up = upsertCoupon({ code: 'launch10', discountPct: 10, maxDiscountVnd: 500000, minSubtotalVnd: 1000000 });
+  assert.equal(up.ok, true);
+  const valid = validateCouponCode('LAUNCH10', 2_000_000, { VISTA_ENABLE_BILLING: 'false' });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.billingActive, false);
+  assert.equal(valid.discountVnd, 200_000);
+  assert.equal(valid.finalSubtotalVnd, 1_800_000);
+
+  const missingInvRefund = createRefundRequest({
+    invoiceId: 'inv-does-not-exist',
+    requestedByUid: 'u1',
+    reason: 'Testing missing invoice refund guard',
+    source: 'server_api',
+  });
+  assert.equal(missingInvRefund.ok, false);
+  assert.equal(missingInvRefund.status, 404);
+});

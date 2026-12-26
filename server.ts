@@ -4,6 +4,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { createApiApp, fetchLiveVietnameseFeeds } from './server/apiApp.js';
+import { getDemoRobotsHeader } from './server/vistaDemoMode.js';
 import { runRetentionCleanup } from './server/vistaPersistence.js';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -13,6 +14,10 @@ async function startServer() {
   const app = createApiApp();
   app.use((_req, res, next) => {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    const demoRobots = getDemoRobotsHeader();
+    if (demoRobots) {
+      res.setHeader('X-Robots-Tag', demoRobots);
+    }
     next();
   });
 
@@ -144,6 +149,18 @@ async function startServer() {
         }
         if (meta.noscriptHtml) {
           html = html.replace('<div id="root"></div>', `<div id="root"></div><noscript>${meta.noscriptHtml}</noscript>`);
+        }
+        const demoRobots = getDemoRobotsHeader();
+        if (demoRobots) {
+          if (/<meta\s+name="robots"/i.test(html)) {
+            html = html.replace(
+              /<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i,
+              `<meta name="robots" content="${demoRobots}" />`,
+            );
+          } else {
+            html = html.replace('</head>', `<meta name="robots" content="${demoRobots}" /></head>`);
+          }
+          res.setHeader('X-Robots-Tag', demoRobots);
         }
         res.setHeader('Cache-Control', 'no-cache');
         return res.status(meta.httpStatus).type('text/html; charset=utf-8').send(html);

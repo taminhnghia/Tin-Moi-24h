@@ -83,8 +83,69 @@ export interface OriginalContentItem {
   retracted?: boolean;
   retractionReason?: string;
   viewsCount?: number;
+  // V6.0.0-rc.4 AI Editorial Risk & Human Oversight Metadata
+  aiRiskLevel?: 'low' | 'medium' | 'high';
+  aiRiskNote?: string;
+  requiresHumanApproval?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+const HIGH_RISK_TOPIC_RE =
+  /\b(y te|benh vien|vac xin|thuoc|phap luat|toa an|khoi to|an ninh|tai chinh|chung khoan|trai phieu|ngan hang|lai suat|thue|thien tai|bao lu|bau cu|chinh sach|suc khoe|health|medical|vaccine|law|court|finance|banking|tax|security|disaster|election)\b/i;
+
+function normalizeRiskText(text: string): string {
+  return String(text || '')
+    .replace(/[đĐ]/g, 'd')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+export function assessEditorialAiRisk(input: {
+  titleVi?: string;
+  summaryVi?: string;
+  category?: string;
+  aiAssisted?: boolean;
+  originKind?: OriginalContentItem['originKind'];
+  citationsCount?: number;
+}): { aiRiskLevel: 'low' | 'medium' | 'high'; aiRiskNote: string; requiresHumanApproval: boolean } {
+  const combined = normalizeRiskText(`${input.titleVi || ''} ${input.summaryVi || ''} ${input.category || ''}`);
+  const isSensitiveTopic =
+    HIGH_RISK_TOPIC_RE.test(combined) ||
+    ['phap-luat', 'suc-khoe', 'kinh-doanh', 'thoi-su'].includes(String(input.category || '').toLowerCase());
+  const citations = Math.max(0, Number(input.citationsCount || 0));
+
+  if (input.aiAssisted && citations === 0) {
+    return {
+      aiRiskLevel: 'high',
+      aiRiskNote:
+        'Nội dung có hỗ trợ AI nhưng chưa có nguồn dẫn đã xác minh. Chỉ số rủi ro chỉ mang tính cảnh báo biên tập, không chứng minh độ chính xác thực tế.',
+      requiresHumanApproval: true,
+    };
+  }
+  if (input.originKind === 'sponsored' || (input.aiAssisted && isSensitiveTopic)) {
+    return {
+      aiRiskLevel: 'high',
+      aiRiskNote:
+        'Chủ đề nhạy cảm hoặc nội dung tài trợ cần biên tập viên kiểm chứng nguồn trước khi xuất bản. Cảnh báo AI không thay thế kiểm duyệt con người.',
+      requiresHumanApproval: true,
+    };
+  }
+  if (input.aiAssisted || isSensitiveTopic) {
+    return {
+      aiRiskLevel: 'medium',
+      aiRiskNote:
+        'Cần rà soát trích dẫn và giọng văn biên tập trước khi xuất bản. Điểm rủi ro AI không phải chứng nhận xác thực.',
+      requiresHumanApproval: true,
+    };
+  }
+  return {
+    aiRiskLevel: 'low',
+    aiRiskNote:
+      'Không phát hiện tín hiệu rủi ro cao tự động; vẫn cần biên tập viên duyệt trước khi xuất bản.',
+    requiresHumanApproval: false,
+  };
 }
 
 export const ORIGINAL_CONTENT_TYPES: {
@@ -214,6 +275,16 @@ export function createOriginalContent(
         ? 'aggregated_synthesis'
         : 'original';
 
+  const citations = sanitizeCitations(input.citations);
+  const risk = assessEditorialAiRisk({
+    titleVi,
+    summaryVi: input.summaryVi,
+    category: input.category,
+    aiAssisted: Boolean(input.aiAssisted),
+    originKind,
+    citationsCount: citations.length,
+  });
+
   const item: OriginalContentItem = {
     id,
     slug: slugify(input.slug || titleVi),
@@ -230,7 +301,7 @@ export function createOriginalContent(
     authorId: actor.uid,
     authorName: String(input.authorName || actor.name || 'Biên tập viên VISTA24').trim().slice(0, 100),
     reviewerName: String(input.reviewerName || '').trim().slice(0, 100),
-    citations: sanitizeCitations(input.citations),
+    citations,
     aiAssisted: Boolean(input.aiAssisted),
     aiDisclosureVi: input.aiAssisted
       ? String(
@@ -285,6 +356,9 @@ export function createOriginalContent(
     retracted: false,
     retractionReason: '',
     viewsCount: 0,
+    aiRiskLevel: risk.aiRiskLevel,
+    aiRiskNote: risk.aiRiskNote,
+    requiresHumanApproval: risk.requiresHumanApproval,
     createdAt: now,
     updatedAt: now,
   };
@@ -301,7 +375,10 @@ export function updateOriginalContent(
   if (!existing) return { ok: false, error: 'Không tìm thấy bài viết Content Studio.' };
 
   const canApproveOrPublish =
-    actor.role === 'editor' || actor.role === 'administrator' || actor.role === 'super_admin';
+    actor.role === 'editor' ||
+    actor.role === 'editor_in_chief' ||
+    actor.role === 'administrator' ||
+    actor.role === 'super_admin';
 
   let nextStage = existing.stage;
   if (patch.stage && VALID_STAGES.has(patch.stage)) {
@@ -417,6 +494,19 @@ export function updateOriginalContent(
     retracted: patch.retracted !== undefined ? Boolean(patch.retracted) : existing.retracted,
     retractionReason:
       patch.retractionReason !== undefined ? String(patch.retractionReason).trim().slice(0, 300) : existing.retractionReason,
+    ...assessEditorialAiRisk({
+      titleVi: nextTitleVi.length >= 4 ? nextTitleVi : existing.titleVi,
+      summaryVi: patch.summaryVi !== undefined ? String(patch.summaryVi) : existing.summaryVi,
+      category: patch.category !== undefined ? String(patch.category) : existing.category,
+      aiAssisted: nextAiAssisted,
+      originKind:
+        patch.originKind === 'original' ||
+        patch.originKind === 'aggregated_synthesis' ||
+        patch.originKind === 'sponsored'
+          ? patch.originKind
+          : existing.originKind,
+      citationsCount: nextCitations.length,
+    }),
     updatedAt: now,
   };
   items.set(id, updated);

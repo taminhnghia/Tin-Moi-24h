@@ -100,7 +100,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(h.status, 200);
     const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
     assert.equal(hj.brand, 'VISTA24');
-    assert.equal(hj.version, '6.0.0-rc.3');
+    assert.equal(hj.version, '6.0.0-rc.4');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
     assert.equal(h.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
     assert.equal(h.headers.get('x-permitted-cross-domain-policies'), 'none');
@@ -111,7 +111,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
       version: string;
       integrations: Record<string, string>;
     };
-    assert.equal(stJson.version, '6.0.0-rc.3');
+    assert.equal(stJson.version, '6.0.0-rc.4');
     assert.equal(stJson.integrations.billing, 'DISABLED');
     assert.equal(stJson.integrations.autoPublish, 'DISABLED');
     assert.equal(stJson.integrations.backgroundPush, 'DISABLED');
@@ -953,7 +953,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     assert.ok(readyRes.headers.get('x-request-id'));
     const readyJson = (await readyRes.json()) as { ready: boolean; version: string };
     assert.equal(readyJson.ready, true);
-    assert.equal(readyJson.version, '6.0.0-rc.3');
+    assert.equal(readyJson.version, '6.0.0-rc.4');
 
     assert.equal((await fetch(`${baseUrl}/api/vista/integrations`)).status, 401);
     assert.equal(
@@ -1009,13 +1009,22 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     assert.equal(mdRes.status, 200);
     const mdJson = (await mdRes.json()) as {
       version: string;
+      categories: unknown[];
       industries: unknown[];
       regions: unknown[];
-      releaseFlags: { billingEnabled: boolean; autoPublishEnabled: boolean };
+      roles: unknown[];
+      editorialWorkflowStages: unknown[];
+      socialChannels: unknown[];
+      releaseFlags: { billingEnabled: boolean; autoPublishEnabled: boolean; v6MasterDataConsolidated: boolean };
     };
-    assert.equal(mdJson.version, '6.0.0-rc.3');
+    assert.equal(mdJson.version, '6.0.0-rc.4');
+    assert.equal(mdJson.categories.length, 12);
     assert.equal(mdJson.industries.length, 16);
     assert.equal(mdJson.regions.length, 5);
+    assert.ok(mdJson.roles.length >= 11);
+    assert.equal(mdJson.editorialWorkflowStages.length, 10);
+    assert.equal(mdJson.socialChannels.length, 10);
+    assert.equal(mdJson.releaseFlags.v6MasterDataConsolidated, true);
     assert.equal(mdJson.releaseFlags.billingEnabled, false);
     assert.equal(mdJson.releaseFlags.autoPublishEnabled, false);
 
@@ -1136,7 +1145,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     const hubRes = await fetch(`${baseUrl}/api/ops/integrations`, {
       headers: { Authorization: 'Bearer valid-admin' },
     });
-    assert.equal(((await hubRes.json()) as { integrations: unknown[] }).integrations.length, 21);
+    assert.equal(((await hubRes.json()) as { integrations: unknown[] }).integrations.length, 24);
 
     // CRM cross-tenant isolation
     const crmCreate = await fetch(`${baseUrl}/api/ops/crm`, {
@@ -1255,6 +1264,35 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
       body: JSON.stringify({ redirectOnly: true, data: { orderCode: 'SB-1' } }),
     });
     assert.equal(sbRedir.status, 400);
+
+    // V6.0.0-rc.4 demo fixtures/reset & coupon/refund RBAC guards
+    assert.equal((await fetch(`${baseUrl}/api/ops/demo-mode/fixtures`)).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/ops/demo-mode/reset`, { method: 'POST' })).status,
+      401,
+    );
+    const resetDenied = await fetch(`${baseUrl}/api/ops/demo-mode/reset`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer valid-user' },
+    });
+    assert.equal(resetDenied.status, 403);
+    const resetDisabled = await fetch(`${baseUrl}/api/ops/demo-mode/reset`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(resetDisabled.status, 403);
+
+    assert.equal((await fetch(`${baseUrl}/api/commercial/coupons`)).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/commercial/coupons`, { headers: { Authorization: 'Bearer valid-user' } })).status,
+      403,
+    );
+    const couponsAdmin = await fetch(`${baseUrl}/api/commercial/coupons`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(couponsAdmin.status, 200);
+    assert.equal(((await couponsAdmin.json()) as { billingActive: boolean }).billingActive, false);
+    assert.equal((await fetch(`${baseUrl}/api/commercial/refunds`)).status, 401);
   });
 });
 

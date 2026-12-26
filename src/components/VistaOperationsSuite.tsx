@@ -304,7 +304,7 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#B91C1C]">
-            VISTA24 V6.0.0-rc.3
+            VISTA24 V6.0.0-rc.4
           </p>
           <h2 className="font-serif text-xl font-bold">
             {isVi ? 'Trung tâm Tự động hóa & Vận hành Hợp nhất' : 'Unified Automation & Operations Suite'}
