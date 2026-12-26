@@ -1,29 +1,27 @@
-# VISTA24 — Production Readiness (`6.0.0-rc.1`)
+# VISTA24 Production Readiness Report (`6.0.0-rc.2`)
 
-**Assessment Date:** 2026-12-25  
-**Release Candidate:** `6.0.0-rc.1` (Consolidated V5.7 + V5.8 + V5.9 + V6.0 Foundation)  
-**Latest Observed Commit Baseline:** `1df9ea8908a0bb7b70d0447e92649c440a6ac79c` (container has no `.git` directory)  
-**Production Domain:** `https://vista24.asia`  
-**Firebase Project:** `gen-lang-client-0963983235` (Firestore DB: `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f`)  
-**AdSense Publisher ID:** `ca-pub-3643806559525282`
+- **Baseline commit cited:** `fb177c98f551ed8509800b82f88a3fa5ab0445bb` (`6.0.0-rc.1`)
+- **Current release candidate:** **`6.0.0-rc.2`** (do **not** promote to stable `6.0.0` until Vercel Preview UAT & P0 external gates pass)
+- **Production domain:** `https://vista24.asia/`
+- **Deployment status:** Local preview server verified on port `3000`. **Vercel Preview not yet deployed** (container has no `.git` directory).
 
-## Verdict: **SOFTWARE READY FOR VERCEL PREVIEW — EXTERNAL PRODUCTION GATES PENDING OWNER SESSION**
+---
 
-All software modules, security boundaries, routing, version metadata, Owner Setup Wizard, PayOS adapter, durable state coordinator, 11 bilingual Newsroom templates, and automated tests (**62/62 PASS**) are ready. No fabricated metrics, credentials, prices, Slot IDs, or integration confirmations exist anywhere in the codebase.
+## Readiness by Gate
 
-## Readiness Breakdown
+| Gate | Scope | Status | Blocker / Next Action |
+|---|---|---|---|
+| **A. Core Public Website** | `/`, categories, articles, Search, Pulse, Original, Media Kit, SEO, PWA | **READY FOR PREVIEW** | Push to GitHub → deploy Vercel Preview (`bun install --frozen-lockfile`) |
+| **B. Authenticated Business** | Auth, Admin CMS, Operations Suite, Advertiser Portal, Developer Portal | **CODE READY — PENDING EXTERNAL SETUP** | Review `firestore.rules`, add Authorized Domains, configure Upstash Redis REST |
+| **C. Advertising Activation** | AdSense (`ca-pub-3643806559525282`), `/ads.txt`, 8 placements | **PENDING GOOGLE APPROVAL** | Domain approval, real Slot IDs, certified CMP if applicable |
+| **D. Newsletter & Social** | Double opt-in, unsubscribe, 5 social/webhook adapters | **DISABLED PENDING SETUP** | Resend/SMTP SPF/DKIM/DMARC DNS verification |
+| **E. Payments & Subscriptions** | PayOS adapter + Stripe/VNPay/MoMo + 4 plans | **LOCKED OFF (`503`)** | Owner pricing, legal/tax approval, sandbox webhook verification |
+| **F. Automated Publishing** | Auto-editorial / auto-approve / auto-publish | **LOCKED OFF (`false`)** | Formal editorial/legal sign-off |
 
-| Gate | Status | Evidence |
-| --- | --- | --- |
-| Build & TypeScript | **PASS** | `vite build` PASS · `tsc --noEmit` 0 errors |
-| Automated Tests | **PASS** | **23/23** unit + **34/34** integration + **5/5** Chromium E2E (**62/62**) |
-| Live Local HTTP Probes | **PASS** | **13/13** probes on `http://127.0.0.1:3000` |
-| Dependency Security (`bun audit`) | **PASS (WARN)** | 0 critical, 0 high, 3 moderate transitive build/dev-tooling advisories |
-| Safety Locks | **LOCKED OFF** | `VISTA_ENABLE_AUTO_PUBLISH=false`, `VISTA_ENABLE_BILLING=false`, `VISTA_PUSH_BACKEND_VERIFIED=false` |
-| Owner Setup Wizard (21 providers) | **LIVE IN ADMIN** | P0 → P1 → P2 ordered with exact repo env var names & live **Test Connection** |
-| Durable Storage Mode | **HONEST DEGRADED** | Client Firestore SDK authoritative; Redis REST recommended on Vercel; critical prod writes fail closed (`503`) |
-| External Email / AI / Social / PayOS | **OWNER SETUP** | Unconfigured providers honestly report `NOT CONFIGURED` / `DISABLED` / `503` |
-| Vercel Preview / Production URL | **NOT YET DEPLOYED** | Deploy from local Git repo after pushing `6.0.0-rc.1` |
+---
 
-## Next Action
-Proceed to **one consolidated external service configuration session** using **Admin CMS → Operations → Setup Wizard (21)** and `/docs/VISTA24_OWNER_SETUP_GUIDE.md`, starting strictly with **P0** services on Vercel Preview before promoting to `https://vista24.asia`.
+## Key Verified Safeguards
+- **63/63 runtime automated tests PASS** (`24` unit, `34` integration, `5` Playwright Chromium E2E).
+- **25/25 Firestore rules invariants PASS** (18 adversarial vectors) + `npx eslint firestore.rules` **0 errors**.
+- **16/16 live HTTP probes PASS** + live security headers (`X-Request-Id`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `X-Permitted-Cross-Domain-Policies`).
+- **`bun audit`:** **0 critical / 0 high / 3 moderate** transitive dev/build-tooling advisories.

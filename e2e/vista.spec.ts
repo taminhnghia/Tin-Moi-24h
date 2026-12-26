@@ -1,12 +1,17 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('VISTA24 V6.0 Smoke E2E', () => {
-  test('loads homepage, verifies GSC meta tag in initial HTML, and exposes health v6.0.0-rc.1', async ({ page, request }) => {
+  test('loads homepage, verifies GSC meta tag in initial HTML, and exposes health v6.0.0-rc.2', async ({ page, request }) => {
     const health = await request.get('/api/health');
     expect(health.ok()).toBeTruthy();
+    expect(health.headers()['permissions-policy']).toContain('camera=()');
     const json = await health.json();
     expect(json.brand).toBe('VISTA24');
-    expect(json.version).toBe('6.0.0-rc.1');
+    expect(json.version).toBe('6.0.0-rc.2');
+
+    const robots = await request.get('/robots.txt');
+    expect(robots.status()).toBe(200);
+    expect(await robots.text()).toContain('Sitemap: https://vista24.asia/sitemap.xml');
 
     const missingApi = await request.get('/api/does-not-exist-v56');
     expect(missingApi.status()).toBe(404);

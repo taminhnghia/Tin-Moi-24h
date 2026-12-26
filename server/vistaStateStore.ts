@@ -1,5 +1,5 @@
 /* -------------------------------------------------------------------------- */
-/* VISTA24 V5.7 — Durable Operational State Coordinator                       */
+/* VISTA24 V5.7–V6.0 — Durable Operational State Coordinator                  */
 /*                                                                            */
 /* Architecture:                                                              */
 /*  - Authoritative business data: Client-authenticated Firestore (with       */
@@ -8,6 +8,8 @@
 /*    locks, JSON state namespaces, rate limits, dedup keys).                 */
 /*  - Critical production writes FAIL CLOSED when durable storage is absent   */
 /*    unless explicitly flagged as draft awaiting client Firestore sync.      */
+/*  - Firebase Admin IAM adapter remains strictly opt-in until project        */
+/*    ownership and least-privilege credentials are explicitly confirmed.     */
 /* -------------------------------------------------------------------------- */
 
 import {
@@ -38,6 +40,17 @@ const CRITICAL_DURABLE_DOMAINS = new Set<DurableDomain>([
   'audit_records',
 ]);
 
+export interface AdminSdkAdapterReadiness {
+  status: 'not_configured_opt_in' | 'credentials_present_unverified';
+  iamCredentialsPresent: boolean;
+  requiredEnv: string[];
+  recommendedLeastPrivilegeRole: 'roles/datastore.user';
+  transactionStrategy: 'firestore_client_transactions_plus_redis_locks';
+  idempotencyStrategy: 'redis_set_nx_ex_plus_deterministic_doc_ids';
+  backupEndpoint: '/api/ops/export';
+  note: string;
+}
+
 export interface DurableStoreReport {
   checkedAt: string;
   authoritativeBusinessStore: 'firestore_client_sdk_with_rules';
@@ -45,6 +58,7 @@ export interface DurableStoreReport {
   serverFirestoreIamConfigured: boolean;
   criticalProductionFailClosed: true;
   mode: 'durable_redis_plus_firestore' | 'durable_firestore_iam' | 'degraded_client_firestore_only';
+  adminSdkAdapter: AdminSdkAdapterReadiness;
   domains: Record<
     DurableDomain,
     {
@@ -52,6 +66,22 @@ export interface DurableStoreReport {
       failClosedInProd: boolean;
     }
   >;
+}
+
+export function getFirebaseAdminReadiness(env = process.env): AdminSdkAdapterReadiness {
+  const iamCredentialsPresent = isFirestoreServerConfigured(env);
+  return {
+    status: iamCredentialsPresent ? 'credentials_present_unverified' : 'not_configured_opt_in',
+    iamCredentialsPresent,
+    requiredEnv: ['FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY', 'FIREBASE_PROJECT_ID'],
+    recommendedLeastPrivilegeRole: 'roles/datastore.user',
+    transactionStrategy: 'firestore_client_transactions_plus_redis_locks',
+    idempotencyStrategy: 'redis_set_nx_ex_plus_deterministic_doc_ids',
+    backupEndpoint: '/api/ops/export',
+    note: iamCredentialsPresent
+      ? 'Server IAM credentials detected; run live persistence probe before enabling privileged writes.'
+      : 'Admin IAM adapter intentionally unconfigured; client Firestore SDK + X509 JWT verification remain active.',
+  };
 }
 
 export function getDurableStoreReport(env = process.env): DurableStoreReport {
@@ -76,6 +106,7 @@ export function getDurableStoreReport(env = process.env): DurableStoreReport {
     serverFirestoreIamConfigured: fsIamOk,
     criticalProductionFailClosed: true,
     mode,
+    adminSdkAdapter: getFirebaseAdminReadiness(env),
     domains: {
       automation_workflows: makeEntry('automation_workflows', redisOk ? 'upstash_redis_rest' : 'bounded_memory_dev'),
       automation_logs: makeEntry('automation_logs', redisOk ? 'upstash_redis_rest' : 'bounded_memory_dev'),
@@ -151,4 +182,25 @@ export async function syncDomainSnapshot(
 export async function restoreDomainSnapshot<T>(domain: DurableDomain): Promise<T | null> {
   if (!isRedisRestConfigured()) return null;
   return loadDurableJson<T>(`domain:${domain}`);
+}
+
+/**
+ * Verifies a lock-protected snapshot write + cold-start read round-trip
+ * against the configured Redis REST backend.
+ */
+export async function verifyColdStartRoundTrip(
+  domain: DurableDomain,
+  ownerToken: string,
+): Promise<{ verified: boolean; reason?: string }> {
+  if (!isRedisRestConfigured()) {
+    return { verified: false, reason: 'redis_unconfigured' };
+  }
+  const probePayload = { probe: true, domain, ts: new Date().toISOString() };
+  const syncRes = await syncDomainSnapshot(domain, probePayload, ownerToken, 120);
+  if (!syncRes.synced) {
+    return { verified: false, reason: syncRes.reason || 'sync_failed' };
+  }
+  const restored = await restoreDomainSnapshot<{ probe?: boolean; ts?: string }>(domain);
+  const ok = Boolean(restored && restored.probe === true && restored.ts === probePayload.ts);
+  return { verified: ok, reason: ok ? undefined : 'restore_mismatch' };
 }

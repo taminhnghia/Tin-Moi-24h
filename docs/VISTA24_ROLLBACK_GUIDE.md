@@ -1,41 +1,36 @@
-# VISTA24 — Rollback & Incident Recovery Guide (`5.6.0-rc.1`)
+# VISTA24 Rollback & Incident Recovery Guide (`6.0.0-rc.2`)
 
-Use this guide if any deployment, automation, monetization, or security issue occurs after deploying `5.6.0-rc.1`.
+Fast, non-destructive containment and rollback steps for Vercel Production, Firestore rules, automation, AI, ads, and payments.
 
 ---
 
-## 1. Immediate Emergency Switches (Zero Redeploy Required)
+## 1. Emergency Containment Matrix
 
-| Incident | Action | Result |
-| --- | --- | --- |
-| Runaway ad rendering / policy warning | Admin CMS → Monetization → toggle **Global Emergency Ad Disable** | Immediately stops all ad script loads & placements |
-| Runaway automation job / source storm | Admin CMS → Operations → Automation → click **Pause All Workflows** (`POST /api/ops/automation/pause-all`) | Immediately disables all 10 workflows |
-| Unapproved social / webhook issue | Remove `SOCIVI_WEBHOOK_URL` or channel token in Vercel env | Calls return honest `503 NOT_CONFIGURED` |
-| Compromised Data API key | Developer Portal → **Revoke** key (or Admin revoke) | Key immediately rejected with `401` |
-| Suspicious traffic / AI cost spike | Lower `VISTA_AI_DAILY_QUOTA` in Vercel env (or remove AI key) | Immediately enforces lower cap / `no_provider` |
+| Incident | Immediate Action | Location / Endpoint |
+|---|---|---|
+| Looping / failing automation workflow | Pause all workflows immediately | `POST /api/ops/automation/pause-all` (Admin+) |
+| Failed transient job | Retry specific dead-letter queue item | `GET /api/ops/automation/dead-letter` → `POST /api/ops/automation/dead-letter/:id/retry` |
+| Bad ad placement / policy alert | Toggle off placement or global AdSense switch | Admin CMS → Monetization Center |
+| Runaway AI cost / outage | Lower `VISTA_AI_DAILY_QUOTA` or unset `GEMINI_API_KEY` (honest `503 NO_PROVIDER`) | Vercel Env Vars → Redeploy |
+| Payment webhook issue | Set `VISTA_ENABLE_BILLING=false` (locks all checkouts to `503`) | Vercel Env Vars → Redeploy |
+| Accidental auto-publish risk | Confirm `VISTA_ENABLE_AUTO_PUBLISH=false` & `VISTA_FEATURE_AUTO_APPROVE=false` | Vercel Env Vars → Redeploy |
+| Broken deployment / UI regression | Trigger **Vercel Instant Rollback** to previous known-good release | Vercel Dashboard → Deployments |
 
-## 2. Vercel Deployment Rollback (Fastest — ~30 Seconds)
-1. Open **Vercel Dashboard → Project → Deployments**.
-2. Locate the previous healthy Production deployment (e.g., `5.0.0-rc.1` or `4.8.0`).
-3. Click **⋯ → Promote to Production** (Instant Rollback).
-4. Verify live health:
-   - `https://vista24.asia/api/health` → `200`
-   - `https://vista24.asia/api/ready` → `200`
-   - `https://vista24.asia/ads.txt` → `200`
-   - Homepage loads cleanly without console errors.
+---
 
-## 3. Firestore Rules Rollback
-- Because `5.6.0-rc.1` preserves all existing Firestore collection schemas (`advertiserProfiles`, `commercialCampaigns`, `commercialInvoices`, `originalContent`, `adContracts`, `newsletterSubscribers`, `readerPreferences`), rolling back application code does **not** require destructive database migration.
-- If a rules regression occurs, re-deploy the previous verified `firestore.rules` version from Firebase Console → Firestore → Rules → History (one-click restore to prior release).
+## 2. Database & Operational Backup / Restore
 
-## 4. Non-Destructive Backup Export & Recovery
-- Export operational config/metadata snapshot regularly as Admin via:
-  - UI: Admin CMS → Operations → **Export Backup (`vista24-ops-backup.json`)**
-  - API: `GET /api/ops/export` (contains workflows, logs, source governance, commercial & finance summaries — **never** secrets or passwords).
-- Note: Firestore document backups / Point-in-Time Recovery (PITR) should be enabled in Google Cloud Console for upgraded Blaze production projects.
+- **Operational export:** `GET /api/ops/export` (Admin+) returns schema `vista24-ops-v6.0` (contains zero secrets).
+- **Authoritative Firestore DB:** Named database `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f`. Enable PITR / scheduled backups when upgrading to Blaze.
+- **Firestore rules rollback:** Restore prior revision from Firebase Console Rules History or Git history (`firestore.rules`).
+- **Upstash Redis recovery:** Redis stores caches, locks, dedup keys, and operational JSON (`domain:*` with 30-day TTL); flushing Redis never deletes authoritative Firestore business documents.
 
-## 5. Post-Incident Verification Checklist
-1. Confirm exact root cause before re-enabling paused workflows or ads.
-2. Check `/api/ops/security` audit logs for denied/error spikes.
-3. Inspect Dead-Letter Queue (`GET /api/ops/automation/dead-letter`) and retry only safe idempotent jobs after root cause is fixed.
-4. Record incident timeline and update `CHANGELOG.md` / `PRODUCTION_READINESS.md`.
+---
+
+## 3. Post-Rollback Verification
+
+1. Check `GET /api/health` (`200`, expected version), `GET /api/ready` (`200`), and `GET /api/vista/master-data` (`200`).
+2. Confirm unauthenticated `/api/ops/*` probes return `401`.
+3. Verify `/ads.txt`, `/robots.txt`, `/sitemap.xml`, `/sitemap-categories.xml`, `/sitemap-news.xml`, and `/rss.xml` return `200`.
+4. Confirm `POST /api/ops/payments/payos/webhook` rejects redirect-only claims (`400`) and fails closed when unconfigured (`503`).
+5. Inspect `GET /api/ops/payments/payos/audit` and `GET /api/ops/security` before re-enabling paused workflows.

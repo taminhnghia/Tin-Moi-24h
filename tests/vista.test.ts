@@ -87,11 +87,16 @@ import {
   buildPayosCheckoutGuard,
   computePayosSignature,
   getPayosAdapterStatus,
+  listPayosTransactionAudit,
+  reconcilePayosWebhook,
+  rejectRedirectOnlyPaymentProof,
+  resetPayosAuditForTests,
   verifyPayosWebhookSignature,
 } from '../server/vistaPayos.js';
 import {
   assertDurableStateWriteAllowed,
   getDurableStoreReport,
+  verifyColdStartRoundTrip,
 } from '../server/vistaStateStore.js';
 import {
   getNewsroomTemplateById,
@@ -102,7 +107,7 @@ import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
   assert.equal(VISTA_BRAND, 'VISTA24');
-  assert.equal(VISTA_VERSION, '6.0.0-rc.1');
+  assert.equal(VISTA_VERSION, '6.0.0-rc.2');
   assert.equal(VISTA_MODULES.length, 9);
 });
 
@@ -709,6 +714,83 @@ test('V5.7–V6.0 PayOS adapter, durable state fail-closed guard, 11 newsroom te
   const activeMarkets = ASEAN_EXPANSION_CATALOG.filter((m) => m.status === 'active_primary');
   assert.deepEqual(activeMarkets.map((m) => m.code), ['VN']);
   assert.ok(ASEAN_EXPANSION_CATALOG.filter((m) => m.code !== 'VN').every((m) => m.status === 'planned_disabled'));
+});
+
+test('V6.0.0-rc.2 PayOS sandbox reconciliation, idempotency, amount check, redirect rejection & Admin SDK readiness', async () => {
+  resetPayosAuditForTests();
+  const sandboxKey = 'sandbox_ephemeral_test_key_123456';
+  const baseData = {
+    orderCode: 'ORD-9001',
+    amount: 500000,
+    reference: 'FT2026122501',
+    code: '00',
+    desc: 'Sandbox payment',
+    transactionDateTime: '2026-12-25 10:00:00',
+    currency: 'VND',
+  };
+  const sig = computePayosSignature(baseData, sandboxKey);
+
+  // 1. Rejects browser redirect as proof of payment
+  const redir = rejectRedirectOnlyPaymentProof('ORD-9001');
+  assert.equal(redir.accepted, false);
+  assert.equal(redir.status, 400);
+
+  // 2. Rejects tampered signature
+  const badSig = await reconcilePayosWebhook({
+    data: baseData,
+    signature: '0'.repeat(64),
+    expectedAmountVnd: 500000,
+    mode: 'sandbox',
+    sandboxChecksumKey: sandboxKey,
+  });
+  assert.equal(badSig.ok, false);
+  assert.equal(badSig.status, 401);
+
+  // 3. Rejects server-side amount mismatch
+  const mismatch = await reconcilePayosWebhook({
+    data: baseData,
+    signature: sig,
+    expectedAmountVnd: 750000,
+    mode: 'sandbox',
+    sandboxChecksumKey: sandboxKey,
+  });
+  assert.equal(mismatch.ok, false);
+  assert.equal(mismatch.status, 409);
+
+  // 4. First valid webhook reconciles cleanly
+  const first = await reconcilePayosWebhook({
+    data: baseData,
+    signature: sig,
+    expectedAmountVnd: 500000,
+    mode: 'sandbox',
+    sandboxChecksumKey: sandboxKey,
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.reconciled, true);
+  assert.equal(first.duplicate, false);
+
+  // 5. Replay of identical webhook is ignored idempotently
+  const replay = await reconcilePayosWebhook({
+    data: baseData,
+    signature: sig,
+    expectedAmountVnd: 500000,
+    mode: 'sandbox',
+    sandboxChecksumKey: sandboxKey,
+  });
+  assert.equal(replay.ok, true);
+  assert.equal(replay.reconciled, false);
+  assert.equal(replay.duplicate, true);
+
+  assert.equal(listPayosTransactionAudit(20).length, 5);
+  assert.equal(JSON.stringify(listPayosTransactionAudit(20)).includes(sandboxKey), false);
+
+  // 6. Durable store report includes opt-in Admin SDK readiness & cold-start verifier
+  const storeReport = getDurableStoreReport({});
+  assert.equal(storeReport.adminSdkAdapter.status, 'not_configured_opt_in');
+  assert.equal(storeReport.adminSdkAdapter.recommendedLeastPrivilegeRole, 'roles/datastore.user');
+  const coldUnconfigured = await verifyColdStartRoundTrip('automation_workflows', 'owner-1');
+  assert.equal(coldUnconfigured.verified, false);
+  assert.equal(coldUnconfigured.reason, 'redis_unconfigured');
 });
 
 

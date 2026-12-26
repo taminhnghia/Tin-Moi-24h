@@ -1,7 +1,7 @@
 {
   "name": "vista24",
   "private": true,
-  "version": "6.0.0-rc.1",
+  "version": "6.0.0-rc.2",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -12,6 +12,8 @@
     "lint": "tsc --noEmit",
     "test": "tsx --test tests/vista.test.ts",
     "test:integration": "tsx --test --test-force-exit tests/vista.integration.test.ts",
+    "test:rules": "tsx scripts/verify-firestore-rules.ts",
+    "test:rules:emulator": "firebase emulators:exec --only firestore \"tsx scripts/verify-firestore-rules.ts\"",
     "test:e2e": "playwright test"
   },
   "dependencies": {

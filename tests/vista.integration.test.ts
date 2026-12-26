@@ -100,8 +100,10 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(h.status, 200);
     const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
     assert.equal(hj.brand, 'VISTA24');
-    assert.equal(hj.version, '6.0.0-rc.1');
+    assert.equal(hj.version, '6.0.0-rc.2');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
+    assert.equal(h.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
+    assert.equal(h.headers.get('x-permitted-cross-domain-policies'), 'none');
 
     const st = await fetch(`${baseUrl}/api/vista/status`);
     assert.equal(st.status, 200);
@@ -109,7 +111,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
       version: string;
       integrations: Record<string, string>;
     };
-    assert.equal(stJson.version, '6.0.0-rc.1');
+    assert.equal(stJson.version, '6.0.0-rc.2');
     assert.equal(stJson.integrations.billing, 'DISABLED');
     assert.equal(stJson.integrations.autoPublish, 'DISABLED');
     assert.equal(stJson.integrations.backgroundPush, 'DISABLED');
@@ -951,7 +953,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     assert.ok(readyRes.headers.get('x-request-id'));
     const readyJson = (await readyRes.json()) as { ready: boolean; version: string };
     assert.equal(readyJson.ready, true);
-    assert.equal(readyJson.version, '6.0.0-rc.1');
+    assert.equal(readyJson.version, '6.0.0-rc.2');
 
     assert.equal((await fetch(`${baseUrl}/api/vista/integrations`)).status, 401);
     assert.equal(
@@ -1007,7 +1009,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
       regions: unknown[];
       releaseFlags: { billingEnabled: boolean; autoPublishEnabled: boolean };
     };
-    assert.equal(mdJson.version, '6.0.0-rc.1');
+    assert.equal(mdJson.version, '6.0.0-rc.2');
     assert.equal(mdJson.industries.length, 16);
     assert.equal(mdJson.regions.length, 5);
     assert.equal(mdJson.releaseFlags.billingEnabled, false);
@@ -1205,6 +1207,42 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     const missingApiRes = await fetch(`${baseUrl}/api/does-not-exist-v56`);
     assert.equal(missingApiRes.status, 404);
     assert.ok((missingApiRes.headers.get('content-type') || '').includes('application/json'));
+
+    // V6.0.0-rc.2 PayOS webhook fail-closed, redirect rejection, sandbox verify & audit RBAC
+    const payosRedir = await fetch(`${baseUrl}/api/ops/payments/payos/webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ redirectOnly: true, orderCode: 'ORD-TEST' }),
+    });
+    assert.equal(payosRedir.status, 400);
+
+    const payosUnconf = await fetch(`${baseUrl}/api/ops/payments/payos/webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: { orderCode: 'ORD-1', amount: 100000, reference: 'REF-1', code: '00' }, signature: 'a'.repeat(64) }),
+    });
+    assert.equal(payosUnconf.status, 503);
+
+    assert.equal((await fetch(`${baseUrl}/api/ops/payments/payos/audit`)).status, 401);
+    const payosAudit = await fetch(`${baseUrl}/api/ops/payments/payos/audit`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(payosAudit.status, 200);
+    assert.ok(Array.isArray(((await payosAudit.json()) as { entries: unknown[] }).entries));
+
+    const sbDenied = await fetch(`${baseUrl}/api/ops/payments/payos/sandbox-verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-user' },
+      body: JSON.stringify({ redirectOnly: true }),
+    });
+    assert.equal(sbDenied.status, 403);
+
+    const sbRedir = await fetch(`${baseUrl}/api/ops/payments/payos/sandbox-verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({ redirectOnly: true, data: { orderCode: 'SB-1' } }),
+    });
+    assert.equal(sbRedir.status, 400);
   });
 });
 

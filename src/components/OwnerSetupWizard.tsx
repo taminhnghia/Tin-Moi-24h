@@ -49,17 +49,34 @@ export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
 }) => {
   const isVi = lang === 'vi';
   const [priorityFilter, setPriorityFilter] = useState<'ALL' | 'P0' | 'P1' | 'P2'>('P0');
+  const [query, setQuery] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
 
-  const visible = priorityFilter === 'ALL'
-    ? providers
-    : providers.filter((p) => p.priority === priorityFilter);
+  const normalizedQuery = query.trim().toLowerCase();
+  const visible = providers.filter((p) => {
+    if (priorityFilter !== 'ALL' && p.priority !== priorityFilter) return false;
+    if (!normalizedQuery) return true;
+    return (
+      p.name.toLowerCase().includes(normalizedQuery) ||
+      p.category.toLowerCase().includes(normalizedQuery) ||
+      p.requiredEnv.some((e) => e.toLowerCase().includes(normalizedQuery))
+    );
+  });
 
   const counts = {
     ALL: providers.length,
     P0: providers.filter((p) => p.priority === 'P0').length,
     P1: providers.filter((p) => p.priority === 'P1').length,
     P2: providers.filter((p) => p.priority === 'P2').length,
+  };
+
+  const statusCounts = {
+    VERIFIED: providers.filter((p) => p.status === 'VERIFIED').length,
+    CONFIGURED: providers.filter((p) => p.status === 'CONFIGURED').length,
+    DEGRADED: providers.filter((p) => p.status === 'DEGRADED').length,
+    FAILED: providers.filter((p) => p.status === 'FAILED').length,
+    DISABLED: providers.filter((p) => p.status === 'DISABLED').length,
+    'NOT CONFIGURED': providers.filter((p) => p.status === 'NOT CONFIGURED').length,
   };
 
   const handleTest = async (id: string) => {
@@ -76,13 +93,21 @@ export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
       <div className="p-4 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <p className="text-[10px] font-bold uppercase tracking-wider text-[#B91C1C]">
-            {isVi ? 'Trình thiết lập dịch vụ ngoài (Consolidated Owner Setup Wizard)' : 'Consolidated Owner Setup Wizard'}
+            {isVi ? 'Trình thiết lập dịch vụ ngoài (One-Time Owner Setup Wizard)' : 'One-Time Owner Setup Wizard'}
           </p>
           <p className="text-stone-600 dark:text-stone-300">
             {isVi
-              ? 'Không tự tạo gói trả phí, không lưu khóa bí mật trên trình duyệt. Cấu hình lần lượt theo thứ tự P0 → P1 → P2.'
-              : 'No paid subscriptions are created automatically and no secrets are exposed in the browser. Configure in P0 → P1 → P2 order.'}
+              ? 'Không tự tạo gói trả phí, không lưu khóa bí mật trên trình duyệt. Cấu hình một lần theo thứ tự P0 → P1 → P2.'
+              : 'No paid subscriptions are created automatically and no secrets are exposed in the browser. Configure once in P0 → P1 → P2 order.'}
           </p>
+          <div className="flex flex-wrap gap-2 pt-1 font-mono text-[10px]">
+            <span className="text-emerald-700 dark:text-emerald-300">VERIFIED: {statusCounts.VERIFIED}</span>
+            <span className="text-sky-700 dark:text-sky-300">CONFIGURED: {statusCounts.CONFIGURED}</span>
+            <span className="text-amber-700 dark:text-amber-300">DEGRADED: {statusCounts.DEGRADED}</span>
+            <span className="text-red-700 dark:text-red-300">FAILED: {statusCounts.FAILED}</span>
+            <span className="text-stone-500">DISABLED: {statusCounts.DISABLED}</span>
+            <span className="text-stone-500">NOT CONFIGURED: {statusCounts['NOT CONFIGURED']}</span>
+          </div>
         </div>
         <button
           type="button"
@@ -94,21 +119,31 @@ export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
-        {(['P0', 'P1', 'P2', 'ALL'] as const).map((tier) => (
-          <button
-            key={tier}
-            type="button"
-            onClick={() => setPriorityFilter(tier)}
-            className={`px-3 py-1.5 rounded-lg border font-semibold ${
-              priorityFilter === tier
-                ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 border-stone-900'
-                : 'border-stone-300 dark:border-stone-700'
-            }`}
-          >
-            {tier === 'ALL' ? (isVi ? `Tất cả (${counts.ALL})` : `All (${counts.ALL})`) : `${tier} (${counts[tier]})`}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {(['P0', 'P1', 'P2', 'ALL'] as const).map((tier) => (
+            <button
+              key={tier}
+              type="button"
+              onClick={() => setPriorityFilter(tier)}
+              className={`px-3 py-1.5 rounded-lg border font-semibold ${
+                priorityFilter === tier
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 border-stone-900'
+                  : 'border-stone-300 dark:border-stone-700'
+              }`}
+            >
+              {tier === 'ALL' ? (isVi ? `Tất cả (${counts.ALL})` : `All (${counts.ALL})`) : `${tier} (${counts[tier]})`}
+            </button>
+          ))}
+        </div>
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={isVi ? 'Tìm dịch vụ hoặc biến môi trường...' : 'Search provider or env var...'}
+          aria-label={isVi ? 'Tìm dịch vụ' : 'Search providers'}
+          className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161412] w-full sm:w-64 text-xs"
+        />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -140,16 +175,20 @@ export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
             <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-stone-900/60 space-y-1 text-[11px]">
               <p><strong>Env vars:</strong> <span className="font-mono">{p.requiredEnv.join(', ')}</span></p>
               <p><strong>{isVi ? 'Cách lấy:' : 'How to obtain:'}</strong> {p.howToObtain}</p>
-              <p><strong>Vercel placement:</strong> {p.vercelPlacement}</p>
+              <p><strong>{isVi ? 'Vị trí trên Vercel:' : 'Vercel placement:'}</strong> {p.vercelPlacement}</p>
               <p><strong>Preview / Prod:</strong> {p.envSeparationNote}</p>
               <p><strong>{isVi ? 'Miễn phí / Thương mại:' : 'Free / Commercial:'}</strong> {p.freeTierNote} {p.commercialLimitNote}</p>
               <p><strong>{isVi ? 'Chi phí dự kiến:' : 'Est. cost:'}</strong> {p.estimatedCostNote}</p>
               <p><strong>{isVi ? 'Xử lý lỗi:' : 'Troubleshooting:'}</strong> {p.troubleshooting}</p>
+              <p>
+                <strong>{isVi ? 'Xác minh gần nhất:' : 'Last verified:'}</strong>{' '}
+                {p.lastSuccessAt ? p.lastSuccessAt : (isVi ? 'Chưa chạy kiểm tra' : 'Not yet verified')}
+              </p>
             </div>
 
             {p.lastError && (
               <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                <strong>Last error:</strong> {p.lastError}
+                <strong>{isVi ? 'Lỗi gần nhất:' : 'Last error:'}</strong> {p.lastError}
               </p>
             )}
 

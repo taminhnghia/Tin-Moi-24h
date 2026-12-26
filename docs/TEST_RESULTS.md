@@ -1,42 +1,45 @@
-# VISTA24 — Test Results (`6.0.0-rc.1`)
+# VISTA24 Test Results (`6.0.0-rc.2`)
 
-**Executed:** 2026-12-25  
-**Lockfile:** `bun.lock` (`bun install --frozen-lockfile`)  
-**Summary:** **62/62 automated tests PASSED** · `vite build` **PASS** · `tsc --noEmit` **PASS (0 errors)** · **13/13 live HTTP probes PASS**
+Exact commands executed and verified results from this container (`bun 1.4.5`, Node `22.24`, Chromium headless shell rev `1247`).
 
-| Suite | Command | Passed / Total | Duration |
-| --- | --- | --- | --- |
-| Typecheck | `npm run lint` (`tsc --noEmit`) | PASS (0 errors) | — |
-| Build | `vite build` | PASS | — |
-| Security Audit | `bun audit` | 0 critical / 0 high / 3 moderate (dev/build only) | — |
-| Unit Tests | `npm test` (`tests/vista.test.ts`) | **23 / 23** | 6.51s |
-| Integration Tests | `npm run test:integration` (`tests/vista.integration.test.ts`, 8 suites) | **34 / 34** | 17.31s |
-| Playwright Chromium E2E | `npx playwright test --config /tmp/pw.config.mjs` (`e2e/vista.spec.ts`) | **5 / 5** | 18.60s |
+---
 
-## Live Local HTTP Probes (`http://127.0.0.1:3000`)
-- `/api/health` → `200 application/json` (`version: "6.0.0-rc.1"`)
-- `/api/ready` → `200 application/json`
-- `/api/vista/master-data` → `200 application/json` (includes `aseanExpansion` & `contentTemplatesCount: 11`)
-- `/api/does-not-exist-v56` → `404 application/json`
-- `/ads.txt` → `200 text/plain`
-- `/robots.txt` → `200 text/plain`
-- `/sitemap.xml` → `200 application/xml`
-- `/sitemap-news.xml` → `200 application/xml`
-- `/rss.xml` → `200 application/rss+xml`
-- `/api/ops/newsroom/templates` (no auth) → `401 application/json`
-- `/api/ops/persistence/report` (no auth) → `401 application/json`
-- `/api/ops/payments/payos/status` (no auth) → `401 application/json`
-- `/api/ops/integrations` (no auth) → `401 application/json`
+## Summary Table
 
-## New V5.7–V6.0 Test Coverage Added
-- PayOS adapter `DISABLED` safety lock, canonical sorted-key HMAC-SHA256 signature verification, invalid format & tampered payload rejection.
-- Durable state coordinator reporting all 10 domains & fail-closed `503` guard in production for critical domains.
-- All 11 bilingual Newsroom content templates (`minVerifiedCitations >= 1`, `requiresHumanApproval: true`).
-- Integration Hub 21-provider P0/P1/P2 contract (official URL, setup guide, troubleshooting, zero secret leakage).
-- ASEAN expansion readiness keeping only `VN` active primary (`SG/TH/ID/MY/PH` strictly `planned_disabled`).
-- HTTP integration checks on `/api/ops/newsroom/templates`, `/api/ops/persistence/report`, `/api/ops/payments/payos/status`, and `/api/ops/integrations/payos/test`.
+| Suite | Command | Result | Duration / Detail |
+|---|---|---|---|
+| Production Build | `vite build` | **PASS** | Main shell `89 KB` gzip, CSS `21 KB` gzip |
+| TypeScript Check | `tsc --noEmit` | **PASS** | `0` errors |
+| Firestore Rules ESLint | `npx eslint firestore.rules` | **PASS** | `0` errors, `0` warnings |
+| Firestore Rules Invariants | `npm run test:rules` | **PASS** | **25/25 invariants** (18 adversarial vectors) |
+| Live Firestore Emulator | `npm run test:rules:emulator` | **NOT RUN** | Java JDK absent in container (`java: not found`) |
+| Unit Tests | `npm test` | **PASS** | **24/24 PASS** (`2.50 s`) |
+| Integration Tests | `npm run test:integration` | **PASS** | **34/34 PASS** (8 suites, `8.15 s`) |
+| Playwright Chromium E2E | `npx playwright test` (rev `1247`) | **PASS** | **5/5 PASS** (`35.0 s`, incl. `390px` mobile check) |
+| Security Dependency Audit | `bun audit` | **PASS (no high/crit)** | `0` critical, `0` high, `3` moderate (dev/build only) |
+| Live HTTP Probes | `curl` against `127.0.0.1:3000` | **PASS** | **16/16 PASS** |
 
-## Untested External Dependencies (Honest Disclosure)
-- Live Upstash Redis REST endpoint ping (verified via mock fetch).
-- Live Resend/SMTP email send, Gemini/Groq/OpenRouter real API inference, PayOS sandbox webhook, SOCIVI/social posts, and Vercel Preview/Production custom domain smoke tests.
-- Dedicated Firestore emulator rules test suite (`@firebase/rules-unit-testing`) is not installed in this container; rules are statically verified and deployed to `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f`.
+**Totals:** **63/63 runtime automated tests PASS** + **25/25 static Firestore rules invariants PASS** + **16/16 live HTTP probes PASS**.
+
+---
+
+## Live HTTP Probe Breakdown (`http://127.0.0.1:3000`)
+
+| Endpoint | HTTP | Content-Type | Measured Latency |
+|---|---:|---|---:|
+| `GET /api/health` | `200` | `application/json` | `27.1 ms` |
+| `GET /api/ready` | `200` | `application/json` | `6.1 ms` |
+| `GET /api/vista/master-data` | `200` | `application/json` | `6.6 ms` |
+| `GET /api/does-not-exist-v56` | `404` | `application/json` | `7.5 ms` |
+| `GET /ads.txt` | `200` | `text/plain` | `3.1 ms` |
+| `GET /robots.txt` | `200` | `text/plain` | `11.7 ms` |
+| `GET /sitemap.xml` | `200` | `application/xml` | `3.1 ms` |
+| `GET /sitemap-categories.xml` | `200` | `application/xml` | `4.1 ms` |
+| `GET /sitemap-news.xml` | `200` | `application/xml` | `6.39 s` *(cold RSS)* / `23.73 s` *(re-fetch)* |
+| `GET /rss.xml` | `200` | `application/rss+xml` | `2.48 s` *(cold RSS)* / `13.08 s` *(re-fetch)* |
+| `GET /api/ops/newsroom/templates` (noauth) | `401` | `application/json` | `3.1 ms` |
+| `GET /api/ops/persistence/report` (noauth) | `401` | `application/json` | `4.8 ms` |
+| `GET /api/ops/payments/payos/status` (noauth) | `401` | `application/json` | `2.1 ms` |
+| `GET /api/ops/payments/payos/audit` (noauth) | `401` | `application/json` | `1.9 ms` |
+| `GET /api/ops/integrations` (noauth) | `401` | `application/json` | `2.8 ms` |
+| `POST /api/ops/payments/payos/webhook` (`redirectOnly:true`) | `400` | `application/json` | verified |

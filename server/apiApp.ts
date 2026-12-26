@@ -146,7 +146,12 @@ import {
   MEMBERSHIP_PLANS,
 } from './vistaMasterData.js';
 import { listNewsroomTemplates } from './vistaNewsroomTemplates.js';
-import { getPayosAdapterStatus } from './vistaPayos.js';
+import {
+  getPayosAdapterStatus,
+  listPayosTransactionAudit,
+  reconcilePayosWebhook,
+  rejectRedirectOnlyPaymentProof,
+} from './vistaPayos.js';
 import { getDurableStoreReport } from './vistaStateStore.js';
 import {
   ALLOWED_DATA_API_SCOPES,
@@ -2482,6 +2487,8 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
   router.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
     const p = req.path || '';
     let kind: RateLimitClass = 'default';
     if (p.startsWith('/ai/')) kind = 'ai';
@@ -6728,6 +6735,90 @@ Trả về JSON thuần theo mẫu:
   router.get('/ops/payments/payos/status', requireRole([...OPS_ADMINS]), (_req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json(getPayosAdapterStatus());
+  });
+
+  router.get('/ops/payments/payos/audit', requireRole([...OPS_ADMINS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ entries: listPayosTransactionAudit(100) });
+  });
+
+  // Public server-to-server PayOS webhook (strictly verified by HMAC-SHA256 checksum key)
+  router.post('/ops/payments/payos/webhook', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const body = (req.body || {}) as {
+      data?: Record<string, unknown>;
+      signature?: string;
+      expectedAmountVnd?: number | null;
+      redirectOnly?: boolean;
+      orderCode?: string;
+    };
+    if (body.redirectOnly) {
+      const rej = rejectRedirectOnlyPaymentProof(String(body.orderCode || body.data?.orderCode || 'unknown'));
+      return res.status(rej.status).json({ accepted: false, error: rej.error, audit: rej.audit });
+    }
+    const rawData = body.data || {};
+    const out = await reconcilePayosWebhook({
+      data: {
+        orderCode: String(rawData.orderCode ?? ''),
+        amount: Number(rawData.amount ?? 0),
+        reference: String(rawData.reference ?? ''),
+        code: String(rawData.code ?? ''),
+        desc: rawData.desc ? String(rawData.desc) : '',
+        transactionDateTime: rawData.transactionDateTime ? String(rawData.transactionDateTime) : '',
+        currency: rawData.currency ? String(rawData.currency) : 'VND',
+      },
+      signature: String(body.signature || ''),
+      expectedAmountVnd: null,
+      mode: 'live_webhook',
+    });
+    return res.status(out.status).json(out);
+  });
+
+  // Admin-only PayOS sandbox reconciliation check (safe while VISTA_ENABLE_BILLING=false)
+  router.post('/ops/payments/payos/sandbox-verify', requireRole([...OPS_ADMINS]), async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const body = (req.body || {}) as {
+      data?: Record<string, unknown>;
+      signature?: string;
+      expectedAmountVnd?: number | null;
+      redirectOnly?: boolean;
+      sandboxChecksumKey?: string;
+    };
+    if (body.redirectOnly) {
+      const rej = rejectRedirectOnlyPaymentProof(String(body.data?.orderCode || 'sandbox'));
+      return res.status(rej.status).json({ accepted: false, error: rej.error, audit: rej.audit });
+    }
+    const rawData = body.data || {};
+    const out = await reconcilePayosWebhook({
+      data: {
+        orderCode: String(rawData.orderCode ?? ''),
+        amount: Number(rawData.amount ?? 0),
+        reference: String(rawData.reference ?? ''),
+        code: String(rawData.code ?? ''),
+        desc: rawData.desc ? String(rawData.desc) : '',
+        transactionDateTime: rawData.transactionDateTime ? String(rawData.transactionDateTime) : '',
+        currency: rawData.currency ? String(rawData.currency) : 'VND',
+      },
+      signature: String(body.signature || ''),
+      expectedAmountVnd:
+        body.expectedAmountVnd === null || body.expectedAmountVnd === undefined
+          ? null
+          : Number(body.expectedAmountVnd),
+      mode: 'sandbox',
+      sandboxChecksumKey: body.sandboxChecksumKey ? String(body.sandboxChecksumKey) : undefined,
+    });
+    const user = getAuthenticatedUser(req);
+    appendServerAuditLog({
+      event: 'payos.sandbox.verify',
+      outcome: out.ok ? 'allowed' : 'denied',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'administrator',
+      route: '/api/ops/payments/payos/sandbox-verify',
+      method: 'POST',
+      ip: getClientIpFromHeaders(req.headers as Record<string, unknown>, req.ip),
+      detail: out.audit.outcome,
+    });
+    return res.status(out.status).json(out);
   });
 
   router.post('/ops/newsroom', requireRole([...OPS_EDITORS]), (req, res) => {

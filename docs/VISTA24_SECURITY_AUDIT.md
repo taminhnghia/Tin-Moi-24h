@@ -1,49 +1,48 @@
-# VISTA24 — Security Audit (`5.6.0-rc.1`)
+# VISTA24 Security Audit (`6.0.0-rc.2`)
 
-**Audit Date:** 2026-12-25  
-**Scope:** Backend API routes (`server/*.ts`), authentication & RBAC, Firestore rules (`firestore.rules`), service worker caching (`vite.config.ts`), secret handling, outbound URL validation, and dependency audit (`bun audit`).
+Plain-language security verification across authentication, access control, payment webhooks, data durability, headers, and dependencies.
 
 ---
 
-## 1. Plain-Language Security Findings & Fixes Applied in V5.6
+## 1. Access Control & Session Safety
 
-1. **Browser Offline Cache Could Match New Authenticated Routes (Fixed)**
-   - **What we found:** The service worker's "always fetch from network" rule skipped caching for older routes (`/api/cms`, `/api/ai`, `/api/vista`), but did not yet list the newer private/authenticated routes (`/api/ops`, `/api/commercial`, `/api/advertiser`, `/api/developer`, `/api/v1`, `/api/analytics`, `/api/newsletter`, `/api/monetization`, `/api/intelligence`, `/api/media-kit`, `/api/ready`, `/api/status`).
-   - **Fix applied:** Updated `vite.config.ts` so every private, authenticated, operations, commercial, developer, and mutable API path strictly uses `NetworkOnly` and is never stored in the browser cache.
+- **Server token verification:** Uses Google's public signing certificates (`securetoken@system.gserviceaccount.com`) with RSA-SHA256 inside `server/vistaAuth.ts` — no IAM service account required on Starter Tier projects.
+- **Role-based protection:** Unified 12-role hierarchy protects every `/api/ops/*`, `/api/cms/*`, commercial, monetization, developer, and persistence route. Live probes confirm unauthenticated requests to `/api/ops/*` return `401`.
+- **Cross-tenant isolation:** Self-service advertisers only read/write their own profiles and campaigns (`ownerUid == request.auth.uid`); non-owner requests return `403`.
+- **Firestore rules lint & invariants:** `npx eslint firestore.rules` passed with **0 errors / 0 warnings**, and `npm run test:rules` passed **25/25 invariants** covering **18 adversarial vectors** (anonymous private reads, role escalation, shadow fields, unverified email spoofing, cross-tenant advertiser/campaign access, newsletter PII listing, and append-only audit logs).
+- **Owner reminder:** Review `firestore.rules` before broad public rollout.
 
-2. **Raw Request Body Spreading on CRM & Finance Endpoints (Hardened)**
-   - **What we found:** `POST /api/ops/crm` and `POST /api/ops/finance/entries` copied the incoming JSON body object directly before overriding `ownerUid` / `createdBy`.
-   - **Fix applied:** Updated `server/apiApp.ts` to pick only the explicit allowed fields from the request body, preventing unexpected properties from entering internal records.
+---
 
-3. **Unauthenticated Admin / Operations / Financial Endpoints (Verified Blocked)**
-   - All `/api/ops/*`, `/api/commercial/*`, `/api/monetization/readiness`, `/api/developer/keys`, and `/api/ops/export` routes strictly require verified Firebase ID tokens and role checks (`401` unauthenticated, `403` wrong role). Verified live on `http://127.0.0.1:3000`.
+## 2. Payment Webhook & Financial Protections
 
-4. **Secret Exposure & API Keys (Verified Clean)**
-   - `server/vistaDataApi.ts` stores only SHA-256 hashes of `v24_*` keys and returns raw keys once on creation.
-   - `getIntegrationHub()` and `testIntegrationConnection()` never return API keys, tokens, or passwords.
-   - Audit logs redact common secret patterns automatically.
+- **Fail-closed billing lock:** `VISTA_ENABLE_BILLING=false` keeps online checkout returning `503`.
+- **Signature & timing safety:** `server/vistaPayos.ts` verifies canonical sorted-key HMAC-SHA256 signatures using constant-time buffer comparison (`crypto.timingSafeEqual`).
+- **No redirect-only trust:** Browser redirect claims (`redirectOnly: true`) are explicitly rejected with `400`.
+- **Server-side amount validation & idempotency:** Reconciled webhooks verify exact integer VND amounts (`409` on mismatch) and deduplicate replays atomically via Redis `SET NX EX` (with bounded memory ledger in non-prod; fails closed `503` in prod if Redis dedup errors).
+- **Zero secret leaks:** No API keys, tokens, or checksum keys appear in client code, Integration Hub responses, or transaction audit entries.
 
-5. **Outbound Request Safety (Verified Clean)**
-   - Custom RSS feeds, article URLs, image URLs, and SOCIVI webhook URLs pass `isSafeExternalUrl()`, blocking loopback, private IP ranges, metadata endpoints, and embedded credentials.
+---
 
-6. **HTML / Script Safety Check (Verified Clean)**
-   - Repo scan found zero uses of `dangerouslySetInnerHTML`, `innerHTML`, `eval()`, `new Function`, `rejectUnauthorized: false`, or `child_process` inside `server/` and `src/`.
+## 3. HTTP Headers, Cache Safety & Outbound Guards
 
-7. **Production Financial Safety Guard (Verified Active)**
-   - `assertFinancialWriteAllowed()` blocks silent fallback to volatile memory for financial ledger writes when running in production without durable Firestore credentials.
+Verified live on `http://127.0.0.1:3000/api/health`:
+- `X-Request-Id` present for request tracing
+- `X-Content-Type-Options: nosniff`
+- `Referrer-Policy: strict-origin-when-cross-origin`
+- `Permissions-Policy: camera=(), microphone=(), geolocation=()`
+- `X-Permitted-Cross-Domain-Policies: none`
+- **Service Worker cache bypass:** Workbox `NetworkOnly` excludes all API, ops, commercial, monetization, analytics, newsletter, AI, and health routes.
+- **Explicit request field picking:** CRM and Finance mutations avoid spreading raw request bodies.
+- **Outbound URL safety:** External webhook and RSS paths validate URLs and block internal/private host addresses.
 
-## 2. Firestore Rules Review (`firestore.rules`)
-- Default-deny posture with schema validation helpers (`isValidId`, `isValidAdvertiserProfile`, `isValidCommercialCampaign`, `isValidCommercialInvoice`, `isValidCommercialInquiry`).
-- Tenant isolation enforced across `advertiserProfiles`, `commercialCampaigns`, `commercialInvoices`, and `readerPreferences` via `ownerUid == request.auth.uid` / `isOwner(userId)`.
-- Financial/client records (`adContracts`, `adAuditLogs`, `commercialInquiries`, `newsletterSubscribers` reads) are restricted to verified admins.
-- **Owner reminder:** Please review `firestore.rules` in full before broad commercial launch.
+---
 
-## 3. Dependency Audit (`bun audit`)
-- **Critical vulnerabilities:** `0`
-- **High vulnerabilities:** `0`
-- **Moderate vulnerabilities:** `3` (all transitive build/dev-tooling dependencies — `glob@11.1.0` inside `vite-plugin-pwa > workbox-build`, and `minimatch` inside `eslint`, `@firebase/eslint-plugin-security-rules`, and `vite-plugin-pwa`). None of these run in production request handling.
-- CI now executes `bun audit --audit-level=high` on every pull request and push to `main`.
+## 4. Dependency Audit (`bun audit`)
 
-## 4. Residual Operational Risks Requiring Owner Action
-- Server-side token revocation checking (`checkRevoked: true`) requires IAM-backed Firebase Admin Auth on an upgraded user-owned Firebase project; currently honestly reported as inactive (`revocationCheckActive: false`).
-- Multi-instance rate limiting, event deduplication, and automation dead-letter durability require connecting Upstash Redis REST (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`).
+- **Critical:** `0`
+- **High:** `0`
+- **Moderate:** `3` — transitive build/development tooling advisories only:
+  1. `glob@11.1.0` inside `vite-plugin-pwa > workbox-build` (`GHSA-3g3m-2fjr-6pw4`)
+  2. `minimatch` inside `eslint`, `@firebase/eslint-plugin-security-rules`, and `vite-plugin-pwa > workbox-build` (`GHSA-g3hv-75wg-m249`, `GHSA-c859-jr93-m5j4`)
+- **Exposure & mitigation:** None of these packages execute on the production Express/Vercel API request path. Left un-overridden across major versions to avoid breaking the production build (`vite build`). Re-evaluate when upstream `vite-plugin-pwa` / `eslint` publish compatible minor updates.

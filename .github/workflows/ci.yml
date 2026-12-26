@@ -28,6 +28,11 @@ jobs:
       - name: Integration tests
         run: bun run test:integration
 
+      - name: Firestore rules invariant & lint checks
+        run: |
+          bun run test:rules
+          bunx eslint firestore.rules
+
       - name: Security audit (high/critical)
         run: bun audit --audit-level=high
 
