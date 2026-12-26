@@ -110,6 +110,7 @@ import {
   createCommercialInvoice,
   deleteAgency,
   deletePackage,
+  findCommercialInvoiceByOrderCode,
   getAdvertiserProfileByOwner,
   getCampaignRequestById,
   getCommercialOverview,
@@ -122,6 +123,7 @@ import {
   listCommercialInquiries,
   listCommercialInvoices,
   listPackages,
+  settleCommercialInvoiceFromWebhook,
   submitCommercialInquiry,
   transitionCampaignLifecycle,
   updateCommercialSettings,
@@ -130,6 +132,7 @@ import {
   upsertAgency,
   upsertPackage,
 } from './vistaCommercial.js';
+import { getDemoModeStatus } from './vistaDemoMode.js';
 import {
   buildIntelligenceSnapshot,
   buildRadarReport,
@@ -2086,6 +2089,7 @@ function getStarterFallbackArticles(): AggregatedArticle[] {
 let cachedArticles: AggregatedArticle[] = [];
 let lastFetchedAt = 0;
 let lastSourceStats: { name: string; count: number; ok: boolean }[] = [];
+let feedSnapshotVersion = 0;
 let inFlightFeedPromise: Promise<{
   articles: AggregatedArticle[];
   fetchedAt: string;
@@ -2093,6 +2097,49 @@ let inFlightFeedPromise: Promise<{
   sources: { name: string; count: number; ok: boolean }[];
 }> | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const precomputedXmlCache = new Map<string, { version: number; xml: string; builtAt: number }>();
+
+/**
+ * Non-blocking feed accessor for public SEO endpoints (rss.xml, sitemaps, SSR meta).
+ * Immediately serves last-known-good cached articles (or starter fallback when cold)
+ * and kicks off an asynchronous background SWR refresh when stale — never stalling
+ * crawlers or end users on upstream RSS latency.
+ */
+export function getCachedFeedsNonBlocking(): {
+  articles: AggregatedArticle[];
+  fetchedAt: string;
+  cacheState: 'hit' | 'stale-while-revalidate' | 'cold-fallback';
+  version: number;
+} {
+  const now = Date.now();
+  const isStale = lastFetchedAt === 0 || now - lastFetchedAt > CACHE_TTL_MS;
+  const memFallback =
+    cachedArticles.length >= 4
+      ? cachedArticles
+      : vistaMemoryCache.get<AggregatedArticle[]>('rss:last_good')?.value || [];
+
+  if (isStale && !inFlightFeedPromise && process.env.VISTA_DISABLE_BG_RSS_REFRESH !== 'true') {
+    void fetchLiveVietnameseFeeds().catch(() => {
+      // Keep last-known-good cache on transient upstream failure
+    });
+  }
+
+  if (memFallback.length >= 4) {
+    return {
+      articles: memFallback,
+      fetchedAt: new Date(lastFetchedAt || now).toISOString(),
+      cacheState: isStale ? 'stale-while-revalidate' : 'hit',
+      version: feedSnapshotVersion,
+    };
+  }
+
+  return {
+    articles: getStarterFallbackArticles(),
+    fetchedAt: new Date(now).toISOString(),
+    cacheState: 'cold-fallback',
+    version: feedSnapshotVersion,
+  };
+}
 
 export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]): Promise<{
   articles: AggregatedArticle[];
@@ -2253,6 +2300,8 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
   cachedArticles = finalArticles;
   if (liveCount >= 4) {
     lastFetchedAt = Date.now();
+    feedSnapshotVersion += 1;
+    precomputedXmlCache.clear();
     vistaMemoryCache.set('rss:last_good', finalArticles, 6 * 60 * 60 * 1000);
   }
   lastSourceStats = Array.from(sourceStatsMap.values());
@@ -4982,12 +5031,21 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     'du-lich',
   ];
 
-  const handleSitemapXml = async (req: express.Request, res: express.Response) => {
+  const handleSitemapXml = (req: express.Request, res: express.Response) => {
     try {
       const origin = resolveSiteOrigin(req);
-      const live = await fetchLiveVietnameseFeeds();
+      const cached = getCachedFeedsNonBlocking();
+      const cacheKey = `sitemap-articles:${origin}`;
+      const hit = precomputedXmlCache.get(cacheKey);
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800');
+      res.setHeader('X-Vista-Feed-Cache', cached.cacheState);
+      if (hit && hit.version === cached.version && Date.now() - hit.builtAt < 300_000) {
+        return res.send(hit.xml);
+      }
+
       const nowIso = new Date().toISOString();
-      const items = (live.articles || []).slice(0, 60);
+      const items = (cached.articles || []).slice(0, 60);
 
       const categoryEntries = SEO_CATEGORIES.map(
         (cat) => `  <url>
@@ -5038,19 +5096,27 @@ ${categoryEntries}
 ${articleEntries}
 </urlset>`;
 
-      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800');
+      precomputedXmlCache.set(cacheKey, { version: cached.version, xml, builtAt: Date.now() });
       return res.send(xml);
     } catch {
       return res.status(500).type('text/plain').send('Sitemap temporarily unavailable');
     }
   };
 
-  const handleRssXml = async (req: express.Request, res: express.Response) => {
+  const handleRssXml = (req: express.Request, res: express.Response) => {
     try {
       const origin = resolveSiteOrigin(req);
-      const live = await fetchLiveVietnameseFeeds();
-      const items = (live.articles || []).slice(0, 30);
+      const cached = getCachedFeedsNonBlocking();
+      const cacheKey = `rss:${origin}`;
+      const hit = precomputedXmlCache.get(cacheKey);
+      res.setHeader('Content-Type', 'application/rss+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800');
+      res.setHeader('X-Vista-Feed-Cache', cached.cacheState);
+      if (hit && hit.version === cached.version && Date.now() - hit.builtAt < 300_000) {
+        return res.send(hit.xml);
+      }
+
+      const items = (cached.articles || []).slice(0, 30);
       const rssItems = items
         .map((a) => {
           const slug = toServerSeoSlug(a.titleVi);
@@ -5081,8 +5147,7 @@ ${rssItems}
   </channel>
 </rss>`;
 
-      res.setHeader('Content-Type', 'application/rss+xml; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800');
+      precomputedXmlCache.set(cacheKey, { version: cached.version, xml: rssXml, builtAt: Date.now() });
       return res.send(rssXml);
     } catch {
       return res.status(500).type('text/plain').send('RSS feed temporarily unavailable');
@@ -5116,12 +5181,21 @@ ${rssItems}
     return res.send(xml);
   };
 
-  const handleSitemapNewsXml = async (req: express.Request, res: express.Response) => {
+  const handleSitemapNewsXml = (req: express.Request, res: express.Response) => {
     try {
       const origin = resolveSiteOrigin(req);
+      const cached = getCachedFeedsNonBlocking();
+      const cacheKey = `sitemap-news:${origin}`;
+      const hit = precomputedXmlCache.get(cacheKey);
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=180, s-maxage=300, stale-while-revalidate=600');
+      res.setHeader('X-Vista-Feed-Cache', cached.cacheState);
+      if (hit && hit.version === cached.version && Date.now() - hit.builtAt < 180_000) {
+        return res.send(hit.xml);
+      }
+
       const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
-      const live = await fetchLiveVietnameseFeeds();
-      const recent = (live.articles || [])
+      const recent = (cached.articles || [])
         .filter((a) => {
           const t = Date.parse(a.publishedAt || '');
           return !Number.isNaN(t) && t >= cutoffMs;
@@ -5150,8 +5224,7 @@ ${rssItems}
         xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
 ${entries}
 </urlset>`;
-      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=180, s-maxage=300, stale-while-revalidate=600');
+      precomputedXmlCache.set(cacheKey, { version: cached.version, xml, builtAt: Date.now() });
       return res.send(xml);
     } catch {
       return res.status(500).type('text/plain').send('News sitemap temporarily unavailable');
@@ -6732,6 +6805,11 @@ Trả về JSON thuần theo mẫu:
     return res.json(getDurableStoreReport());
   });
 
+  router.get('/ops/demo-mode', requireRole([...OPS_ADMINS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getDemoModeStatus());
+  });
+
   router.get('/ops/payments/payos/status', requireRole([...OPS_ADMINS]), (_req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json(getPayosAdapterStatus());
@@ -6742,13 +6820,13 @@ Trả về JSON thuần theo mẫu:
     return res.json({ entries: listPayosTransactionAudit(100) });
   });
 
-  // Public server-to-server PayOS webhook (strictly verified by HMAC-SHA256 checksum key)
+  // Public server-to-server PayOS webhook (strictly verified by HMAC-SHA256 checksum key
+  // AND authoritative server-side invoice lookup — never trusts client expectedAmountVnd).
   router.post('/ops/payments/payos/webhook', async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     const body = (req.body || {}) as {
       data?: Record<string, unknown>;
       signature?: string;
-      expectedAmountVnd?: number | null;
       redirectOnly?: boolean;
       orderCode?: string;
     };
@@ -6760,7 +6838,7 @@ Trả về JSON thuần theo mẫu:
     const out = await reconcilePayosWebhook({
       data: {
         orderCode: String(rawData.orderCode ?? ''),
-        amount: Number(rawData.amount ?? 0),
+        amount: rawData.amount as number | string,
         reference: String(rawData.reference ?? ''),
         code: String(rawData.code ?? ''),
         desc: rawData.desc ? String(rawData.desc) : '',
@@ -6768,9 +6846,29 @@ Trả về JSON thuần theo mẫu:
         currency: rawData.currency ? String(rawData.currency) : 'VND',
       },
       signature: String(body.signature || ''),
-      expectedAmountVnd: null,
       mode: 'live_webhook',
+      orderLookup: (code) => {
+        const inv = findCommercialInvoiceByOrderCode(code);
+        if (!inv) return { found: false, orderCode: code };
+        const refMatch = inv.notes.match(/\[payos_ref:([^\]]+)\]/);
+        return {
+          found: true,
+          orderCode: code,
+          expectedAmountVnd: inv.totalVnd,
+          currency: inv.currency,
+          status: inv.status,
+          settledReference: refMatch ? refMatch[1] : null,
+        };
+      },
     });
+    if (out.ok && out.reconciled && !out.duplicate && out.audit.amountVnd !== null) {
+      settleCommercialInvoiceFromWebhook({
+        orderCode: out.audit.orderCode,
+        amountVnd: out.audit.amountVnd,
+        currency: out.audit.currency,
+        reference: out.audit.reference,
+      });
+    }
     return res.status(out.status).json(out);
   });
 
@@ -7445,8 +7543,8 @@ export async function resolveSsrMeta(rawPathname: string, origin = 'https://vist
     const sep = rest.lastIndexOf('--');
     const articleId = sep >= 0 ? decodeURIComponent(rest.slice(sep + 2)) : decodeURIComponent(rest);
     try {
-      const live = await fetchLiveVietnameseFeeds();
-      const found = (live.articles || []).find((a) => a.id === articleId);
+      const cached = getCachedFeedsNonBlocking();
+      const found = (cached.articles || []).find((a) => a.id === articleId);
       if (found) {
         const canonical = `${origin}/tin/${toServerSeoSlug(found.titleVi)}--${encodeURIComponent(found.id)}`;
         const imageUrl = found.imageUrl && /^https?:\/\//i.test(found.imageUrl) ? found.imageUrl : defaultMeta.imageUrl;

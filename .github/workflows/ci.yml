@@ -5,6 +5,15 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'Optional external deployment URL for E2E verification (e.g. https://vista24.asia)'
+        required: false
+        default: ''
+
+env:
+  BUN_VERSION: '1.4.5'
 
 jobs:
   verify:
@@ -14,7 +23,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -28,7 +37,7 @@ jobs:
       - name: Integration tests
         run: bun run test:integration
 
-      - name: Firestore rules invariant & lint checks
+      - name: Firestore rules static invariant & lint checks
         run: |
           bun run test:rules
           bunx eslint firestore.rules
@@ -39,7 +48,7 @@ jobs:
       - name: Production build
         run: bun run build
 
-  e2e:
+  firestore-rules-emulator:
     runs-on: ubuntu-latest
     needs: verify
     steps:
@@ -47,14 +56,57 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Firebase CLI
+        run: bun add -g firebase-tools
+
+      - name: Run Firestore Emulator security rules tests (isolated demo project)
+        env:
+          FIREBASE_PROJECT_ID: demo-vista24
+        run: bun run test:rules:emulator
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: verify
+    env:
+      VISTA_E2E_BASE_URL: ${{ github.event.inputs.base_url }}
+      DISABLE_HMR: 'true'
+      VISTA_ENABLE_AUTO_PUBLISH: 'false'
+      VISTA_ENABLE_BILLING: 'false'
+      VISTA_PUSH_BACKEND_VERIFIED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
       - name: Install Playwright Chromium
-        run: bunx --yes playwright install --with-deps chromium
+        run: bunx playwright install --with-deps chromium
 
-      - name: Run Playwright smoke E2E
-        run: bunx --yes playwright test
+      - name: Run Playwright E2E suite
+        run: bunx playwright test
 
+      - name: Upload Playwright reports, traces, screenshots, and server logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vista24-e2e-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            playwright-report/
+            test-results/
+            playwright-server.log

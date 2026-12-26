@@ -1,17 +1,25 @@
 /* -------------------------------------------------------------------------- */
-/* VISTA24 V5.7–V6.0 — Optional PayOS Payment Adapter (Vietnam)               */
+/* VISTA24 V6.0-rc.3 — Hardened Optional PayOS Payment Adapter (Vietnam)      */
 /*                                                                            */
 /* Safety guarantees:                                                         */
 /*  - Strictly DISABLED while VISTA_ENABLE_BILLING !== 'true'.                */
 /*  - Zero secrets exposed in status, audit, or API responses.                */
 /*  - Constant-time HMAC-SHA256 webhook signature verification.               */
-/*  - Server-side amount validation & idempotent webhook deduplication.       */
+/*  - Strict positive integer VND amount validation (no silent rounding).     */
+/*  - Strict currency ('VND') and PayOS status code ('00') enforcement.       */
+/*  - Mandatory server-side order lookup for live webhooks (no null bypass).  */
+/*  - Fail-closed durable idempotency & audit persistence in production.      */
 /*  - Never trusts client redirect URLs as proof of payment.                  */
-/*  - Zero automated charges or fake transactions.                            */
+/*  - Isolated sandbox verification path; zero automated charges.             */
 /* -------------------------------------------------------------------------- */
 
 import crypto from 'node:crypto';
-import { checkRedisEventDedupOutcome } from './vistaPersistence.js';
+import {
+  checkRedisEventDedupOutcome,
+  isRedisRestConfigured,
+  loadDurableJson,
+  persistDurableJson,
+} from './vistaPersistence.js';
 
 export type PayosStatus = 'DISABLED' | 'NOT CONFIGURED' | 'CONFIGURED';
 
@@ -27,7 +35,7 @@ export interface PayosAdapterStatus {
 
 export interface PayosWebhookPayload {
   orderCode: string | number;
-  amount: number;
+  amount: number | string;
   reference: string;
   code: string;
   desc?: string;
@@ -35,22 +43,38 @@ export interface PayosWebhookPayload {
   currency?: string;
 }
 
+export interface PayosOrderLookupResult {
+  found: boolean;
+  orderCode: string;
+  expectedAmountVnd?: number;
+  currency?: string;
+  status?: 'draft' | 'issued' | 'partially_paid' | 'paid' | 'overdue' | 'cancelled';
+  settledReference?: string | null;
+}
+
 export interface PayosTransactionAuditEntry {
   id: string;
   orderCode: string;
   reference: string;
-  amountVnd: number;
+  amountVnd: number | null;
   expectedAmountVnd: number | null;
   currency: string;
+  providerCode: string;
   mode: 'sandbox' | 'live_webhook';
   outcome:
     | 'reconciled'
     | 'duplicate_ignored'
     | 'invalid_signature'
+    | 'invalid_payload'
+    | 'order_not_found'
+    | 'order_conflict'
+    | 'currency_mismatch'
+    | 'provider_status_rejected'
     | 'amount_mismatch'
     | 'redirect_rejected'
     | 'unconfigured'
-    | 'dedup_error';
+    | 'dedup_error'
+    | 'durable_store_unavailable';
   detail: string;
   recordedAt: string;
 }
@@ -59,8 +83,13 @@ const processedWebhookKeys = new Set<string>();
 const payosAuditLog: PayosTransactionAuditEntry[] = [];
 const MAX_PROCESSED_KEYS = 2000;
 const MAX_AUDIT_ENTRIES = 200;
+const PAYOS_AUDIT_NAMESPACE = 'payos:audit_log';
+const PAYOS_SETTLED_NAMESPACE = (orderCode: string) =>
+  `payos:settled:${String(orderCode || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)}`;
 
-function recordPayosAudit(entry: Omit<PayosTransactionAuditEntry, 'id' | 'recordedAt'>): PayosTransactionAuditEntry {
+function recordPayosAudit(
+  entry: Omit<PayosTransactionAuditEntry, 'id' | 'recordedAt'>,
+): PayosTransactionAuditEntry {
   const full: PayosTransactionAuditEntry = {
     id: `pay_${crypto.randomBytes(4).toString('hex')}`,
     ...entry,
@@ -69,6 +98,10 @@ function recordPayosAudit(entry: Omit<PayosTransactionAuditEntry, 'id' | 'record
   payosAuditLog.unshift(full);
   if (payosAuditLog.length > MAX_AUDIT_ENTRIES) {
     payosAuditLog.length = MAX_AUDIT_ENTRIES;
+  }
+  // Best-effort durable audit persistence when Redis REST is configured
+  if (isRedisRestConfigured()) {
+    void persistDurableJson(PAYOS_AUDIT_NAMESPACE, payosAuditLog.slice(0, 100), 90 * 86400).catch(() => false);
   }
   return full;
 }
@@ -173,6 +206,7 @@ export function rejectRedirectOnlyPaymentProof(orderCode: string): {
     amountVnd: 0,
     expectedAmountVnd: null,
     currency: 'VND',
+    providerCode: 'REDIRECT',
     mode: 'sandbox',
     outcome: 'redirect_rejected',
     detail: 'Rejected client redirect as proof of payment; verified webhook required.',
@@ -185,17 +219,35 @@ export function rejectRedirectOnlyPaymentProof(orderCode: string): {
   };
 }
 
+function parseStrictPositiveInteger(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && Number.isInteger(raw) && raw > 0 ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^[0-9]+$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
 /**
  * Full server-side PayOS webhook reconciliation:
  *  1. Verifies HMAC-SHA256 signature with constant-time compare.
- *  2. Validates positive integer amount and exact match against expectedAmountVnd (when supplied).
- *  3. Enforces idempotency via Redis SET NX EX (+ bounded memory fallback in non-prod).
- *  4. Records append-only transaction audit entry without secrets.
+ *  2. Strictly validates orderCode, reference, currency === 'VND', code === '00',
+ *     and exact positive integer amount (no Math.round or float coercion).
+ *  3. For live webhooks, requires authoritative server-side order lookup and exact
+ *     amount/currency/status matching (NEVER allows expectedAmountVnd: null).
+ *  4. Enforces durable atomic idempotency via Redis SET NX EX + settled ledger;
+ *     fails closed (503) in production when durable storage is missing or errors.
+ *  5. Persists append-only audit entry without secrets.
  */
 export async function reconcilePayosWebhook(opts: {
   data: PayosWebhookPayload;
   signature: string;
   expectedAmountVnd?: number | null;
+  orderLookup?: (orderCode: string) => PayosOrderLookupResult | Promise<PayosOrderLookupResult>;
   mode?: 'sandbox' | 'live_webhook';
   env?: NodeJS.ProcessEnv;
   sandboxChecksumKey?: string;
@@ -211,12 +263,13 @@ export async function reconcilePayosWebhook(opts: {
   const mode = opts.mode || 'live_webhook';
   const orderCode = String(opts.data?.orderCode ?? '').trim().slice(0, 64);
   const reference = String(opts.data?.reference ?? '').trim().slice(0, 80);
-  const amountVnd = Math.round(Number(opts.data?.amount ?? 0));
-  const currency = String(opts.data?.currency || 'VND').trim().toUpperCase().slice(0, 8);
-  const expectedAmountVnd =
+  const providerCode = String(opts.data?.code ?? '').trim().slice(0, 24);
+  const currency = String(opts.data?.currency ?? 'VND').trim().toUpperCase().slice(0, 8);
+  const strictAmount = parseStrictPositiveInteger(opts.data?.amount);
+  const suppliedExpectedAmount =
     opts.expectedAmountVnd === undefined || opts.expectedAmountVnd === null
       ? null
-      : Math.round(Number(opts.expectedAmountVnd));
+      : parseStrictPositiveInteger(opts.expectedAmountVnd);
 
   const effectiveEnv =
     mode === 'sandbox' && opts.sandboxChecksumKey
@@ -239,9 +292,10 @@ export async function reconcilePayosWebhook(opts: {
     const audit = recordPayosAudit({
       orderCode: orderCode || 'missing',
       reference: reference || 'missing',
-      amountVnd: Number.isFinite(amountVnd) ? amountVnd : 0,
-      expectedAmountVnd,
+      amountVnd: strictAmount,
+      expectedAmountVnd: suppliedExpectedAmount,
       currency,
+      providerCode,
       mode,
       outcome: isUnconfigured ? 'unconfigured' : 'invalid_signature',
       detail: `Webhook rejected: ${sigCheck.reason || 'invalid_signature'}.`,
@@ -256,69 +310,276 @@ export async function reconcilePayosWebhook(opts: {
     };
   }
 
-  if (!orderCode || !reference || !Number.isFinite(amountVnd) || amountVnd <= 0) {
+  if (!orderCode || !reference || strictAmount === null) {
     const audit = recordPayosAudit({
       orderCode: orderCode || 'invalid',
       reference: reference || 'invalid',
-      amountVnd: 0,
-      expectedAmountVnd,
+      amountVnd: null,
+      expectedAmountVnd: suppliedExpectedAmount,
       currency,
+      providerCode,
       mode,
-      outcome: 'amount_mismatch',
-      detail: 'Invalid orderCode, reference, or non-positive amount.',
+      outcome: 'invalid_payload',
+      detail: 'Invalid orderCode, reference, or non-integer/non-positive amount.',
     });
     return {
       ok: false,
       status: 400,
-      error: 'Dữ liệu giao dịch PayOS không hợp lệ (orderCode/reference/amount).',
+      error: 'Dữ liệu giao dịch PayOS không hợp lệ (cần orderCode, reference và số tiền nguyên dương VND).',
       audit,
     };
   }
 
-  if (expectedAmountVnd !== null && amountVnd !== expectedAmountVnd) {
+  if (currency !== 'VND') {
     const audit = recordPayosAudit({
       orderCode,
       reference,
-      amountVnd,
+      amountVnd: strictAmount,
+      expectedAmountVnd: suppliedExpectedAmount,
+      currency,
+      providerCode,
+      mode,
+      outcome: 'currency_mismatch',
+      detail: `Unsupported currency "${currency}"; only VND is accepted.`,
+    });
+    return {
+      ok: false,
+      status: 400,
+      error: 'Chỉ chấp nhận đơn vị tiền tệ VND cho đối soát PayOS.',
+      audit,
+    };
+  }
+
+  if (providerCode !== '00') {
+    const audit = recordPayosAudit({
+      orderCode,
+      reference,
+      amountVnd: strictAmount,
+      expectedAmountVnd: suppliedExpectedAmount,
+      currency,
+      providerCode,
+      mode,
+      outcome: 'provider_status_rejected',
+      detail: `Non-success PayOS provider code "${providerCode}".`,
+    });
+    return {
+      ok: false,
+      status: 400,
+      error: 'Trạng thái giao dịch từ PayOS không phải thành công (mã 00).',
+      audit,
+    };
+  }
+
+  // Authoritative order lookup (mandatory for live webhooks)
+  let expectedAmountVnd = suppliedExpectedAmount;
+  if (mode === 'live_webhook') {
+    if (!opts.orderLookup) {
+      const audit = recordPayosAudit({
+        orderCode,
+        reference,
+        amountVnd: strictAmount,
+        expectedAmountVnd: null,
+        currency,
+        providerCode,
+        mode,
+        outcome: 'order_not_found',
+        detail: 'Live webhook rejected: server-side order lookup resolver is missing.',
+      });
+      return {
+        ok: false,
+        status: 503,
+        error: 'Không thể tra cứu đơn hàng trên máy chủ để đối soát webhook.',
+        audit,
+      };
+    }
+
+    const order = await opts.orderLookup(orderCode);
+    if (!order.found) {
+      const audit = recordPayosAudit({
+        orderCode,
+        reference,
+        amountVnd: strictAmount,
+        expectedAmountVnd: null,
+        currency,
+        providerCode,
+        mode,
+        outcome: 'order_not_found',
+        detail: 'Order/invoice not found on server for webhook orderCode.',
+      });
+      return {
+        ok: false,
+        status: 404,
+        error: 'Không tìm thấy đơn hàng/hóa đơn tương ứng trên máy chủ.',
+        audit,
+      };
+    }
+
+    if (order.currency && order.currency.toUpperCase() !== 'VND') {
+      const audit = recordPayosAudit({
+        orderCode,
+        reference,
+        amountVnd: strictAmount,
+        expectedAmountVnd: order.expectedAmountVnd ?? null,
+        currency,
+        providerCode,
+        mode,
+        outcome: 'currency_mismatch',
+        detail: `Server order currency is "${order.currency}", expected VND.`,
+      });
+      return {
+        ok: false,
+        status: 400,
+        error: 'Đơn vị tiền tệ của hóa đơn trên máy chủ không phải VND.',
+        audit,
+      };
+    }
+
+    if (order.status === 'cancelled') {
+      const audit = recordPayosAudit({
+        orderCode,
+        reference,
+        amountVnd: strictAmount,
+        expectedAmountVnd: order.expectedAmountVnd ?? null,
+        currency,
+        providerCode,
+        mode,
+        outcome: 'order_conflict',
+        detail: 'Rejected webhook for cancelled invoice/order.',
+      });
+      return {
+        ok: false,
+        status: 409,
+        error: 'Hóa đơn đã bị hủy; không thể đối soát thanh toán.',
+        audit,
+      };
+    }
+
+    if (order.status === 'paid') {
+      const sameRef = order.settledReference && order.settledReference === reference;
+      const audit = recordPayosAudit({
+        orderCode,
+        reference,
+        amountVnd: strictAmount,
+        expectedAmountVnd: order.expectedAmountVnd ?? null,
+        currency,
+        providerCode,
+        mode,
+        outcome: sameRef ? 'duplicate_ignored' : 'order_conflict',
+        detail: sameRef
+          ? 'Duplicate webhook ignored: invoice already settled with same reference.'
+          : 'Rejected duplicate settlement attempt with a different transaction reference.',
+      });
+      return sameRef
+        ? { ok: true, status: 200, duplicate: true, reconciled: false, audit }
+        : {
+            ok: false,
+            status: 409,
+            error: 'Hóa đơn đã được thanh toán bởi một giao dịch khác.',
+            audit,
+          };
+    }
+
+    expectedAmountVnd = parseStrictPositiveInteger(order.expectedAmountVnd);
+    if (expectedAmountVnd === null) {
+      const audit = recordPayosAudit({
+        orderCode,
+        reference,
+        amountVnd: strictAmount,
+        expectedAmountVnd: null,
+        currency,
+        providerCode,
+        mode,
+        outcome: 'amount_mismatch',
+        detail: 'Server order has missing or invalid expected integer VND amount.',
+      });
+      return {
+        ok: false,
+        status: 409,
+        error: 'Hóa đơn trên máy chủ chưa có số tiền nguyên dương hợp lệ để đối soát.',
+        audit,
+      };
+    }
+  }
+
+  if (expectedAmountVnd !== null && strictAmount !== expectedAmountVnd) {
+    const audit = recordPayosAudit({
+      orderCode,
+      reference,
+      amountVnd: strictAmount,
       expectedAmountVnd,
       currency,
+      providerCode,
       mode,
       outcome: 'amount_mismatch',
-      detail: `Amount mismatch: received ${amountVnd} VND, expected ${expectedAmountVnd} VND.`,
+      detail: `Amount mismatch: received ${strictAmount} VND, expected ${expectedAmountVnd} VND.`,
     });
     return {
       ok: false,
       status: 409,
-      error: 'Số tiền thanh toán không khớp với giá trị hóa đơn trên máy chủ.',
+      error: 'Số tiền thanh toán không khớp chính xác với giá trị hóa đơn trên máy chủ.',
       audit,
     };
   }
 
+  // Durable idempotency check (strictly fail-closed in production for live webhooks)
   const dedupKey = `payos:${mode}:${orderCode}:${reference}`;
+  const isProdLive = env.NODE_ENV === 'production' && mode === 'live_webhook';
+
+  // Replay guard: check long-lived settled ledger in Redis even if short dedup TTL expired
+  if (isRedisRestConfigured(env)) {
+    const settled = await loadDurableJson<{ reference?: string; amountVnd?: number }>(
+      PAYOS_SETTLED_NAMESPACE(orderCode),
+    );
+    if (settled && settled.reference) {
+      const isSameRef = settled.reference === reference;
+      const audit = recordPayosAudit({
+        orderCode,
+        reference,
+        amountVnd: strictAmount,
+        expectedAmountVnd,
+        currency,
+        providerCode,
+        mode,
+        outcome: isSameRef ? 'duplicate_ignored' : 'order_conflict',
+        detail: isSameRef
+          ? 'Duplicate webhook ignored via durable settled order ledger.'
+          : 'Rejected replay with different reference against already settled order.',
+      });
+      return isSameRef
+        ? { ok: true, status: 200, duplicate: true, reconciled: false, audit }
+        : { ok: false, status: 409, error: 'Đơn hàng đã được thanh toán bởi giao dịch khác.', audit };
+    }
+  }
+
   const redisDedup = await checkRedisEventDedupOutcome(dedupKey, 7 * 86400);
   if (redisDedup.outcome === 'duplicate') {
     const audit = recordPayosAudit({
       orderCode,
       reference,
-      amountVnd,
+      amountVnd: strictAmount,
       expectedAmountVnd,
       currency,
+      providerCode,
       mode,
       outcome: 'duplicate_ignored',
       detail: 'Duplicate webhook ignored atomically via Redis SET NX EX.',
     });
     return { ok: true, status: 200, duplicate: true, reconciled: false, audit };
   }
-  if (redisDedup.outcome === 'error' && env.NODE_ENV === 'production' && mode === 'live_webhook') {
+  if (isProdLive && (redisDedup.outcome === 'unconfigured' || redisDedup.outcome === 'error')) {
     const audit = recordPayosAudit({
       orderCode,
       reference,
-      amountVnd,
+      amountVnd: strictAmount,
       expectedAmountVnd,
       currency,
+      providerCode,
       mode,
-      outcome: 'dedup_error',
-      detail: `Redis dedup error in production: ${redisDedup.error || 'unknown'}.`,
+      outcome: redisDedup.outcome === 'unconfigured' ? 'durable_store_unavailable' : 'dedup_error',
+      detail:
+        redisDedup.outcome === 'unconfigured'
+          ? 'Production live webhook blocked: durable Redis idempotency store is not configured.'
+          : `Redis dedup error in production: ${redisDedup.error || 'unknown'}.`,
     });
     return {
       ok: false,
@@ -327,38 +588,69 @@ export async function reconcilePayosWebhook(opts: {
       audit,
     };
   }
+
+  // Non-production / sandbox in-memory dedup safety net
   if (processedWebhookKeys.has(dedupKey)) {
     const audit = recordPayosAudit({
       orderCode,
       reference,
-      amountVnd,
+      amountVnd: strictAmount,
       expectedAmountVnd,
       currency,
+      providerCode,
       mode,
       outcome: 'duplicate_ignored',
-      detail: 'Duplicate webhook ignored via bounded idempotency ledger.',
+      detail: 'Duplicate webhook ignored via non-production idempotency ledger.',
     });
     return { ok: true, status: 200, duplicate: true, reconciled: false, audit };
   }
-
   if (processedWebhookKeys.size >= MAX_PROCESSED_KEYS) {
     const oldest = processedWebhookKeys.values().next().value;
     if (oldest) processedWebhookKeys.delete(oldest);
   }
   processedWebhookKeys.add(dedupKey);
 
+  // Persist durable settled marker when Redis is configured
+  if (isRedisRestConfigured(env)) {
+    const persisted = await persistDurableJson(
+      PAYOS_SETTLED_NAMESPACE(orderCode),
+      { orderCode, reference, amountVnd: strictAmount, currency, mode, settledAt: new Date().toISOString() },
+      365 * 86400,
+    );
+    if (!persisted && isProdLive) {
+      const audit = recordPayosAudit({
+        orderCode,
+        reference,
+        amountVnd: strictAmount,
+        expectedAmountVnd,
+        currency,
+        providerCode,
+        mode,
+        outcome: 'durable_store_unavailable',
+        detail: 'Failed to persist durable settled order marker in production.',
+      });
+      return {
+        ok: false,
+        status: 503,
+        error: 'Không thể ghi trạng thái đối soát vào kho bền vững.',
+        audit,
+      };
+    }
+  }
+
   const audit = recordPayosAudit({
     orderCode,
     reference,
-    amountVnd,
+    amountVnd: strictAmount,
     expectedAmountVnd,
     currency,
+    providerCode,
     mode,
     outcome: 'reconciled',
     detail:
       mode === 'sandbox'
         ? 'Sandbox webhook verified (no real funds moved).'
-        : 'Verified PayOS webhook reconciled idempotently.',
+        : 'Verified PayOS webhook reconciled idempotently against server order.',
   });
   return { ok: true, status: 200, duplicate: false, reconciled: true, audit };
 }

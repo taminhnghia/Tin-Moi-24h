@@ -1,27 +1,25 @@
-# VISTA24 Production Readiness Report (`6.0.0-rc.2`)
+# VISTA24 Production Readiness — `6.0.0-rc.3`
 
-- **Baseline commit cited:** `fb177c98f551ed8509800b82f88a3fa5ab0445bb` (`6.0.0-rc.1`)
-- **Current release candidate:** **`6.0.0-rc.2`** (do **not** promote to stable `6.0.0` until Vercel Preview UAT & P0 external gates pass)
-- **Production domain:** `https://vista24.asia/`
-- **Deployment status:** Local preview server verified on port `3000`. **Vercel Preview not yet deployed** (container has no `.git` directory).
+- **Version:** `6.0.0-rc.3` (RC3 Final Remediation — NOT promoted to stable `6.0.0`)
+- **Production Domain:** `https://vista24.asia/`
+- **Repository:** `https://github.com/taminhnghia/Tin-Moi-24h.git`
+- **Overall Classification:** **CODE-COMPLETE RELEASE CANDIDATE (External Services & GitHub/Vercel Run Pending Owner Execution)**
 
----
+## Verified RC3 Remediations
+1. **CI Playwright Server Lifecycle:** Configured `webServer` in `playwright.config.ts` waiting for `http://127.0.0.1:3000/api/health`, added `VISTA_E2E_BASE_URL` passthrough, pinned `BUN_VERSION: 1.4.5`, and added artifact uploads (`playwright-report/`, `test-results/`, `playwright-server.log`) in `.github/workflows/ci.yml`.
+2. **Durable State Probe Isolation:** Fixed `verifyColdStartRoundTrip()` in `server/vistaStateStore.ts` to write/read/delete isolated `diag:probe:<domain>:<probeId>` keys instead of overwriting real `domain:<domain>` snapshots. Added `deleteDurableJson()` and regression test.
+3. **PayOS Webhook Hardening:** Enforced strict positive integer VND parsing (no rounding), currency `VND` check, provider code `00` check, mandatory server-side invoice lookup (`404` missing / `409` mismatch or conflict), durable settled ledger, and fail-closed `503` in production when Redis is unconfigured or errors. `VISTA_ENABLE_BILLING=false` remains locked.
+4. **Real Firestore Emulator Rules Suite:** Added `tests/firestore.emulator.test.ts` using `@firebase/rules-unit-testing`, wired `npm run test:rules:emulator` to `demo-vista24`, and added JDK 21 `firestore-rules-emulator` CI job. (Live execution requires Java, which is absent in this container; runs in GitHub Actions.)
+5. **Non-Blocking RSS & Sitemaps:** Added `getCachedFeedsNonBlocking()` and `precomputedXmlCache` in `server/apiApp.ts`. Measured latency improved from `13.08s`/`23.73s` to **`1.83ms`–`2.75ms` warm** and **`3.6ms`–`40.8ms` cold**.
+6. **Isolated Demo Mode:** Added `server/vistaDemoMode.ts` (`GET /api/ops/demo-mode` admin-only) blocking synthetic fixtures whenever `NODE_ENV === 'production'`.
 
-## Readiness by Gate
+## Safety Locks (Verified OFF)
+- `VISTA_ENABLE_AUTO_PUBLISH=false`
+- `VISTA_ENABLE_BILLING=false`
+- `VISTA_PUSH_BACKEND_VERIFIED=false`
 
-| Gate | Scope | Status | Blocker / Next Action |
-|---|---|---|---|
-| **A. Core Public Website** | `/`, categories, articles, Search, Pulse, Original, Media Kit, SEO, PWA | **READY FOR PREVIEW** | Push to GitHub → deploy Vercel Preview (`bun install --frozen-lockfile`) |
-| **B. Authenticated Business** | Auth, Admin CMS, Operations Suite, Advertiser Portal, Developer Portal | **CODE READY — PENDING EXTERNAL SETUP** | Review `firestore.rules`, add Authorized Domains, configure Upstash Redis REST |
-| **C. Advertising Activation** | AdSense (`ca-pub-3643806559525282`), `/ads.txt`, 8 placements | **PENDING GOOGLE APPROVAL** | Domain approval, real Slot IDs, certified CMP if applicable |
-| **D. Newsletter & Social** | Double opt-in, unsubscribe, 5 social/webhook adapters | **DISABLED PENDING SETUP** | Resend/SMTP SPF/DKIM/DMARC DNS verification |
-| **E. Payments & Subscriptions** | PayOS adapter + Stripe/VNPay/MoMo + 4 plans | **LOCKED OFF (`503`)** | Owner pricing, legal/tax approval, sandbox webhook verification |
-| **F. Automated Publishing** | Auto-editorial / auto-approve / auto-publish | **LOCKED OFF (`false`)** | Formal editorial/legal sign-off |
-
----
-
-## Key Verified Safeguards
-- **63/63 runtime automated tests PASS** (`24` unit, `34` integration, `5` Playwright Chromium E2E).
-- **25/25 Firestore rules invariants PASS** (18 adversarial vectors) + `npx eslint firestore.rules` **0 errors**.
-- **16/16 live HTTP probes PASS** + live security headers (`X-Request-Id`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `X-Permitted-Cross-Domain-Policies`).
-- **`bun audit`:** **0 critical / 0 high / 3 moderate** transitive dev/build-tooling advisories.
+## Remaining Honest Blockers Before Stable `6.0.0`
+- Container has no `.git` directory: push RC3 changes to GitHub to re-run CI (run `51922772002` replacement) and trigger Vercel Preview/Production deploys.
+- Container has no Java runtime: live Firestore Emulator execution runs in GitHub Actions `firestore-rules-emulator` job.
+- External live credentials (Upstash Redis REST, Resend/SMTP + DNS verification, AdSense Unit Slot IDs, PayOS merchant keys if billing approved, Sentry DSN) remain owner-configured.
+- 3 moderate dev/build-tooling advisories (`glob`, `minimatch`) inside `vite-plugin-pwa`, `eslint`, and `@firebase/eslint-plugin-security-rules`; 0 high / 0 critical.

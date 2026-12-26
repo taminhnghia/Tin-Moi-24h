@@ -12,8 +12,10 @@
 /*    ownership and least-privilege credentials are explicitly confirmed.     */
 /* -------------------------------------------------------------------------- */
 
+import crypto from 'node:crypto';
 import {
   acquireRedisLock,
+  deleteDurableJson,
   isFirestoreServerConfigured,
   isRedisRestConfigured,
   loadDurableJson,
@@ -186,21 +188,54 @@ export async function restoreDomainSnapshot<T>(domain: DurableDomain): Promise<T
 
 /**
  * Verifies a lock-protected snapshot write + cold-start read round-trip
- * against the configured Redis REST backend.
+ * using an isolated diagnostic namespace (`diag:probe:<domain>:<probeId>`)
+ * so real business domain snapshots (`domain:<domain>`) are NEVER overwritten.
+ * Always deletes the temporary probe key before returning.
  */
 export async function verifyColdStartRoundTrip(
   domain: DurableDomain,
   ownerToken: string,
-): Promise<{ verified: boolean; reason?: string }> {
+): Promise<{ verified: boolean; probeKey?: string; cleanedUp?: boolean; reason?: string }> {
   if (!isRedisRestConfigured()) {
     return { verified: false, reason: 'redis_unconfigured' };
   }
-  const probePayload = { probe: true, domain, ts: new Date().toISOString() };
-  const syncRes = await syncDomainSnapshot(domain, probePayload, ownerToken, 120);
-  if (!syncRes.synced) {
-    return { verified: false, reason: syncRes.reason || 'sync_failed' };
+  const probeId = crypto.randomBytes(6).toString('hex');
+  const probeNamespace = `diag:probe:${domain}:${probeId}`;
+  const lockName = `diag:probe:${domain}:${probeId}`;
+  const lock = await acquireRedisLock(lockName, ownerToken, 15);
+  if (!lock.acquired) {
+    return { verified: false, probeKey: probeNamespace, cleanedUp: false, reason: `lock_${lock.outcome}` };
   }
-  const restored = await restoreDomainSnapshot<{ probe?: boolean; ts?: string }>(domain);
-  const ok = Boolean(restored && restored.probe === true && restored.ts === probePayload.ts);
-  return { verified: ok, reason: ok ? undefined : 'restore_mismatch' };
+
+  let verified = false;
+  let reason: string | undefined;
+  let cleanedUp = false;
+  const probePayload = { probe: true, probeId, domain, ts: new Date().toISOString() };
+
+  try {
+    const written = await persistDurableJson(probeNamespace, probePayload, 60);
+    if (!written) {
+      reason = 'redis_write_failed';
+    } else {
+      const restored = await loadDurableJson<{ probe?: boolean; probeId?: string; domain?: string; ts?: string }>(
+        probeNamespace,
+      );
+      verified = Boolean(
+        restored &&
+          restored.probe === true &&
+          restored.probeId === probeId &&
+          restored.domain === domain &&
+          restored.ts === probePayload.ts,
+      );
+      if (!verified) reason = 'restore_mismatch';
+    }
+  } finally {
+    try {
+      cleanedUp = await deleteDurableJson(probeNamespace);
+    } finally {
+      await releaseRedisLock(lockName, ownerToken);
+    }
+  }
+
+  return { verified, probeKey: probeNamespace, cleanedUp, reason };
 }

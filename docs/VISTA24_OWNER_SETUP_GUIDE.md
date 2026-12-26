@@ -1,48 +1,24 @@
-# VISTA24 One-Time Owner Setup Guide (`6.0.0-rc.2`)
+# VISTA24 One-Time Owner Setup Guide — `6.0.0-rc.3`
 
-Complete all external setup in **one single session** inside **Admin CMS → Operations → Setup Wizard (21)** (`src/components/OwnerSetupWizard.tsx`). Use the built-in search bar, P0/P1/P2 tabs, live status counters, and **Test Connection** buttons.
+Configure external services once in **P0 → P1 → P2** order inside Vercel Environment Variables (no API keys stored in browser or repo).
 
----
+## P0 — Core Infrastructure
+1. **Vercel Hosting:** `APP_URL=https://vista24.asia`, `VISTA_ALLOWED_ORIGINS=https://vista24.asia` (use separate Preview URL for preview deploys).
+2. **Firebase Firestore & Auth:** `FIREBASE_PROJECT_ID=gen-lang-client-0963983235`, `VITE_FIREBASE_DATABASE_ID=ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f`. Ensure `vista24.asia` is added to Firebase Console → Authentication → Authorized domains.
+3. **Upstash Redis REST (recommended for multi-instance durability & PayOS webhook idempotency):** `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`.
+4. **Google Gemini API (server-only):** `GEMINI_API_KEY`, `VISTA_AI_DAILY_QUOTA`, `VISTA_AI_USER_DAILY_QUOTA`.
+5. **Google Search Console:** `GSC_VERIFICATION=zJzxUqkpa9i20u5WUaAcJXFrh1z3ixDC0KbbQtRh6Ws` (submit `/sitemap.xml` and `/sitemap-news.xml` after launch).
 
-## Step 0 — Safety & Preview Separation
+## P1 — Growth, Monetization & Reliability
+6. **Google Analytics 4:** `VITE_GA4_MEASUREMENT_ID` (Consent Mode v2 gated).
+7. **Google AdSense & CMP:** `ADSENSE_CLIENT_ID=ca-pub-3643806559525282`, `VITE_ADSENSE_CLIENT_ID=ca-pub-3643806559525282`, optional server-only `ADSENSE_OAUTH_*` + real Ad Unit Slot IDs in Admin CMS.
+8. **Resend (primary) or SMTP (alternative):** `RESEND_API_KEY` (or `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`), `NEWSLETTER_FROM_EMAIL`, and set `NEWSLETTER_SENDER_VERIFIED=true` **only after** SPF/DKIM/DMARC pass.
+9. **Sentry:** `SENTRY_DSN`.
 
-- Deploy **Vercel Preview** first using `bun.lock` (`bun install --frozen-lockfile`).
-- Set `APP_URL` to the Preview URL on Preview, and `https://vista24.asia` on Production only.
-- Keep `VISTA_ENABLE_AUTO_PUBLISH=false`, `VISTA_ENABLE_BILLING=false`, and `VISTA_PUSH_BACKEND_VERIFIED=false`.
-- **Never** trigger real AdSense requests from Preview or Admin CMS previews.
-
----
-
-## Step 1 — P0 Core Infrastructure (Required for Public Launch)
-
-1. **Vercel Hosting (`vercel`):** Connect `taminhnghia/Tin-Moi-24h`, set `APP_URL` & `VISTA_ALLOWED_ORIGINS`, verify domain `vista24.asia`.
-2. **Firebase Firestore & Auth (`firebase_firestore`, `firebase_auth`):** Confirm project `gen-lang-client-0963983235` & DB `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f`. Add Preview + `vista24.asia` to Authorized Domains. **Review `firestore.rules` before broad rollout.**
-3. **Firebase Admin IAM (`firebase_admin`, optional):** Leave unset unless you explicitly confirm ownership of an upgraded GCP project and create a least-privilege service account (`roles/datastore.user`).
-4. **Upstash Redis REST (`redis`):** Copy HTTPS REST URL & Token into server-only env vars (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`). Click **Test Connection** to confirm live `PING`.
-5. **Primary AI Provider (`gemini`):** Add server-only `GEMINI_API_KEY` with daily quota caps (`VISTA_AI_DAILY_QUOTA=800`, `VISTA_AI_USER_DAILY_QUOTA=120`).
-6. **Google Search Console (`gsc`):** Confirm `zJzxUqkpa9i20u5WUaAcJXFrh1z3ixDC0KbbQtRh6Ws` and submit `/sitemap.xml` & `/sitemap-news.xml` after launch.
-
----
-
-## Step 2 — P1 Growth, Monetization & Monitoring
-
-7. **Google Analytics 4 (`ga4`):** Optional `VITE_GA4_MEASUREMENT_ID` (Consent Mode v2 gated).
-8. **Google AdSense & CMP (`adsense`):** Confirm `/ads.txt` returns `200 text/plain` with `ca-pub-3643806559525282`, await Google domain approval, configure certified CMP for EEA/UK traffic if applicable, and enter **real Slot IDs** inside Admin CMS → Monetization.
-9. **Resend Email / SMTP (`resend`, `smtp`):** Configure `RESEND_API_KEY` + `NEWSLETTER_FROM_EMAIL`, verify SPF/DKIM/DMARC DNS, then flip `NEWSLETTER_SENDER_VERIFIED=true`.
-10. **Sentry (`sentry`):** Optional server-side `SENTRY_DSN`.
-
----
-
-## Step 3 — P2 Optional Commercial & Distribution (Not Required for Core Launch)
-
-11. **AI Fallbacks (`groq`, `openrouter`):** Optional spend-capped keys.
-12. **Social / Scheduler (`socivi`, `facebook`, `linkedin`, `threads`, `telegram`):** Keep unset in Preview; human approval required for all dispatches.
-13. **Payments (`payos`, `payments_existing`):** Keep `VISTA_ENABLE_BILLING=false` until business registration, tax/e-invoicing compliance, sandbox webhook test (`POST /api/ops/payments/payos/sandbox-verify`), and owner approval are complete.
-
----
-
-## Exit Check After Session
-
-- Confirm `VERIFIED` / `CONFIGURED` status on P0 providers inside **Setup Wizard (21)**.
-- Confirm `GET /api/health` returns `version: "6.0.0-rc.2"` and `GET /api/ready` returns `200`.
-- Confirm unauthenticated `/api/ops/*` calls return `401`.
+## P2 — Optional Expansion & Commercial (Keep Safety Locks OFF Until Approved)
+- **AI fallbacks:** `GROQ_API_KEY`, `OPENROUTER_API_KEY`.
+- **Distribution:** `SOCIVI_WEBHOOK_*`, `FACEBOOK_PAGE_*`, `LINKEDIN_*`, `THREADS_*`, `TELEGRAM_*`.
+- **PayOS (Vietnam VietQR — currently DISABLED):** `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY`. Keep `VISTA_ENABLE_BILLING=false` until Upstash Redis REST is live, sandbox checks pass, and legal/tax sign-off is complete.
+- **Stripe / VNPay / MoMo (currently DISABLED):** remain off until owner enables `VISTA_ENABLE_BILLING=true`.
+- **Safety Locks:** keep `VISTA_ENABLE_AUTO_PUBLISH=false`, `VISTA_ENABLE_BILLING=false`, `VISTA_PUSH_BACKEND_VERIFIED=false`.
+- **Demo Mode:** never set `VISTA_DEMO_MODE=true` in Production (enforced blocked whenever `NODE_ENV=production`).

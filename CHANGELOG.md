@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## [6.0.0-rc.3] — 2026-12-26 (RC3 Final Remediation)
+Baseline cited: `6.0.0-rc.2` (`08cb21936907a5cb9ca084f72333bec3e3a67a53`)
+
+### Fixed & Hardened
+- **CI & Playwright E2E lifecycle (`playwright.config.ts`, `.github/workflows/ci.yml`):** Added Playwright `webServer` booting `tsx server.ts` and waiting on `/api/health`, external `VISTA_E2E_BASE_URL` passthrough, pinned `BUN_VERSION: 1.4.5`, and artifact uploads (`playwright-report/`, `test-results/`, `playwright-server.log`).
+- **Durable state probe integrity (`server/vistaStateStore.ts`, `server/vistaPersistence.ts`):** Rewrote `verifyColdStartRoundTrip()` to use isolated `diag:probe:<domain>:<probeId>` keys with guaranteed cleanup in `finally` via `deleteDurableJson()`, ensuring real `domain:<domain>` snapshots are never overwritten.
+- **PayOS webhook hardening (`server/vistaPayos.ts`, `server/vistaCommercial.ts`, `server/apiApp.ts`):** Enforced mandatory server-side invoice lookup & settlement (removed `expectedAmountVnd: null` and `Math.round()`), strict positive integer VND parsing, `VND` currency & code `00` validation, conflict rejection (`409`), durable settled ledger, and fail-closed `503` without Redis in production. Billing remains locked OFF (`VISTA_ENABLE_BILLING=false`).
+- **Real Firestore Emulator rules suite (`tests/firestore.emulator.test.ts`, `package.json`, `.github/workflows/ci.yml`):** Added `@firebase/rules-unit-testing` runtime test suite for isolated `demo-vista24`, wired `npm run test:rules:emulator`, and added JDK 21 `firestore-rules-emulator` CI job.
+- **Non-blocking RSS & sitemaps (`server/apiApp.ts`):** Added `getCachedFeedsNonBlocking()` and `precomputedXmlCache` so `/rss.xml`, `/sitemap-articles.xml`, and `/sitemap-news.xml` return in **`1.83ms`–`2.75ms` warm** and **`3.6ms`–`40.8ms` cold** (down from `13.08s`/`23.73s`).
+- **Isolated demo mode (`server/vistaDemoMode.ts`, `GET /api/ops/demo-mode`):** Strictly blocks synthetic fixtures when `NODE_ENV=production`.
+- **Verified:** `bun install --frozen-lockfile --dry-run` (`19ms`), `tsc --noEmit` (0 errors), `vite build`, 26/26 unit tests (`1.43s`), 34/34 integration tests (`3.95s`), 25/25 static rules invariants, `eslint firestore.rules` (0 errors/warnings), 5/5 Chromium E2E (`11.5s`), 16/16 live HTTP probes.
+
 ## [6.0.0-rc.2] — 2026-12-26 (Final Readiness Release Candidate)
 Baseline cited: `6.0.0-rc.1` (`fb177c98f551ed8509800b82f88a3fa5ab0445bb`)
 

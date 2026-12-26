@@ -1,54 +1,34 @@
-# VISTA24 Performance Report (`6.0.0-rc.2`)
+# VISTA24 Performance Report — `6.0.0-rc.3`
 
-Strictly **measured** bundle sizes and live HTTP latencies from this container build (`vite build` + local port `3000`). No fabricated Lighthouse or Core Web Vitals scores are reported.
+All figures are exact local measurements (no fabricated Lighthouse scores).
 
----
+## RSS & Sitemap Latency Remediation (RC3)
+Decoupled public SEO XML endpoints (`/rss.xml`, `/sitemap-articles.xml`, `/sitemap-news.xml`) and SSR article lookup (`/tin/:slug--:id`) from blocking live upstream RSS refreshes via `getCachedFeedsNonBlocking()` and `precomputedXmlCache`.
 
-## 1. Measured Production Bundle Sizes (`dist/assets/`)
+| Endpoint | `6.0.0-rc.2` (Blocking) | `6.0.0-rc.3` Cold Start | `6.0.0-rc.3` Warm Hit | Cache Header |
+| :--- | :--- | :--- | :--- | :--- |
+| `/rss.xml` | `2.48s`–`13.08s` | **`40.8ms`** | **`1.83ms`** | `X-Vista-Feed-Cache: hit` / `cold-fallback` |
+| `/sitemap-articles.xml` | blocked on upstream | **`5.4ms`** | **`2.26ms`** | `X-Vista-Feed-Cache: hit` / `cold-fallback` |
+| `/sitemap-news.xml` | `6.39s`–`23.73s` | **`3.6ms`** | **`2.75ms`** | `X-Vista-Feed-Cache: hit` / `cold-fallback` |
+| `/sitemap.xml` | — | — | **`2.95ms`** | `Cache-Control: public, max-age=300` |
+| `/sitemap-categories.xml` | — | — | **`1.53ms`** | `Cache-Control: public, max-age=300` |
+| `/sitemap-original.xml` | — | — | **`1.77ms`** | `Cache-Control: public, max-age=300` |
+| `/ads.txt` | — | — | **`1.50ms`** | `text/plain` |
+| `/api/health` | — | — | **`4.05ms`** | `application/json` |
+| `/api/ready` | — | — | **`2.13ms`** | `application/json` |
 
-### Critical Initial Shell & Largest Chunks
+## Playwright E2E Suite Runtime
+- `6.0.0-rc.2`: `35.0s` (5/5 pass, warm cache)
+- `6.0.0-rc.3`: **`11.5s`** (5/5 pass; sitemap/RSS/ads.txt test dropped to **`109ms`**)
 
-| Asset | Raw Size | Gzip Size | Notes |
-|---|---:|---:|---|
-| `index-D-xvy5oz.js` | `415,352 B` (~406 KB) | `89,142 B` (~87 KB) | Main app shell |
-| `index-me5u1_z3.css` | `169,308 B` (~165 KB) | `21,656 B` (~21 KB) | Tailwind v4 CSS bundle |
-| `react-vendor-DMUUdqXY.js` | `547,852 B` (~535 KB) | `103,436 B` (~101 KB) | React 19 + ReactDOM |
-| `icons-vendor-PMP3KoRz.js` | `87,867 B` (~86 KB) | `17,177 B` (~17 KB) | Lucide icons |
-| `firebase-vendor-B9Yircb5.js` | `1,739,797 B` (~1.7 MB) | `383,350 B` (~374 KB) | Excluded from SW precache |
-| `AdminCMS-CxxFIqsF.js` | `477 KB` | *(lazy loaded)* | Excluded from SW precache |
-| `ArticleReader-DiE_FKst.js` | `166 KB` | *(lazy loaded)* | Loaded on article open |
-| `DailyLifeHubModal-1GS5aE4U.js` | `38 KB` | *(lazy loaded)* | On demand |
-| `VistaMyDayView-B8ee1zZ-.js` | `35 KB` | *(lazy loaded)* | On demand |
-| `BusinessRadarView-B1CJGMnO.js` | `34 KB` | *(lazy loaded)* | On demand |
-| `LibraryView-RRnG5VGK.js` | `31 KB` | *(lazy loaded)* | On demand |
-| `AdvertiserPortalView-BCEYnwoF.js` | `28 KB` | *(lazy loaded)* | On demand |
-
-- Workbox precaches only the tiny critical shell (`index.html`, `index-*`, `react-vendor-*`, `icons-vendor-*`, `rolldown-runtime-*`) and excludes `firebase-vendor`, `AdminCMS`, and large images.
-
----
-
-## 2. Measured Local HTTP Endpoint Latencies (`http://127.0.0.1:3000`)
-
-| Endpoint | Status | Measured Time |
-|---|---:|---:|
-| `GET /api/health` | `200` | `27.1 ms` |
-| `GET /api/ready` | `200` | `6.1 ms` |
-| `GET /api/vista/master-data` | `200` | `6.6 ms` |
-| `GET /api/does-not-exist-v56` | `404` | `7.5 ms` |
-| `GET /ads.txt` | `200` | `3.1 ms` |
-| `GET /robots.txt` | `200` | `11.7 ms` |
-| `GET /sitemap.xml` | `200` | `3.1 ms` |
-| `GET /sitemap-categories.xml` | `200` | `4.1 ms` |
-| `GET /api/ops/*` (unauth probes) | `401` | `1.9 – 4.8 ms` |
-| `GET /rss.xml` *(cold upstream RSS fetch)* | `200` | `2.48 s` (first probe) / `13.08 s` (re-fetch) |
-| `GET /sitemap-news.xml` *(cold upstream RSS fetch)* | `200` | `6.39 s` (first probe) / `23.73 s` (re-fetch) |
-
----
-
-## 3. Core Web Vitals & Next Optimizations
-
-- **LCP / INP / CLS (field data):** `NOT AVAILABLE` until deployed on Vercel Production (`vista24.asia`) and connected to GA4 / CrUX real-user telemetry.
-- **Concrete optimization recommendations:**
-  1. Connect **Upstash Redis REST** so `/rss.xml` and `/sitemap-news.xml` serve cached snapshots in `<100ms` instead of blocking on live upstream press RSS timeouts.
-  2. Keep code-splitting lazy imports for `firebase-vendor` and `AdminCMS` to protect initial mobile LCP.
-  3. Serve production images through Vercel CDN/image optimization with explicit aspect ratios to minimize CLS.
+## Measured Production Bundle Sizes (`dist/assets/`)
+- Initial critical shell preloaded in `dist/index.html`:
+  - `index-CPpGRbqi.js`: `415,352 B` (**`89,518 B` gzip**)
+  - `react-vendor-DMUUdqXY.js`: `547,852 B` (**`103,321 B` gzip**)
+  - `icons-vendor-PMP3KoRz.js`: `87,867 B` (**`17,323 B` gzip**)
+  - `index-me5u1_z3.css`: `169,308 B` (**`21,819 B` gzip**)
+- Lazy-loaded on demand (NOT preloaded in `dist/index.html`):
+  - `firebase-vendor-B9Yircb5.js`: `1,739,797 B` (**`383,206 B` gzip**) — kept outside critical render path via `src/lib/firebaseLoader.ts`
+  - `AdminCMS-os6CmyDP.js`: `488,275 B` (**`84,157 B` gzip**)
+  - `ArticleReader-OX6cfwoF.js`: `266,237 B` (**`52,597 B` gzip**)
+  - `DailyLifeHubModal-CdZNkj1_.js`: `63,438 B` (**`11,902 B` gzip**)

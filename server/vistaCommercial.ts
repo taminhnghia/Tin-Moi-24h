@@ -620,6 +620,70 @@ export function createCommercialInvoice(input: {
   return { ok: true, status: 201, invoice, warning: guard.reason };
 }
 
+/**
+ * Authoritative server-side invoice lookup for payment webhooks.
+ * Matches exact invoice id, invoiceNumber, or numeric orderCode suffix.
+ */
+export function findCommercialInvoiceByOrderCode(orderCode: string): CommercialInvoice | null {
+  const needle = String(orderCode || '').trim();
+  if (!needle) return null;
+  const direct = invoices.get(needle);
+  if (direct) return direct;
+  const lower = needle.toLowerCase();
+  for (const inv of invoices.values()) {
+    if (inv.invoiceNumber.toLowerCase() === lower) return inv;
+    const digits = inv.invoiceNumber.replace(/[^0-9]/g, '');
+    if (digits && digits === needle.replace(/[^0-9]/g, '') && needle.replace(/[^0-9]/g, '').length >= 4) {
+      return inv;
+    }
+  }
+  return null;
+}
+
+/**
+ * Settles a server-side invoice idempotently from a verified PayOS webhook.
+ * Rejects wrong currency, non-integer/mismatched amounts, cancelled invoices,
+ * and conflicting double-settlements with different references.
+ */
+export function settleCommercialInvoiceFromWebhook(opts: {
+  orderCode: string;
+  amountVnd: number;
+  currency: string;
+  reference: string;
+}): {
+  ok: boolean;
+  status: number;
+  duplicate?: boolean;
+  error?: string;
+  invoice?: CommercialInvoice;
+} {
+  const inv = findCommercialInvoiceByOrderCode(opts.orderCode);
+  if (!inv) {
+    return { ok: false, status: 404, error: 'Không tìm thấy hóa đơn/đơn hàng tương ứng trên máy chủ.' };
+  }
+  if (inv.currency.toUpperCase() !== opts.currency.toUpperCase()) {
+    return { ok: false, status: 400, error: 'Đơn vị tiền tệ giao dịch không khớp với hóa đơn.' };
+  }
+  if (!Number.isInteger(opts.amountVnd) || opts.amountVnd <= 0 || opts.amountVnd !== inv.totalVnd) {
+    return { ok: false, status: 409, error: 'Số tiền thanh toán không khớp chính xác với giá trị hóa đơn.' };
+  }
+  if (inv.status === 'cancelled') {
+    return { ok: false, status: 409, error: 'Hóa đơn đã bị hủy; không thể đối soát thanh toán.' };
+  }
+  const refMarker = `[payos_ref:${opts.reference}]`;
+  if (inv.status === 'paid') {
+    if (inv.notes.includes(refMarker)) {
+      return { ok: true, status: 200, duplicate: true, invoice: inv };
+    }
+    return { ok: false, status: 409, error: 'Hóa đơn đã được thanh toán bởi một giao dịch khác.' };
+  }
+  inv.status = 'paid';
+  inv.notes = `${inv.notes ? `${inv.notes} ` : ''}${refMarker}`.slice(0, 300);
+  inv.updatedAt = new Date().toISOString();
+  invoices.set(inv.id, inv);
+  return { ok: true, status: 200, duplicate: false, invoice: inv };
+}
+
 export function listAffiliates(): AffiliatePartner[] {
   return Array.from(affiliates.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

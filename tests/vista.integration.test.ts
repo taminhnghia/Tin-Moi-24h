@@ -100,7 +100,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(h.status, 200);
     const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
     assert.equal(hj.brand, 'VISTA24');
-    assert.equal(hj.version, '6.0.0-rc.2');
+    assert.equal(hj.version, '6.0.0-rc.3');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
     assert.equal(h.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
     assert.equal(h.headers.get('x-permitted-cross-domain-policies'), 'none');
@@ -111,7 +111,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
       version: string;
       integrations: Record<string, string>;
     };
-    assert.equal(stJson.version, '6.0.0-rc.2');
+    assert.equal(stJson.version, '6.0.0-rc.3');
     assert.equal(stJson.integrations.billing, 'DISABLED');
     assert.equal(stJson.integrations.autoPublish, 'DISABLED');
     assert.equal(stJson.integrations.backgroundPush, 'DISABLED');
@@ -953,7 +953,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     assert.ok(readyRes.headers.get('x-request-id'));
     const readyJson = (await readyRes.json()) as { ready: boolean; version: string };
     assert.equal(readyJson.ready, true);
-    assert.equal(readyJson.version, '6.0.0-rc.2');
+    assert.equal(readyJson.version, '6.0.0-rc.3');
 
     assert.equal((await fetch(`${baseUrl}/api/vista/integrations`)).status, 401);
     assert.equal(
@@ -987,8 +987,12 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     const mailTestJson = (await mailTest.json()) as { sent: boolean };
     assert.equal(mailTestJson.sent, false);
 
+    const t0 = Date.now();
     const newsSm = await fetch(`${baseUrl}/sitemap-news.xml`);
+    const newsMs = Date.now() - t0;
     assert.equal(newsSm.status, 200);
+    assert.ok(newsMs < 2000, `Expected non-blocking sitemap-news.xml (<2s), got ${newsMs}ms`);
+    assert.ok(['hit', 'stale-while-revalidate', 'cold-fallback'].includes(newsSm.headers.get('x-vista-feed-cache') || ''));
     const newsSmXml = await newsSm.text();
     assert.ok(newsSmXml.includes('xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"'));
 
@@ -1009,7 +1013,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
       regions: unknown[];
       releaseFlags: { billingEnabled: boolean; autoPublishEnabled: boolean };
     };
-    assert.equal(mdJson.version, '6.0.0-rc.2');
+    assert.equal(mdJson.version, '6.0.0-rc.3');
     assert.equal(mdJson.industries.length, 16);
     assert.equal(mdJson.regions.length, 5);
     assert.equal(mdJson.releaseFlags.billingEnabled, false);
@@ -1208,7 +1212,15 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     assert.equal(missingApiRes.status, 404);
     assert.ok((missingApiRes.headers.get('content-type') || '').includes('application/json'));
 
-    // V6.0.0-rc.2 PayOS webhook fail-closed, redirect rejection, sandbox verify & audit RBAC
+    // V6.0.0-rc.3 PayOS webhook fail-closed, redirect rejection, sandbox verify, demo-mode & audit RBAC
+    assert.equal((await fetch(`${baseUrl}/api/ops/demo-mode`)).status, 401);
+    const demoStatus = await fetch(`${baseUrl}/api/ops/demo-mode`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(demoStatus.status, 200);
+    const demoJson = (await demoStatus.json()) as { enabled: boolean };
+    assert.equal(demoJson.enabled, false);
+
     const payosRedir = await fetch(`${baseUrl}/api/ops/payments/payos/webhook`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

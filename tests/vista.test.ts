@@ -96,8 +96,11 @@ import {
 import {
   assertDurableStateWriteAllowed,
   getDurableStoreReport,
+  restoreDomainSnapshot,
+  syncDomainSnapshot,
   verifyColdStartRoundTrip,
 } from '../server/vistaStateStore.js';
+import { getDemoModeStatus, getSyntheticSandboxFixtures } from '../server/vistaDemoMode.js';
 import {
   getNewsroomTemplateById,
   listNewsroomTemplates,
@@ -107,7 +110,7 @@ import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
   assert.equal(VISTA_BRAND, 'VISTA24');
-  assert.equal(VISTA_VERSION, '6.0.0-rc.2');
+  assert.equal(VISTA_VERSION, '6.0.0-rc.3');
   assert.equal(VISTA_MODULES.length, 9);
 });
 
@@ -791,6 +794,242 @@ test('V6.0.0-rc.2 PayOS sandbox reconciliation, idempotency, amount check, redir
   const coldUnconfigured = await verifyColdStartRoundTrip('automation_workflows', 'owner-1');
   assert.equal(coldUnconfigured.verified, false);
   assert.equal(coldUnconfigured.reason, 'redis_unconfigured');
+});
+
+test('V6.0.0-rc.3 verifyColdStartRoundTrip uses isolated probe keys and never overwrites real domain snapshots', async () => {
+  const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevTok = process.env.UPSTASH_REDIS_REST_TOKEN;
+  process.env.UPSTASH_REDIS_REST_URL = 'https://mock-upstash.local';
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'mock_token_1234567890';
+
+  const kv = new Map<string, string>();
+  const deletedKeys: string[] = [];
+
+  setRedisFetchForTests(async (_url, init) => {
+    const cmd = JSON.parse(String(init?.body || '[]')) as Array<string | number>;
+    const op = String(cmd[0] || '').toUpperCase();
+    const key = String(cmd[1] || '');
+    if (op === 'SET') {
+      const hasNx = cmd.includes('NX');
+      if (hasNx && kv.has(key)) {
+        return new Response(JSON.stringify({ result: null }), { status: 200 });
+      }
+      kv.set(key, String(cmd[2] ?? ''));
+      return new Response(JSON.stringify({ result: 'OK' }), { status: 200 });
+    }
+    if (op === 'GET') {
+      return new Response(JSON.stringify({ result: kv.get(key) ?? null }), { status: 200 });
+    }
+    if (op === 'DEL') {
+      deletedKeys.push(key);
+      const existed = kv.delete(key) ? 1 : 0;
+      return new Response(JSON.stringify({ result: existed }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ result: null }), { status: 200 });
+  });
+
+  try {
+    const sentinel = { records: [{ id: 'real_inv_1', totalVnd: 5000000 }] };
+    const seeded = await syncDomainSnapshot('finance_records', sentinel, 'seed-owner', 3600);
+    assert.equal(seeded.synced, true);
+
+    const probe = await verifyColdStartRoundTrip('finance_records', 'probe-owner');
+    assert.equal(probe.verified, true);
+    assert.equal(probe.cleanedUp, true);
+    assert.ok(probe.probeKey && probe.probeKey.startsWith('diag:probe:finance_records:'));
+    assert.ok(deletedKeys.some((k) => k.includes('diag:probe:finance_records:')));
+    assert.ok(!deletedKeys.includes('vista24:state:domain:finance_records'));
+
+    // Crucial regression check: pre-existing real snapshot must be 100% untouched!
+    const afterProbe = await restoreDomainSnapshot<typeof sentinel>('finance_records');
+    assert.deepEqual(afterProbe, sentinel);
+  } finally {
+    setRedisFetchForTests(null);
+    if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+    else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+    if (prevTok === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    else process.env.UPSTASH_REDIS_REST_TOKEN = prevTok;
+  }
+});
+
+test('V6.0.0-rc.3 hardened PayOS live webhook rejects float, bad currency, bad code, missing order, conflict, and prod-without-Redis', async () => {
+  resetPayosAuditForTests();
+  const key = 'test_payos_checksum_key_987654';
+  const baseEnv = { ...process.env, PAYOS_CHECKSUM_KEY: key, NODE_ENV: 'test' };
+
+  const sign = (data: Record<string, string | number>) => computePayosSignature(data, key);
+
+  // 1. Float amount rejected (no Math.round coercion!)
+  const floatData = {
+    orderCode: 'INV-100',
+    amount: 100000.5,
+    reference: 'FT-FLOAT',
+    code: '00',
+    desc: '',
+    transactionDateTime: '',
+    currency: 'VND',
+  };
+  const floatRes = await reconcilePayosWebhook({
+    data: floatData,
+    signature: sign(floatData),
+    mode: 'live_webhook',
+    env: baseEnv,
+    orderLookup: (c) => ({ found: true, orderCode: c, expectedAmountVnd: 100001, currency: 'VND', status: 'issued' }),
+  });
+  assert.equal(floatRes.ok, false);
+  assert.equal(floatRes.status, 400);
+  assert.equal(floatRes.audit.outcome, 'invalid_payload');
+
+  // 2. Non-VND currency rejected
+  const usdData = {
+    orderCode: 'INV-101',
+    amount: 100000,
+    reference: 'FT-USD',
+    code: '00',
+    desc: '',
+    transactionDateTime: '',
+    currency: 'USD',
+  };
+  const usdRes = await reconcilePayosWebhook({
+    data: usdData,
+    signature: sign(usdData),
+    mode: 'live_webhook',
+    env: baseEnv,
+    orderLookup: (c) => ({ found: true, orderCode: c, expectedAmountVnd: 100000, currency: 'VND', status: 'issued' }),
+  });
+  assert.equal(usdRes.ok, false);
+  assert.equal(usdRes.status, 400);
+  assert.equal(usdRes.audit.outcome, 'currency_mismatch');
+
+  // 3. Non-'00' provider status rejected
+  const failCodeData = {
+    orderCode: 'INV-102',
+    amount: 100000,
+    reference: 'FT-FAIL',
+    code: '01',
+    desc: 'cancelled',
+    transactionDateTime: '',
+    currency: 'VND',
+  };
+  const failCodeRes = await reconcilePayosWebhook({
+    data: failCodeData,
+    signature: sign(failCodeData),
+    mode: 'live_webhook',
+    env: baseEnv,
+    orderLookup: (c) => ({ found: true, orderCode: c, expectedAmountVnd: 100000, currency: 'VND', status: 'issued' }),
+  });
+  assert.equal(failCodeRes.ok, false);
+  assert.equal(failCodeRes.status, 400);
+  assert.equal(failCodeRes.audit.outcome, 'provider_status_rejected');
+
+  // 4. Missing order rejected (404)
+  const missingData = {
+    orderCode: 'INV-MISSING',
+    amount: 200000,
+    reference: 'FT-MISS',
+    code: '00',
+    desc: '',
+    transactionDateTime: '',
+    currency: 'VND',
+  };
+  const missingRes = await reconcilePayosWebhook({
+    data: missingData,
+    signature: sign(missingData),
+    mode: 'live_webhook',
+    env: baseEnv,
+    orderLookup: (c) => ({ found: false, orderCode: c }),
+  });
+  assert.equal(missingRes.ok, false);
+  assert.equal(missingRes.status, 404);
+  assert.equal(missingRes.audit.outcome, 'order_not_found');
+
+  // 5. Production live webhook FAILS CLOSED (503) when Redis idempotency store is unconfigured
+  const validData = {
+    orderCode: 'INV-200',
+    amount: 250000,
+    reference: 'FT-PROD-1',
+    code: '00',
+    desc: '',
+    transactionDateTime: '',
+    currency: 'VND',
+  };
+  const prodNoRedis = await reconcilePayosWebhook({
+    data: validData,
+    signature: sign(validData),
+    mode: 'live_webhook',
+    env: { NODE_ENV: 'production', PAYOS_CHECKSUM_KEY: key },
+    orderLookup: (c) => ({ found: true, orderCode: c, expectedAmountVnd: 250000, currency: 'VND', status: 'issued' }),
+  });
+  assert.equal(prodNoRedis.ok, false);
+  assert.equal(prodNoRedis.status, 503);
+  assert.equal(prodNoRedis.audit.outcome, 'durable_store_unavailable');
+
+  // 6. Conflicting second reference on already paid order returns 409
+  const paidConflictData = {
+    orderCode: 'INV-300',
+    amount: 300000,
+    reference: 'FT-SECOND-REF',
+    code: '00',
+    desc: '',
+    transactionDateTime: '',
+    currency: 'VND',
+  };
+  const conflictRes = await reconcilePayosWebhook({
+    data: paidConflictData,
+    signature: sign(paidConflictData),
+    mode: 'live_webhook',
+    env: baseEnv,
+    orderLookup: (c) => ({
+      found: true,
+      orderCode: c,
+      expectedAmountVnd: 300000,
+      currency: 'VND',
+      status: 'paid',
+      settledReference: 'FT-ORIGINAL-REF',
+    }),
+  });
+  assert.equal(conflictRes.ok, false);
+  assert.equal(conflictRes.status, 409);
+  assert.equal(conflictRes.audit.outcome, 'order_conflict');
+
+  // 7. Concurrent duplicate webhooks reconcile strictly ONCE
+  const dupData = {
+    orderCode: 'INV-400',
+    amount: 400000,
+    reference: 'FT-CONCURRENT',
+    code: '00',
+    desc: '',
+    transactionDateTime: '',
+    currency: 'VND',
+  };
+  const dupSig = sign(dupData);
+  const [r1, r2] = await Promise.all([
+    reconcilePayosWebhook({
+      data: dupData,
+      signature: dupSig,
+      mode: 'live_webhook',
+      env: baseEnv,
+      orderLookup: (c) => ({ found: true, orderCode: c, expectedAmountVnd: 400000, currency: 'VND', status: 'issued' }),
+    }),
+    reconcilePayosWebhook({
+      data: dupData,
+      signature: dupSig,
+      mode: 'live_webhook',
+      env: baseEnv,
+      orderLookup: (c) => ({ found: true, orderCode: c, expectedAmountVnd: 400000, currency: 'VND', status: 'issued' }),
+    }),
+  ]);
+  assert.equal([r1, r2].filter((x) => x.reconciled).length, 1);
+  assert.equal([r1, r2].filter((x) => x.duplicate).length, 1);
+
+  // 8. Demo/sandbox fixtures strictly blocked in production
+  const prodDemo = getDemoModeStatus({ NODE_ENV: 'production', VISTA_DEMO_MODE: 'true' });
+  assert.equal(prodDemo.enabled, false);
+  assert.equal(prodDemo.blockedInProduction, true);
+  assert.equal(getSyntheticSandboxFixtures({ NODE_ENV: 'production', VISTA_DEMO_MODE: 'true' }).fixtures, null);
+  const devDemo = getSyntheticSandboxFixtures({ NODE_ENV: 'development', VISTA_DEMO_MODE: 'true' });
+  assert.equal(devDemo.enabled, true);
+  assert.equal(devDemo.synthetic, true);
 });
 
 

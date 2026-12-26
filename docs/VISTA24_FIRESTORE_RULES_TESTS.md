@@ -1,49 +1,25 @@
-# VISTA24 Firestore Rules Tests (`6.0.0-rc.2`)
+# VISTA24 Firestore Rules Tests — `6.0.0-rc.3`
 
-Verification of `firestore.rules` across **18 adversarial vectors** (`firestore.rules.test.ts`), static ESLint rules linting (`eslint.config.mjs`), and executable invariant verification (`scripts/verify-firestore-rules.ts`).
+## Dual-Layer Verification Strategy
+1. **Static Invariant & Lint Checks (no Java required):**
+   - `npm run test:rules` → runs `scripts/verify-firestore-rules.ts` against `firestore.rules` + 18 adversarial payloads in `firestore.rules.test.ts` (**25/25 PASS**).
+   - `npx eslint firestore.rules` → **0 errors, 0 warnings**.
+2. **Real Runtime Firestore Emulator Suite (`@firebase/rules-unit-testing`):**
+   - File: `tests/firestore.emulator.test.ts`
+   - Script: `npm run test:rules:emulator` → `firebase emulators:exec --project demo-vista24 --only firestore "tsx --test tests/firestore.emulator.test.ts"`
+   - CI Job: `firestore-rules-emulator` in `.github/workflows/ci.yml` (runs on Ubuntu with `actions/setup-java@v4` Temurin JDK 21 and isolated `demo-vista24` project — never touches production Firestore).
 
----
+## Runtime Test Scenarios Covered
+1. Anonymous reader can `get` published article, denied `draft` article and `/users/{uid}` PII.
+2. Authenticated reader cannot escalate `role` to `administrator` and cannot read another user's profile.
+3. Unverified email spoofing bootstrapped admin email cannot mutate `/settings/adsense`.
+4. Contributor can create `draft`, cannot publish directly; editor can transition draft → `published`.
+5. Reader comments allowed on published articles; denied on draft articles or spoofed `authorId`.
+6. Advertiser tenant isolation (`advertiserProfiles`, `commercialCampaigns`), self-verification block, owner read-only invoice access vs admin invoice status update.
+7. Newsletter subscriber PII list denied to readers, allowed to admins.
+8. `adAuditLogs` are strictly append-only (update and delete denied even for administrators).
 
-## 1. Execution Results in This Environment
-
-| Check | Command | Result |
-|---|---|---|
-| Security Rules ESLint | `npx eslint firestore.rules` | **PASS (0 errors, 0 warnings)** |
-| Rules Invariant Suite (18 vectors) | `npm run test:rules` | **25/25 invariants PASS** |
-| Live Java Firestore Emulator | `npm run test:rules:emulator` | **NOT RUN (Java JDK absent in container: `java: not found`)** |
-
-> To run the live runtime Firestore Emulator on any developer machine or CI runner with JDK 11+:
-> ```bash
-> npm run test:rules:emulator
-> ```
-
----
-
-## 2. All 18 Adversarial Vectors Covered (`firestore.rules.test.ts`)
-
-| # | Vector | Expected | Enforced By |
-|---:|---|---|---|
-| 1 | Self-Assigned Admin Role Escalation | `PERMISSION_DENIED` | `users` create restricts non-admin role to `'subscriber'` |
-| 2 | Shadow Field Injection on Profile Update | `PERMISSION_DENIED` | Strict `hasOnly()` allowlist on `isValidUser` |
-| 3 | Cross-User PII Read | `PERMISSION_DENIED` | `users` get restricted to owner or admin |
-| 4 | Unverified Email Admin Spoofing | `PERMISSION_DENIED` | `isVerified()` & `isBootstrappedSuperAdmin()` require `email_verified == true` |
-| 5 | Contributor Direct Publish Bypass | `PERMISSION_DENIED` | Contributor create restricted to `['draft', 'pending']` |
-| 6 | Author Impersonation | `PERMISSION_DENIED` | Article create binds `authorId == request.auth.uid` |
-| 7 | ID Poisoning & Oversized Field | `PERMISSION_DENIED` | `isValidId` regex + bounded string lengths |
-| 8 | Orphaned Comment on Draft Article | `PERMISSION_DENIED` | Parent article `status == 'published'` required |
-| 9 | Comment Author Spoofing | `PERMISSION_DENIED` | Comment create binds `authorId == request.auth.uid` |
-| 10 | Cross-User History Tampering | `PERMISSION_DENIED` | `history` subcollection strictly owner-only |
-| 11 | Non-Admin AdSense Monetization Hijack | `PERMISSION_DENIED` | `settings` writes require `isAdmin()`, `allowInPreview == false` |
-| 12 | Immutable Timestamp & Author Mutation | `PERMISSION_DENIED` | Article update locks `authorId` & `createdAt` |
-| 13 | Anonymous Read of Private User Profile | `PERMISSION_DENIED` | Default-deny + `isOwner` / `isAdmin` required |
-| 14 | Cross-Tenant Advertiser Profile Read | `PERMISSION_DENIED` | `ownerUid == request.auth.uid` or `isAdmin()` |
-| 15 | Advertiser Self-Verification Escalation | `PERMISSION_DENIED` | Create restricts `verificationStatus` to `['unverified', 'pending']` |
-| 16 | Cross-Tenant Commercial Campaign Modification | `PERMISSION_DENIED` | Update requires `ownerUid == request.auth.uid` or `isAdmin()` |
-| 17 | Non-Admin Newsletter Subscriber PII Enumeration | `PERMISSION_DENIED` | `newsletterSubscribers` list restricted to `isAdmin()` |
-| 18 | Audit Log Deletion Attempt | `PERMISSION_DENIED` | `adAuditLogs` sets `allow update, delete: if false;` |
-
----
-
-## 3. Additional Reminder
-
-Please review `firestore.rules` in the Firebase Console before broad public rollout. Keep `firebase-blueprint.json` synchronized if you add new collections.
+## Execution Status in This Container
+- Static invariants (`npm run test:rules`): **25/25 PASS**.
+- ESLint (`npx eslint firestore.rules`): **PASS (0 errors, 0 warnings)**.
+- Live Java Emulator (`npm run test:rules:emulator`): **NOT EXECUTED HERE** (container has no `java` JDK installed). Will execute automatically on GitHub Actions push/PR via `firestore-rules-emulator` job.

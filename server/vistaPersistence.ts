@@ -472,6 +472,13 @@ export async function loadDurableJson<T>(namespace: string): Promise<T | null> {
   }
 }
 
+export async function deleteDurableJson(namespace: string): Promise<boolean> {
+  if (!isRedisRestConfigured()) return false;
+  const safeKey = `vista24:state:${String(namespace).slice(0, 100)}`;
+  const exec = await redisRestExecute<number>(['DEL', safeKey]);
+  return exec.ok && (exec.result ?? 0) >= 0;
+}
+
 /**
  * Live persistence connectivity check — pings Redis REST and probes Firestore REST
  * configuration rather than merely checking env var presence.

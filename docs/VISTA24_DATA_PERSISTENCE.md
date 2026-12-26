@@ -1,43 +1,14 @@
-# VISTA24 Data Persistence Architecture (`6.0.0-rc.2`)
+# VISTA24 Data Persistence Architecture — `6.0.0-rc.3`
 
-Authoritative persistence strategy separating durable business records (Firestore) from distributed operational coordination (Upstash Redis REST).
+## Storage Tiers
+1. **Authoritative business data:** Client-authenticated Firebase Firestore (`gen-lang-client-0963983235`, named DB `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f`), enforced by `firestore.rules`.
+2. **Distributed server operational state:** Upstash Redis REST (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`) for `SET NX EX` locks, rate limits, webhook idempotency, settled order ledger (`payos:settled:<orderCode>`), audit snapshots (`payos:audit_log`), and non-financial domain snapshots.
+3. **Fail-closed production guard:** `assertDurableStateWriteAllowed()` blocks critical production writes (`finance_records`, `advertising_campaigns`, `api_key_metadata`, `audit_records`) with HTTP `503` when durable storage is absent. PayOS live webhooks also return `503` in production if Redis is unconfigured or errors.
+4. **Firebase Admin IAM adapter:** Strictly opt-in (`not_configured_opt_in`); recommended least-privilege role is `roles/datastore.user` only after owner confirms upgraded project ownership.
 
----
+## RC3 Probe Integrity Fix
+- **Previous bug:** `verifyColdStartRoundTrip(domain)` wrote probe JSON directly into `vista24:state:domain:<domain>`, overwriting real domain snapshots.
+- **RC3 fix:** Now acquires lock `diag:probe:<domain>:<probeId>`, writes to `vista24:state:diag:probe:<domain>:<probeId>`, reads back and verifies `probeId` + `domain` + `ts`, then deletes the temporary key via `deleteDurableJson()` and releases the lock inside `finally`. Covered by unit regression test proving pre-existing `domain:finance_records` stays untouched.
 
-## 1. Ten Durable Operational Domains (`server/vistaStateStore.ts`)
-
-| Domain | Durable Store | Critical Fail-Closed (Prod) |
-|---|---|:---:|
-| `editorial_drafts` | `firestore_originalContent` | No |
-| `advertising_campaigns` | `firestore_commercialCampaigns` | **Yes (`503`)** |
-| `finance_records` | `firestore_commercialInvoices_adContracts` | **Yes (`503`)** |
-| `api_key_metadata` | `upstash_redis_rest_hashed` (bounded memory in dev) | **Yes (`503`)** |
-| `user_preferences` | `firestore_readerPreferences` | No |
-| `audit_records` | `firestore_adAuditLogs_plus_stdout_json` | **Yes (`503`)** |
-| `automation_workflows` | `upstash_redis_rest` (bounded memory in dev) | No |
-| `automation_logs` | `upstash_redis_rest` (bounded memory in dev) | No |
-| `dead_letter_jobs` | `upstash_redis_rest` (bounded memory in dev) | No |
-| `crm_records` | `upstash_redis_rest_plus_firestore` | No |
-
-- **Named Firestore database:** `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f` (project `gen-lang-client-0963983235`).
-- **No silent memory fallback:** In `NODE_ENV=production`, `assertDurableStateWriteAllowed()` blocks writes to critical domains with HTTP `503` when durable server storage is absent unless explicitly marked `draft_pending_sync`.
-
----
-
-## 2. Firebase Admin SDK Readiness (Opt-In Only)
-
-Reported live by `GET /api/ops/persistence/report` (`adminSdkAdapter`):
-- **Current status:** `not_configured_opt_in` (client Firestore SDK + Google X509 JWT verification handle all active operations safely).
-- **Required env (only if owner confirms upgraded GCP project):** `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_PROJECT_ID` (server-only, never `VITE_*`).
-- **Least-privilege IAM role:** `roles/datastore.user` (never `roles/owner` or `roles/editor`).
-- **Transaction strategy:** `firestore_client_transactions_plus_redis_locks`.
-- **Idempotency strategy:** `redis_set_nx_ex_plus_deterministic_doc_ids`.
-
----
-
-## 3. Concurrency, Cold-Start Verification & Backup/Restore
-
-- **Distributed locking:** `acquireRedisLock` / `releaseRedisLock` (ownership-verified release) prevents overlapping serverless jobs.
-- **Cold-start round-trip verifier:** `verifyColdStartRoundTrip(domain, ownerToken)` performs a lock-protected snapshot write + read-back check (`syncDomainSnapshot` / `restoreDomainSnapshot`) against Upstash Redis REST. Returns `{ verified: false, reason: 'redis_unconfigured' }` honestly when Redis env vars are absent.
-- **Non-destructive export:** `GET /api/ops/export` produces schema `vista24-ops-v6.0` (zero secrets).
-- **Firestore recovery:** Enable scheduled Firestore exports / Point-in-Time Recovery (PITR) upon upgrading to the Blaze plan for commercial production.
+## Honest Runtime Disclosure
+- Without `UPSTASH_REDIS_REST_*` or IAM credentials configured in a deployment, operational caches/logs/in-memory commercial maps reset on serverless cold starts. Client-side Firestore remains durable.
