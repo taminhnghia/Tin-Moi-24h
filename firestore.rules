@@ -49,44 +49,32 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(uid)).data.role;
     }
 
-    function isSuperAdmin() {
-      return isBootstrappedSuperAdmin() || (
-        isVerified() &&
+    // Flatten the same verified role hierarchy so repeated checks do not
+    // recursively consume Firestore's 1000-expression evaluation budget.
+    function hasVerifiedRole(roles) {
+      return isVerified() &&
         userDocExists(request.auth.uid) &&
-        getUserRole(request.auth.uid) == 'super_admin'
-      );
+        getUserRole(request.auth.uid) in roles;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || hasVerifiedRole(['super_admin']);
     }
 
     function isAdmin() {
-      return isSuperAdmin() || (
-        isVerified() &&
-        userDocExists(request.auth.uid) &&
-        getUserRole(request.auth.uid) == 'administrator'
-      );
+      return isBootstrappedSuperAdmin() || hasVerifiedRole(['super_admin', 'administrator']);
     }
 
     function isEditor() {
-      return isAdmin() || (
-        isVerified() &&
-        userDocExists(request.auth.uid) &&
-        getUserRole(request.auth.uid) == 'editor'
-      );
+      return isBootstrappedSuperAdmin() || hasVerifiedRole(['super_admin', 'administrator', 'editor']);
     }
 
     function isAuthor() {
-      return isEditor() || (
-        isVerified() &&
-        userDocExists(request.auth.uid) &&
-        getUserRole(request.auth.uid) == 'author'
-      );
+      return isBootstrappedSuperAdmin() || hasVerifiedRole(['super_admin', 'administrator', 'editor', 'author']);
     }
 
     function isContributor() {
-      return isAuthor() || (
-        isVerified() &&
-        userDocExists(request.auth.uid) &&
-        getUserRole(request.auth.uid) == 'contributor'
-      );
+      return isBootstrappedSuperAdmin() || hasVerifiedRole(['super_admin', 'administrator', 'editor', 'author', 'contributor']);
     }
 
     function isValidCategory(cat) {
