@@ -61,13 +61,13 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '21'
+          java-version: '25'
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
       - name: Install Firebase CLI
-        run: bun add -g firebase-tools
+        run: bun add -g firebase-tools@16.0.1
 
       - name: Run Firestore Emulator security rules tests (isolated demo project)
         env:

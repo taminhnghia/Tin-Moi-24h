@@ -191,6 +191,43 @@ test('contributor can create draft but cannot publish directly; editor can publi
   await assertSucceeds(updateDoc(doc(editor, 'articles', 'draft_1'), { status: 'published', updatedAt: serverTimestamp() }));
 });
 
+test('article creation preserves verified role hierarchy, ownership and validation', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'users', 'author_1'), makeUserDoc('author_1', 'author1@example.com', 'author'));
+    await setDoc(doc(db, 'users', 'super_1'), makeUserDoc('super_1', 'super1@example.com', 'super_admin'));
+  });
+  const actor = (uid: string, email: string, verified = true) =>
+    testEnv.authenticatedContext(uid, { email, email_verified: verified }).firestore();
+
+  const reader = actor('reader_1', 'reader1@example.com');
+  const contrib = actor('contrib_1', 'contrib1@example.com');
+  const author = actor('author_1', 'author1@example.com');
+  const editor = actor('editor_1', 'editor1@example.com');
+  const admin = actor('admin_1', 'admin1@example.com');
+  const superAdmin = actor('super_1', 'super1@example.com');
+  const bootstrap = actor('bootstrap_1', 'keita2610.vn@gmail.com');
+  const missing = actor('missing_1', 'missing1@example.com');
+  const unverified = actor('editor_1', 'editor1@example.com', false);
+
+  await assertFails(setDoc(doc(reader, 'articles', 'subscriber_draft'), makeArticleDoc('reader_1', 'draft')));
+  await assertFails(setDoc(doc(missing, 'articles', 'missing_draft'), makeArticleDoc('missing_1', 'draft')));
+  await assertFails(setDoc(doc(unverified, 'articles', 'unverified_draft'), makeArticleDoc('editor_1', 'draft')));
+  await assertSucceeds(setDoc(doc(contrib, 'articles', 'contrib_pending'), makeArticleDoc('contrib_1', 'pending')));
+  await assertFails(setDoc(doc(contrib, 'articles', 'contrib_archived'), makeArticleDoc('contrib_1', 'archived')));
+  await assertFails(setDoc(doc(contrib, 'articles', 'contrib_breaking'), { ...makeArticleDoc('contrib_1', 'draft'), isBreaking: true }));
+  await assertFails(setDoc(doc(contrib, 'articles', 'contrib_featured'), { ...makeArticleDoc('contrib_1', 'draft'), isFeatured: true }));
+  await assertFails(setDoc(doc(contrib, 'articles', 'contrib_impersonates'), makeArticleDoc('editor_1', 'draft')));
+  await assertFails(setDoc(doc(contrib, 'articles', 'contrib_views'), { ...makeArticleDoc('contrib_1', 'draft'), viewsCount: 1 }));
+  await assertFails(setDoc(doc(contrib, 'articles', 'contrib_extra'), { ...makeArticleDoc('contrib_1', 'draft'), unexpectedField: true }));
+  await assertSucceeds(setDoc(doc(author, 'articles', 'author_published'), makeArticleDoc('author_1', 'published')));
+  await assertFails(setDoc(doc(author, 'articles', 'author_archived'), makeArticleDoc('author_1', 'archived')));
+  await assertSucceeds(setDoc(doc(editor, 'articles', 'editor_archived'), makeArticleDoc('editor_1', 'archived')));
+  await assertSucceeds(setDoc(doc(admin, 'articles', 'admin_published'), makeArticleDoc('admin_1', 'published')));
+  await assertSucceeds(setDoc(doc(superAdmin, 'articles', 'super_published'), makeArticleDoc('super_1', 'published')));
+  await assertSucceeds(setDoc(doc(bootstrap, 'articles', 'bootstrap_published'), makeArticleDoc('bootstrap_1', 'published')));
+});
+
 test('comments allowed on published articles and denied on draft or spoofed author', async () => {
   const reader = testEnv.authenticatedContext('reader_1', {
     email: 'reader1@example.com',
