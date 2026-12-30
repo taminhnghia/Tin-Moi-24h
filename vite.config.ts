@@ -51,12 +51,23 @@ export default defineConfig(() => {
         },
         workbox: {
           cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           // Precache only the tiny critical shell so first visit never downloads 2MB+ of unused chunks/images
           globPatterns: ['index.html', 'assets/index-*.{js,css}', 'assets/react-vendor-*.js', 'assets/icons-vendor-*.js', 'assets/rolldown-runtime-*.js'],
           globIgnores: ['**/src/assets/**', '**/firebase-vendor-*.js', '**/AdminCMS-*.js', '**/*.jpg', '**/logo-512.png', '**/pwa-512*.png'],
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
           runtimeCaching: [
+            {
+              // Never cache or intercept Firebase Auth OAuth handlers, token exchange, or APIs
+              urlPattern: /\/__\/(?:auth|firebase)\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /^https:\/\/(?:identitytoolkit|securetoken)\.googleapis\.com\/.*/i,
+              handler: 'NetworkOnly',
+            },
             {
               // Never cache private, authenticated, CMS, ops, commercial, developer, AI, or mutable endpoints
               urlPattern: /\/api\/(?:cms|editorial-pins|ai|polls|debate|vista|health|ready|status|ops|commercial|advertiser|developer|v1|intelligence|media-kit|monetization|analytics|newsletter).*/i,

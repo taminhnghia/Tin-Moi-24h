@@ -21,9 +21,11 @@ import {
   persistentMultipleTabManager,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { REDIRECT_PENDING_KEY, REDIRECT_PENDING_MAX_AGE_MS, withAuthTimeout } from './firebaseLoader';
 
-const REDIRECT_PENDING_KEY = 'tm24_auth_redirect_pending';
 const PREFER_POPUP_KEY = 'tm24_auth_prefer_popup';
+const REDIRECT_RESULT_TIMEOUT_MS = 10 * 1000;
+const POPUP_SIGNIN_TIMEOUT_MS = 45 * 1000;
 
 function resolveAuthDomain(): string {
   const customDomain = (import.meta.env.VITE_FIREBASE_CUSTOM_AUTH_DOMAIN || '').trim();
@@ -141,18 +143,24 @@ function getFirebaseErrorCode(err: unknown): string {
 function formatAuthError(err: unknown): Error {
   const code = getFirebaseErrorCode(err);
   if (code === 'auth/unauthorized-domain') {
-    const host = typeof window !== 'undefined' ? window.location.hostname : 'tin-moi-24h.vercel.app';
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'vista24.asia';
     return new Error(
-      `Tên miền "${host}" chưa được cấp phép đăng nhập Google SSO trong Firebase Console. Vui lòng vào Firebase Console (gen-lang-client-0963983235) → Authentication → Settings → Authorized domains → thêm "${host}".`
+      `Tên miền "${host}" chưa được cấp phép đăng nhập Google trong Firebase Console (project gen-lang-client-0963983235 → Authentication → Authorized domains).`,
     );
   }
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
     return new Error('Bạn đã đóng cửa sổ đăng nhập Google trước khi hoàn tất.');
   }
-  if (code === 'auth/network-request-failed') {
-    return new Error('Kết nối mạng bị gián đoạn khi đăng nhập. Vui lòng thử lại.');
+  if (code === 'auth/popup-blocked') {
+    return new Error('Trình duyệt đã chặn cửa sổ đăng nhập Google. Vui lòng cho phép popup và thử lại.');
   }
-  return err instanceof Error ? err : new Error('Đăng nhập Google không thành công.');
+  if (code === 'auth/network-request-failed') {
+    return new Error('Kết nối mạng bị gián đoạn khi đăng nhập. Vui lòng kiểm tra mạng và thử lại.');
+  }
+  if (code === 'auth/too-many-requests') {
+    return new Error('Quá nhiều lần thử đăng nhập. Vui lòng đợi ít phút rồi thử lại.');
+  }
+  return err instanceof Error ? err : new Error('Đăng nhập Google không thành công. Vui lòng thử lại.');
 }
 
 export function isEmbeddedIframe(): boolean {
@@ -182,13 +190,25 @@ export function isMobileOrStandaloneBrowser(): boolean {
   return mobileUa || standalone;
 }
 
+function clearPendingRedirectFlag(): void {
+  try {
+    sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function hasPendingRedirectSignIn(): boolean {
   if (typeof window === 'undefined') return false;
   try {
     const raw = sessionStorage.getItem(REDIRECT_PENDING_KEY);
     if (!raw) return false;
     const ts = Number(raw);
-    return Number.isFinite(ts) && Date.now() - ts < 3 * 60 * 1000;
+    if (!Number.isFinite(ts) || ts <= 0 || Date.now() - ts >= REDIRECT_PENDING_MAX_AGE_MS) {
+      clearPendingRedirectFlag();
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -200,55 +220,63 @@ export type RedirectSignInOutcome =
   | { status: 'error'; message: string }
   | { status: 'none' };
 
+export type SignInOutcome =
+  | { status: 'signed_in'; credential: UserCredential }
+  | { status: 'redirect_started' };
+
 export async function completeGoogleRedirectSignIn(): Promise<RedirectSignInOutcome> {
   const wasPending = hasPendingRedirectSignIn();
   try {
-    const result = await getRedirectResult(auth);
+    const result = await withAuthTimeout(
+      getRedirectResult(auth),
+      REDIRECT_RESULT_TIMEOUT_MS,
+      'Phản hồi đăng nhập chuyển hướng quá thời gian chờ. Vui lòng thử lại bằng cửa sổ đăng nhập.',
+    );
+    clearPendingRedirectFlag();
     if (result?.user) {
       try {
-        sessionStorage.removeItem(REDIRECT_PENDING_KEY);
         sessionStorage.removeItem(PREFER_POPUP_KEY);
       } catch {
         // Ignore storage errors
       }
       return { status: 'signed_in', credential: result };
     }
-    if (wasPending) {
+    if (wasPending && !auth.currentUser) {
       try {
-        sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+        sessionStorage.setItem(PREFER_POPUP_KEY, '1');
       } catch {
         // Ignore
       }
-      // Wait briefly for auth state restoration before declaring storage-partition fallback
-      if (!auth.currentUser) {
-        try {
-          sessionStorage.setItem(PREFER_POPUP_KEY, '1');
-        } catch {
-          // Ignore
-        }
-        return { status: 'partitioned_fallback' };
-      }
+      return { status: 'partitioned_fallback' };
     }
     return { status: 'none' };
   } catch (err) {
-    try {
-      sessionStorage.removeItem(REDIRECT_PENDING_KEY);
-    } catch {
-      // Ignore
+    clearPendingRedirectFlag();
+    if (wasPending) {
+      try {
+        sessionStorage.setItem(PREFER_POPUP_KEY, '1');
+      } catch {
+        // Ignore
+      }
+    }
+    // Suppress noisy timeout banner on normal signed-out visits that never started a redirect
+    if (!wasPending && err instanceof Error && err.message.includes('quá thời gian chờ')) {
+      return { status: 'none' };
     }
     return { status: 'error', message: formatAuthError(err).message };
   }
 }
 
-export async function signInWithGoogle(): Promise<UserCredential | null> {
+export async function signInWithGoogle(options?: { forcePopup?: boolean }): Promise<SignInOutcome> {
   if (isInAppWebView()) {
     throw new Error(
-      'Trình duyệt tích hợp (Zalo/Facebook/Messenger) chặn đăng nhập Google. Hãy bấm nút ⋯ ở góc trên và chọn "Mở bằng Chrome / Safari".'
+      'Trình duyệt tích hợp (Zalo/Facebook/Messenger) chặn đăng nhập Google. Hãy bấm nút ⋯ ở góc trên và chọn "Mở bằng Chrome / Safari".',
     );
   }
 
   const embedded = isEmbeddedIframe();
   const mobile = isMobileOrStandaloneBrowser();
+  const forcePopup = Boolean(options?.forcePopup);
   let preferPopupOnMobile = false;
   try {
     preferPopupOnMobile = sessionStorage.getItem(PREFER_POPUP_KEY) === '1';
@@ -256,20 +284,24 @@ export async function signInWithGoogle(): Promise<UserCredential | null> {
     preferPopupOnMobile = false;
   }
 
-  // On top-level Mobile Chrome / Safari / PWA standalone, use full-page redirect first
-  // so mobile browsers never freeze on a blank white __/auth/handler popup tab.
-  if (mobile && !embedded && !preferPopupOnMobile) {
+  // On top-level Mobile Chrome / Safari / PWA standalone, try redirect unless popup was requested or fallback latched
+  if (mobile && !embedded && !preferPopupOnMobile && !forcePopup) {
     try {
       sessionStorage.setItem(REDIRECT_PENDING_KEY, String(Date.now()));
     } catch {
       // Ignore storage errors
     }
     try {
-      await signInWithRedirect(auth, googleProvider);
-      return null;
+      await withAuthTimeout(
+        signInWithRedirect(auth, googleProvider),
+        10 * 1000,
+        'Không thể chuyển hướng tới trang đăng nhập Google. Vui lòng thử lại.',
+      );
+      return { status: 'redirect_started' };
     } catch (err) {
+      clearPendingRedirectFlag();
       try {
-        sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+        sessionStorage.setItem(PREFER_POPUP_KEY, '1');
       } catch {
         // Ignore
       }
@@ -277,21 +309,27 @@ export async function signInWithGoogle(): Promise<UserCredential | null> {
     }
   }
 
-  // Desktop, AI Studio embedded iframe, or explicit mobile popup fallback
+  // Desktop, AI Studio embedded iframe, or explicit/fallback mobile popup
   try {
-    const res = await signInWithPopup(auth, googleProvider);
+    const res = await withAuthTimeout(
+      signInWithPopup(auth, googleProvider),
+      POPUP_SIGNIN_TIMEOUT_MS,
+      'Cửa sổ đăng nhập Google không phản hồi kịp thời. Vui lòng kiểm tra popup bị chặn và thử lại.',
+    );
+    clearPendingRedirectFlag();
     try {
       sessionStorage.removeItem(PREFER_POPUP_KEY);
-      sessionStorage.removeItem(REDIRECT_PENDING_KEY);
     } catch {
       // Ignore
     }
-    return res;
+    return { status: 'signed_in', credential: res };
   } catch (err: unknown) {
+    clearPendingRedirectFlag();
     const code = getFirebaseErrorCode(err);
-    // Automatic fallback to redirect if popup is blocked on a top-level browser
+    // Automatic fallback to redirect if popup is blocked on a top-level browser (only when not already forcing popup)
     if (
       !embedded &&
+      !forcePopup &&
       (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
     ) {
       try {
@@ -299,8 +337,17 @@ export async function signInWithGoogle(): Promise<UserCredential | null> {
       } catch {
         // Ignore
       }
-      await signInWithRedirect(auth, googleProvider);
-      return null;
+      try {
+        await withAuthTimeout(
+          signInWithRedirect(auth, googleProvider),
+          10 * 1000,
+          'Trình duyệt chặn popup và không thể chuyển hướng. Vui lòng cho phép popup cho vista24.asia.',
+        );
+        return { status: 'redirect_started' };
+      } catch (redirErr) {
+        clearPendingRedirectFlag();
+        throw formatAuthError(redirErr);
+      }
     }
     throw formatAuthError(err);
   }
@@ -383,14 +430,18 @@ export async function signOutUser() {
   return signOut(auth);
 }
 
-// Mandatory startup connection check per firebase-integration-rpc guidelines
+// Non-blocking startup connection check (bounded timeout so it never slows down auth)
 async function testConnection() {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await withAuthTimeout(
+      getDocFromServer(doc(db, 'test', 'connection')),
+      5000,
+      'connection_check_timeout',
+    );
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Firestore connection check: client offline.');
     }
   }
 }
-testConnection();
+void testConnection();

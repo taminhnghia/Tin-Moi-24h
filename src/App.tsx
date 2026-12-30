@@ -44,7 +44,13 @@ import {
   Zap,
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
-import { getFirebaseRuntime, hasPendingRedirectSignInFast } from './lib/firebaseLoader';
+import {
+  clearPendingRedirectFlagFast,
+  getFirebaseRuntime,
+  hasPendingRedirectSignInFast,
+  resetFirebaseRuntimeCache,
+  withAuthTimeout,
+} from './lib/firebaseLoader';
 import {
   AdSenseSettings,
   AIRecommendation,
@@ -393,8 +399,11 @@ export default function App() {
   // Auth & User Profile
   const [authReady, setAuthReady] = useState(false);
   const [signingIn, setSigningIn] = useState(() => hasPendingRedirectSignInFast());
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authRetryPreferPopup, setAuthRetryPreferPopup] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const interactiveSignInRef = useRef(false);
 
   // Data: CMS + Live RSS + Offline
   const [cmsArticles, setCmsArticles] = useState<NewsArticle[]>([]);
@@ -761,6 +770,8 @@ export default function App() {
 
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
+        interactiveSignInRef.current = false;
+        clearPendingRedirectFlagFast();
         setSigningIn(false);
       }
     };
@@ -871,21 +882,32 @@ export default function App() {
           completeGoogleRedirectSignIn()
             .then((outcome) => {
               if (!active) return;
+              interactiveSignInRef.current = false;
+              clearPendingRedirectFlagFast();
               setSigningIn(false);
               if (outcome.status === 'signed_in') {
+                setAuthError(null);
+                setAuthRetryPreferPopup(false);
                 showToast(langRef.current === 'vi' ? 'Đăng nhập Google thành công!' : 'Signed in with Google!');
               } else if (outcome.status === 'partitioned_fallback') {
-                showToast(
+                const msg =
                   langRef.current === 'vi'
-                    ? 'Chrome chặn cookie bên thứ ba khi chuyển hướng. Hãy bấm "Đăng nhập" thêm 1 lần để mở cửa sổ trực tiếp.'
-                    : 'Chrome blocked cross-site redirect storage. Tap Sign In once more to continue via direct popup.'
-                );
+                    ? 'Trình duyệt chặn cookie chuyển hướng. Bấm "Thử lại bằng cửa sổ" để đăng nhập trực tiếp.'
+                    : 'Browser blocked redirect cookies. Tap "Retry with popup" to sign in directly.';
+                setAuthError(msg);
+                setAuthRetryPreferPopup(true);
+                showToast(msg);
               } else if (outcome.status === 'error') {
+                setAuthError(outcome.message);
+                setAuthRetryPreferPopup(true);
                 showToast(outcome.message);
               }
             })
             .catch(() => {
-              if (active) setSigningIn(false);
+              if (!active) return;
+              interactiveSignInRef.current = false;
+              clearPendingRedirectFlagFast();
+              setSigningIn(false);
             });
         }
 
@@ -894,18 +916,62 @@ export default function App() {
           if (!fbUser) {
             setUserProfile(null);
             setAuthReady(true);
-            await fetchCmsArticles(null);
+            void fetchCmsArticles(null);
             return;
           }
+
+          // P0 fix: Auth succeeded — immediately unlock UI so Firestore latency NEVER hangs login!
+          interactiveSignInRef.current = false;
+          clearPendingRedirectFlagFast();
+          setSigningIn(false);
+          setAuthError(null);
+          setAuthRetryPreferPopup(false);
 
           const userRef = doc(db, 'users', fbUser.uid);
           const profileCacheKey = `tm24_user_profile_${fbUser.uid}`;
           const isBootstrappedSuperAdmin =
             Boolean(fbUser.emailVerified && fbUser.email) &&
             SUPER_ADMIN_EMAILS.some((e) => e.toLowerCase() === fbUser.email!.toLowerCase());
-          let resolvedProfile: UserProfile | null = null;
+
+          // Safe immediate profile: lowest role ('subscriber') unless verified owner or cached matching uid
+          let immediateRole: UserRole = isBootstrappedSuperAdmin ? 'super_admin' : 'subscriber';
+          let cachedProfile: UserProfile | null = null;
           try {
-            const existingSnap = await getDoc(userRef);
+            const cachedRaw = localStorage.getItem(profileCacheKey);
+            if (cachedRaw) {
+              const parsed = JSON.parse(cachedRaw) as UserProfile;
+              if (parsed && parsed.uid === fbUser.uid) {
+                cachedProfile = parsed;
+                // Preserve cached role transiently only if email is verified (server & rules still enforce RBAC)
+                if (fbUser.emailVerified && parsed.role) {
+                  immediateRole = isBootstrappedSuperAdmin ? 'super_admin' : parsed.role;
+                }
+              }
+            }
+          } catch {
+            // Ignore cache parse issues
+          }
+
+          const immediateProfile: UserProfile = {
+            uid: fbUser.uid,
+            email: fbUser.email || cachedProfile?.email || '',
+            displayName: fbUser.displayName || cachedProfile?.displayName || fbUser.email?.split('@')[0] || 'Độc giả',
+            photoURL: fbUser.photoURL || cachedProfile?.photoURL || '',
+            role: immediateRole,
+            preferredLang: cachedProfile?.preferredLang === 'en' ? 'en' : langRef.current,
+            pushEnabled: Boolean(cachedProfile?.pushEnabled),
+          };
+          setUserProfile(immediateProfile);
+          setAuthReady(true);
+
+          // Reconcile authoritative profile & role from Firestore with a strict 6s timeout
+          let resolvedProfile: UserProfile = immediateProfile;
+          try {
+            const existingSnap = await withAuthTimeout(
+              getDoc(userRef),
+              6000,
+              'firestore_profile_timeout',
+            );
 
             if (existingSnap.exists()) {
               const data = existingSnap.data();
@@ -913,10 +979,14 @@ export default function App() {
 
               if (isBootstrappedSuperAdmin && resolvedRole !== 'super_admin') {
                 try {
-                  await updateDoc(userRef, {
-                    role: 'super_admin',
-                    updatedAt: serverTimestamp(),
-                  });
+                  await withAuthTimeout(
+                    updateDoc(userRef, {
+                      role: 'super_admin',
+                      updatedAt: serverTimestamp(),
+                    }),
+                    5000,
+                    'firestore_upgrade_timeout',
+                  );
                   resolvedRole = 'super_admin';
                 } catch (upgradeErr) {
                   console.warn('Super Admin auto-upgrade retry note:', upgradeErr);
@@ -946,7 +1016,7 @@ export default function App() {
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
               };
-              await setDoc(userRef, newDoc);
+              await withAuthTimeout(setDoc(userRef, newDoc), 6000, 'firestore_create_timeout');
               resolvedProfile = {
                 uid: newDoc.uid,
                 email: newDoc.email,
@@ -958,54 +1028,28 @@ export default function App() {
               };
             }
 
-            if (resolvedProfile) {
-              try {
-                localStorage.setItem(profileCacheKey, JSON.stringify(resolvedProfile));
-              } catch {
-                // Ignore storage quota errors
-              }
+            try {
+              localStorage.setItem(profileCacheKey, JSON.stringify(resolvedProfile));
+            } catch {
+              // Ignore storage quota errors
             }
           } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            const isOfflineErr =
-              msg.includes('client is offline') ||
-              msg.includes('unavailable') ||
-              msg.includes('network');
-            if (isOfflineErr) {
-              try {
-                const cachedRaw = localStorage.getItem(profileCacheKey);
-                if (cachedRaw) {
-                  resolvedProfile = JSON.parse(cachedRaw) as UserProfile;
-                }
-              } catch {
-                // Ignore cache parse issues
-              }
-              if (!resolvedProfile) {
-                resolvedProfile = {
-                  uid: fbUser.uid,
-                  email: fbUser.email || '',
-                  displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Độc giả',
-                  photoURL: fbUser.photoURL || '',
-                  role: isBootstrappedSuperAdmin ? 'super_admin' : 'subscriber',
-                  preferredLang: langRef.current,
-                  pushEnabled: false,
-                };
-              }
-              console.warn('Firestore temporarily offline; using local authenticated profile.');
-            } else {
-              console.warn('User profile sync note:', msg);
-            }
+            console.warn(
+              'User profile sync deferred (keeping verified auth session):',
+              err instanceof Error ? err.message : String(err),
+            );
           }
 
           if (!active) return;
           setUserProfile(resolvedProfile);
-          setAuthReady(true);
-          await fetchCmsArticles(resolvedProfile);
+          void fetchCmsArticles(resolvedProfile);
 
-          if (resolvedProfile && active) {
+          if (active) {
             try {
-              const hSnap = await getDocs(
-                query(collection(db, 'users', fbUser.uid, 'history'), orderBy('readAt', 'desc'), limit(40))
+              const hSnap = await withAuthTimeout(
+                getDocs(query(collection(db, 'users', fbUser.uid, 'history'), orderBy('readAt', 'desc'), limit(40))),
+                6000,
+                'firestore_history_timeout',
               );
               const remoteHistory: ReadingHistoryRecord[] = hSnap.docs.map((d) => {
                 const data = d.data();
@@ -1038,7 +1082,13 @@ export default function App() {
         });
       } catch (err) {
         console.warn('Firebase deferred boot note:', err instanceof Error ? err.message : err);
-        if (active) setAuthReady(true);
+        resetFirebaseRuntimeCache();
+        interactiveSignInRef.current = false;
+        clearPendingRedirectFlagFast();
+        if (active) {
+          setSigningIn(false);
+          setAuthReady(true);
+        }
       }
     };
 
@@ -2007,28 +2057,101 @@ export default function App() {
     [fetchCmsArticles, lang, showToast, userProfile]
   );
 
-  const handleSignIn = async () => {
+  // Failsafe watchdog: signingIn can NEVER remain stuck forever on stale redirect/SW/network stalls
+  useEffect(() => {
+    if (!signingIn) return;
+    const timeoutMs = interactiveSignInRef.current ? 50_000 : 15_000;
+    const timer = window.setTimeout(() => {
+      interactiveSignInRef.current = false;
+      clearPendingRedirectFlagFast();
+      setSigningIn(false);
+      setAuthRetryPreferPopup(true);
+      setAuthError(
+        langRef.current === 'vi'
+          ? 'Quá trình đăng nhập quá thời gian chờ. Bạn vẫn có thể đọc tin bình thường hoặc bấm "Thử lại".'
+          : 'Sign-in timed out. You can continue reading as a guest or tap "Retry".',
+      );
+    }, timeoutMs);
+    return () => window.clearTimeout(timer);
+  }, [signingIn]);
+
+  const handleSignIn = async (options?: { forcePopup?: boolean }) => {
     if (signingIn) return;
+    interactiveSignInRef.current = true;
+    setAuthError(null);
     setSigningIn(true);
+    let redirecting = false;
     try {
       const { lib } = await getFirebaseRuntime();
-      const result = await lib.signInWithGoogle();
+      const outcome = await lib.signInWithGoogle({
+        forcePopup: options?.forcePopup ?? authRetryPreferPopup,
+      });
       setShowAccountMenu(false);
-      if (result?.user) {
-        setSigningIn(false);
-        showToast(lang === 'vi' ? 'Đăng nhập Google thành công!' : 'Signed in with Google!');
+      if (outcome.status === 'redirect_started') {
+        redirecting = true;
+        // Safety release in case mobile browser blocks redirect navigation silently
+        window.setTimeout(() => {
+          if (hasPendingRedirectSignInFast()) {
+            interactiveSignInRef.current = false;
+            clearPendingRedirectFlagFast();
+            setSigningIn(false);
+            setAuthRetryPreferPopup(true);
+            setAuthError(
+              langRef.current === 'vi'
+                ? 'Không chuyển hướng được tới Google. Bấm "Thử lại bằng cửa sổ" để đăng nhập.'
+                : 'Could not redirect to Google. Tap "Retry with popup" to sign in.',
+            );
+          }
+        }, 12_000);
+        return;
       }
+      setAuthError(null);
+      setAuthRetryPreferPopup(false);
+      showToast(lang === 'vi' ? 'Đăng nhập Google thành công!' : 'Signed in with Google!');
     } catch (err) {
-      setSigningIn(false);
-      showToast(err instanceof Error ? err.message : 'Đăng nhập không thành công.');
+      resetFirebaseRuntimeCache();
+      clearPendingRedirectFlagFast();
+      const msg =
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Đăng nhập không thành công. Vui lòng thử lại.'
+            : 'Sign-in failed. Please try again.';
+      setAuthError(msg);
+      setAuthRetryPreferPopup(true);
+      showToast(msg);
+    } finally {
+      if (!redirecting) {
+        interactiveSignInRef.current = false;
+        setSigningIn(false);
+      }
     }
   };
 
   const handleSignOut = async () => {
-    const { lib } = await getFirebaseRuntime();
-    await lib.signOutUser();
+    const prevUid = userProfile?.uid;
     setShowAccountMenu(false);
-    showToast(lang === 'vi' ? 'Đã đăng xuất.' : 'Signed out.');
+    setAuthError(null);
+    setAuthRetryPreferPopup(false);
+    interactiveSignInRef.current = false;
+    clearPendingRedirectFlagFast();
+    setSigningIn(false);
+    try {
+      const { lib } = await getFirebaseRuntime();
+      await withAuthTimeout(lib.signOutUser(), 8000, 'Đăng xuất quá thời gian chờ.');
+      if (prevUid) {
+        try {
+          localStorage.removeItem(`tm24_user_profile_${prevUid}`);
+        } catch {
+          // Ignore storage error
+        }
+      }
+      setUserProfile(null);
+      showToast(lang === 'vi' ? 'Đã đăng xuất.' : 'Signed out.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : lang === 'vi' ? 'Không thể đăng xuất lúc này.' : 'Sign-out failed.';
+      showToast(msg);
+    }
   };
 
   const handlePushToggle = async () => {
@@ -2504,7 +2627,7 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={handleSignIn}
+                onClick={() => void handleSignIn()}
                 disabled={signingIn}
                 className="inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 disabled:opacity-70 transition-opacity whitespace-nowrap shrink-0"
               >
@@ -2526,6 +2649,42 @@ export default function App() {
           </div>
         </div>
       </header>
+      )}
+
+      {/* Non-blocking auth error/retry notice — never prevents guests from reading news */}
+      {authError && !userProfile && (
+        <div
+          role="alert"
+          className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900/70 px-4 py-2 text-xs text-amber-950 dark:text-amber-100"
+        >
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <span className="leading-snug">{authError}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleSignIn({ forcePopup: authRetryPreferPopup })}
+                disabled={signingIn}
+                className="px-2.5 py-1 rounded-md bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 font-semibold hover:opacity-90 disabled:opacity-60"
+              >
+                {lang === 'vi'
+                  ? authRetryPreferPopup
+                    ? 'Thử lại bằng cửa sổ'
+                    : 'Thử lại'
+                  : authRetryPreferPopup
+                    ? 'Retry with popup'
+                    : 'Retry'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthError(null)}
+                aria-label={lang === 'vi' ? 'Đóng thông báo' : 'Dismiss'}
+                className="px-2 py-1 rounded-md border border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+              >
+                {lang === 'vi' ? 'Đóng' : 'Dismiss'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Operational Daily Utilities Strip (Solar/Lunar, Live Weather, Market, Football, Tools, 60s Briefing) */}
@@ -3308,7 +3467,7 @@ export default function App() {
             onToggleLang={toggleLang}
             user={userProfile}
             authReady={authReady}
-            onSignIn={handleSignIn}
+            onSignIn={() => void handleSignIn()}
             globalAdsEnabled={monetizationPublic.globalEnabled}
             onClose={() => {
               setSelectedArticle(null);
@@ -3433,7 +3592,7 @@ export default function App() {
           <AdvertiserPortalView
             lang={lang}
             user={userProfile}
-            onSignIn={handleSignIn}
+            onSignIn={() => void handleSignIn()}
             onBackMediaKit={() => {
               setActiveView('media_kit');
               pushSeoPath('/media-kit');
@@ -3459,7 +3618,7 @@ export default function App() {
           <DeveloperPortalView
             lang={lang}
             user={userProfile}
-            onSignIn={handleSignIn}
+            onSignIn={() => void handleSignIn()}
             onBackHome={() => {
               setActiveView('home');
               pushSeoPath('/');
@@ -3469,7 +3628,7 @@ export default function App() {
           <AdminCMS
             lang={lang}
             user={userProfile}
-            onSignIn={handleSignIn}
+            onSignIn={() => void handleSignIn()}
             cmsArticles={cmsArticles}
             liveRssArticles={liveRssArticles}
             adSenseConfig={adSenseConfig}

@@ -143,6 +143,17 @@ import {
   upsertCoupon,
   validateCouponCode,
 } from '../server/vistaCommercial.js';
+import {
+  REDIRECT_PENDING_KEY,
+  REDIRECT_PENDING_MAX_AGE_MS,
+  clearPendingRedirectFlagFast,
+  getFirebaseRuntime,
+  hasPendingRedirectSignInFast,
+  resetFirebaseRuntimeCache,
+  setRuntimeLoaderForTests,
+  withAuthTimeout,
+  type FirebaseRuntime,
+} from '../src/lib/firebaseLoader.js';
 import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
@@ -1275,3 +1286,77 @@ test('V6.0.0-rc.5 Go-Live Control Center (P0-P3), free-first monthly cost cap, a
   assert.ok(snap.integrationLogs.length >= 1);
 });
 
+test('P0 Auth Hotfix: withAuthTimeout, runtime cache reset on rejection/timeout, and redirect flag expiry', async () => {
+  // 1. withAuthTimeout resolves fast promises and rejects stalled promises cleanly
+  assert.equal(await withAuthTimeout(Promise.resolve('ok'), 200, 'timed out'), 'ok');
+  await assert.rejects(
+    () => withAuthTimeout(new Promise(() => {}), 30, 'auth-timeout-msg'),
+    /auth-timeout-msg/,
+  );
+
+  // 2. getFirebaseRuntime resets cached promise after rejection so retry succeeds
+  const fakeRuntime = { lib: {}, authMod: {}, firestoreMod: {} } as unknown as FirebaseRuntime;
+  let attempts = 0;
+  try {
+    setRuntimeLoaderForTests(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('chunk-load-failed');
+      return fakeRuntime;
+    });
+    await assert.rejects(() => getFirebaseRuntime(200), /chunk-load-failed/);
+    const recovered = await getFirebaseRuntime(200);
+    assert.equal(recovered, fakeRuntime);
+    assert.equal(attempts, 2);
+
+    // 3. getFirebaseRuntime resets cached promise after timeout so subsequent retry succeeds
+    resetFirebaseRuntimeCache();
+    let timeoutAttempts = 0;
+    setRuntimeLoaderForTests(() => {
+      timeoutAttempts += 1;
+      if (timeoutAttempts === 1) return new Promise<FirebaseRuntime>(() => {});
+      return Promise.resolve(fakeRuntime);
+    });
+    await assert.rejects(() => getFirebaseRuntime(30), /quá thời gian chờ/);
+    const recoveredAfterTimeout = await getFirebaseRuntime(200);
+    assert.equal(recoveredAfterTimeout, fakeRuntime);
+    assert.equal(timeoutAttempts, 2);
+  } finally {
+    setRuntimeLoaderForTests(null);
+  }
+
+  // 4. Redirect pending flag detects fresh, auto-clears expired (>60s), and clears malformed flags
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const prevStorage = (globalThis as { sessionStorage?: unknown }).sessionStorage;
+  const backing = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => backing.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      backing.set(k, v);
+    },
+    removeItem: (k: string) => {
+      backing.delete(k);
+    },
+  };
+  (globalThis as { window?: unknown }).window = {};
+  (globalThis as { sessionStorage?: unknown }).sessionStorage = mockStorage;
+  try {
+    const t0 = 1_800_000_000_000;
+    mockStorage.setItem(REDIRECT_PENDING_KEY, String(t0));
+    assert.equal(hasPendingRedirectSignInFast(t0 + 5_000), true);
+    assert.equal(hasPendingRedirectSignInFast(t0 + REDIRECT_PENDING_MAX_AGE_MS), false);
+    assert.equal(mockStorage.getItem(REDIRECT_PENDING_KEY), null);
+
+    mockStorage.setItem(REDIRECT_PENDING_KEY, 'not-a-timestamp');
+    assert.equal(hasPendingRedirectSignInFast(t0), false);
+    assert.equal(mockStorage.getItem(REDIRECT_PENDING_KEY), null);
+
+    mockStorage.setItem(REDIRECT_PENDING_KEY, String(t0));
+    clearPendingRedirectFlagFast();
+    assert.equal(mockStorage.getItem(REDIRECT_PENDING_KEY), null);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = prevWindow;
+    if (prevStorage === undefined) delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+    else (globalThis as { sessionStorage?: unknown }).sessionStorage = prevStorage;
+  }
+});
