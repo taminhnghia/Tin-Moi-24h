@@ -1,30 +1,24 @@
-# VISTA24 Final Feature Matrix — `6.0.0-rc.4`
+# VISTA24 Final Feature Matrix (`6.0.0-rc.5`)
 
-Standard status labels: `IMPLEMENTED AND TESTED` | `IMPLEMENTED BUT UNVERIFIED` | `SIMULATED` | `REQUIRES EXTERNAL CONFIGURATION` | `BLOCKED` | `NOT IMPLEMENTED`
+Status legend:
+- **READY (Verified Locally):** Implemented and verified by automated tests, build, TypeScript, and local probes/E2E.
+- **READY (Awaiting External Credentials):** Code, guards, and adapters complete; safely returns `503`/dry-run/`DISABLED` until owner provides credentials.
+- **BLOCKED (Owner-Run Environment):** Cannot be executed inside this container (requires Git push, JDK 21 CI, or live Vercel Preview URL).
 
-| Module / Capability | Status | Evidence / Notes |
-| :--- | :--- | :--- |
-| Bilingual VI/EN News Aggregator | `IMPLEMENTED AND TESTED` | Live VN RSS feeds, circuit breakers, non-blocking SWR snapshots |
-| Non-Blocking RSS & News Sitemaps | `IMPLEMENTED AND TESTED` | `/rss.xml`, `/sitemap-articles.xml`, `/sitemap-news.xml` (`2ms`–`66ms` measured live) |
-| SEO SSR Metadata & 404 Routing | `IMPLEMENTED AND TESTED` | `/`, `/chuyen-muc/:slug`, `/tin/:slug--:id`, `/bai-viet/:slug`, `/media-kit`, `/original`; HTTP `404` for invalid slugs |
-| Consolidated Master Data (12 categories, 10 stages, 10 channels) | `IMPLEMENTED AND TESTED` | `server/vistaMasterData.ts` & `GET /api/vista/master-data` verified live and in unit/integration tests |
-| 11-Role Newsroom Hierarchy & Server RBAC | `IMPLEMENTED AND TESTED` | `server/vistaAuth.ts` Google public x509 JWT verification + full role ranks |
-| AI Editorial Risk Oversight & Human Approval | `IMPLEMENTED AND TESTED` | `assessEditorialAiRisk()` in `server/vistaContentStudio.ts`; high-risk warnings never claim factual proof |
-| Live AI Generation (Gemini / Groq / OpenRouter) | `REQUIRES EXTERNAL CONFIGURATION` | Server proxy ready; returns honest `NO_PROVIDER` until API keys are set in env |
-| Firestore Rules (static invariants + ESLint) | `IMPLEMENTED AND TESTED` | `npm run test:rules` 25/25 PASS (18 vectors); `eslint firestore.rules` 0 errors/warnings |
-| Firestore Rules (runtime Java emulator) | `IMPLEMENTED BUT UNVERIFIED` | `tests/firestore.emulator.test.ts` wired for JDK 21 CI; container lacks Java JDK |
-| Composite Firestore Indexes (`firestore.indexes.json`) | `IMPLEMENTED BUT UNVERIFIED` | Matches real `articles`, `comments`, `payouts` composite queries; deploy via Firebase CLI/CI |
-| Durable State Store Coordinator (Upstash Redis REST) | `REQUIRES EXTERNAL CONFIGURATION` | Mocked/isolated probe tests pass; live multi-instance persistence requires `UPSTASH_REDIS_REST_*` |
-| Coupons / Promotions & Refund Request Ledger | `IMPLEMENTED AND TESTED` | RBAC-gated endpoints verified; manual review only while billing is disabled |
-| PayOS Payment Adapter (Vietnam VietQR) | `REQUIRES EXTERNAL CONFIGURATION` | `VISTA_ENABLE_BILLING=false`; strict int VND, currency, code `00`, order lookup, fail-closed `503` without Redis |
-| Stripe / VNPay / MoMo Gateways | `BLOCKED` | Intentionally locked OFF until owner sets keys and enables `VISTA_ENABLE_BILLING=true` |
-| Demo / Sandbox Isolation & `noindex` Guard | `IMPLEMENTED AND TESTED` | `X-Robots-Tag: noindex, nofollow` + `<meta name="robots">`; `/api/ops/demo-mode/reset` blocked `403` in prod |
-| Owner Setup Wizard (24 providers) | `IMPLEMENTED AND TESTED` | Live search, 6 status counters, exact env var parity incl. YouTube, TikTok, TIM Tech Hub |
-| Social Distribution (Facebook, YouTube, TikTok, LinkedIn, Threads, Telegram, SOCIVI, TIM Tech Hub) | `REQUIRES EXTERNAL CONFIGURATION` | Returns honest `503 NOT_CONFIGURED` until provider credentials/webhooks are configured |
-| Simulated Demo Fixtures (non-prod opt-in only) | `SIMULATED` | Strictly tagged `synthetic: true` and `[DEMO]`; blocked whenever `NODE_ENV=production` |
-| Google AdSense & CMP | `REQUIRES EXTERNAL CONFIGURATION` | `ca-pub-3643806559525282`, `/ads.txt` HTTP `200`; live revenue API & Slot IDs need owner config |
-| Newsletter / Email Delivery (Resend / SMTP) | `REQUIRES EXTERNAL CONFIGURATION` | Honest `503` until `RESEND_API_KEY` or `SMTP_*` + verified sender domain |
-| Live Market Data Feeds (Gold, FX, Stocks, Commodities) | `NOT IMPLEMENTED` | Honest `null` placeholders in catalog until licensed real-time feeds are contracted |
-| Responsive Consumer UI (Mobile / Tablet / Desktop) | `IMPLEMENTED AND TESTED` | Playwright Chromium E2E 5/5 PASS; tablet `768×1024` footer overflow fixed |
-| Auto-Publish & Background Web Push | `BLOCKED` | `VISTA_ENABLE_AUTO_PUBLISH=false`, `VISTA_PUSH_BACKEND_VERIFIED=false` |
-| GitHub Actions CI Run & Vercel Preview/Prod Deploy | `IMPLEMENTED BUT UNVERIFIED` | Container has no `.git`; owner push required to execute CI & deployment |
+| Area | Feature / Module | Status | Notes |
+| :--- | :--- | :--- | :--- |
+| Core Reader | Bilingual VI/EN newsfeed, search, dark mode, bookmarks, reading history, daily utilities | **READY (Verified Locally)** | Real Open-Meteo, FX, VN-Index, Gold, Crypto feeds with timestamps |
+| Auth & RBAC | Firebase Auth, X509 JWT verifier, 11-role newsroom hierarchy + aliases | **READY (Verified Locally)** | Strict RBAC enforced on API & Firestore rules |
+| Content Studio | Draft/review/approve/publish workflow, AI risk assessment, citations | **READY (Verified Locally)** | Human approval required on sensitive/uncited AI drafts |
+| Master Data | Consolidated registry (`GET /api/vista/master-data`) | **READY (Verified Locally)** | 12 categories, 16 industries, 5 regions, 10 social channels |
+| Go-Live Control Center | Unified P0–P3 dashboard (`GET /api/ops/go-live`, `OwnerSetupWizard`) | **READY (Verified Locally)** | 24 providers, dependencies, safety locks, `$0`/mo budget cap, backup export, audit slice |
+| Cost Controls | Daily/monthly AI request caps & `$0` default USD budget guard | **READY (Verified Locally)** | `autoSwitchToPaid: false`; alerts at `80%` |
+| Bilingual Ops UI | Localized Vietnamese/English across Ops Suite & Go-Live Control Center | **READY (Verified Locally)** | Dynamic `24` provider count labels |
+| Ecosystem Contracts | SOCIVI & TIM Tech Hub (`server/vistaEcosystem.ts`) | **READY (Awaiting External Credentials)** | HMAC-SHA256 timing-safe webhook (`503` unconfigured, `401` bad sig), dry-run outbound mode |
+| Commercial & Billing | Packages, inquiries, coupons, manual refund ledger | **READY (Awaiting External Credentials)** | `VISTA_ENABLE_BILLING=false` by default; PayOS/Stripe/VNPay/MoMo disabled |
+| Advertising | `public/ads.txt` (`ca-pub-3643806559525282`), consent-gated slots | **READY (Awaiting External Credentials)** | Real Ad Unit Slot IDs & CMP verification needed for live ads |
+| Email / Newsletter | Double opt-in, unsubscribe, deletion, Resend/SMTP adapters | **READY (Awaiting External Credentials)** | `NEWSLETTER_SENDER_VERIFIED=false`; returns `503` until DNS verified |
+| Persistence | Client Firestore durable DB + composite `firestore.indexes.json` + Upstash Redis REST adapter | **READY (Awaiting External Credentials)** | Set Upstash env vars for durable serverless rate limits/locks |
+| Security Headers | API & Vercel static headers (`X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `COOP`, `X-Permitted-Cross-Domain-Policies`) | **READY (Verified Locally)** | Added missing static headers to `vercel.json` in RC.5 |
+| Demo Mode Safety | Non-prod `X-Robots-Tag: noindex, nofollow`, admin-only fixtures/reset | **READY (Verified Locally)** | `VISTA_DEMO_MODE=false` by default; reset returns `403` in production |
+| CI Emulator & Live Vercel | JDK 21 Firestore Emulator test (`tests/firestore.emulator.test.ts`), GitHub Actions, live Vercel Preview E2E | **BLOCKED (Owner-Run Environment)** | Cross-user `/users` isolation vector added in RC.5; push to GitHub to run |

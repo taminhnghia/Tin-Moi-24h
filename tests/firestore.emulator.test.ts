@@ -300,3 +300,25 @@ test('adAuditLogs are append-only even for administrators', async () => {
     id: 'log_2', actor: 'admin_1', action: 'test.append', detail: 'ok', timestamp: serverTimestamp(),
   }));
 });
+
+test('cross-user profile isolation and non-admin users collection enumeration blocked', async () => {
+  const reader = testEnv.authenticatedContext('reader_1', {
+    email: 'reader1@example.com',
+    email_verified: true,
+  }).firestore();
+  const victim = testEnv.authenticatedContext('victim_1', {
+    email: 'victim1@example.com',
+    email_verified: true,
+  }).firestore();
+  const admin = testEnv.authenticatedContext('admin_1', {
+    email: 'admin1@example.com',
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(getDoc(doc(victim, 'users', 'victim_1')));
+  await assertFails(getDoc(doc(reader, 'users', 'victim_1')));
+  await assertFails(updateDoc(doc(reader, 'users', 'victim_1'), { role: 'administrator' }));
+  await assertFails(getDocs(collection(reader, 'users')));
+  await assertSucceeds(getDocs(collection(admin, 'users')));
+});
+

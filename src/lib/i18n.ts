@@ -140,8 +140,12 @@ export function t(lang: Lang, key: keyof typeof UI_TEXT.vi): string {
 }
 
 export function formatRelativeTime(isoDate: string, lang: Lang): string {
-  const diffMs = Date.now() - new Date(isoDate).getTime();
-  const mins = Math.max(1, Math.floor(diffMs / 60000));
+  if (!isoDate) return '';
+  const ts = new Date(isoDate).getTime();
+  if (Number.isNaN(ts)) return '';
+  const diffMs = Date.now() - ts;
+  if (diffMs < -60_000) return '';
+  const mins = Math.max(1, Math.floor(Math.max(0, diffMs) / 60000));
   if (mins < 60) {
     return lang === 'vi' ? `${mins} phút trước` : `${mins}m ago`;
   }

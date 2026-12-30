@@ -89,6 +89,8 @@ import {
 } from './vistaAnalytics.js';
 import {
   getPersistenceStatus,
+  loadDurableJson,
+  persistDurableJson,
   probePersistenceHealth,
   runRetentionCleanup,
 } from './vistaPersistence.js';
@@ -215,6 +217,7 @@ import {
   getCostControlSnapshot,
   getExecutiveDashboard,
   getFinanceOverview,
+  getGoLiveControlCenterSnapshot,
   getIntegrationHub,
   getSecurityCenterSnapshot,
   listAiAgents,
@@ -225,6 +228,13 @@ import {
   type AgentId,
   type CrmStage,
 } from './vistaOperations.js';
+import {
+  dispatchEcosystemItem,
+  getEcosystemSnapshot,
+  handleEcosystemInboundWebhook,
+  isEcosystemPlatform,
+  reportEcosystemIncident,
+} from './vistaEcosystem.js';
 
 // Lightweight zero-dependency Brotli / Gzip response compressor for JSON, XML, and text API payloads
 function createResponseCompressionMiddleware(): express.RequestHandler {
@@ -1968,204 +1978,327 @@ function makeSlugId(sourceName: string, title: string, idx: number): string {
   return `rss-${normalized || 'news'}-${idx}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-function inferCategoryHeuristic(title: string, summary: string, fallback: CategoryId): CategoryId {
-  const text = `${title} ${summary}`.toLowerCase();
-  if (/(ai|trí tuệ nhân tạo|bán dẫn|chip|công nghệ|iphone|samsung|phần mềm|startup|không gian mạng|chuyển đổi số)/.test(text)) {
-    return 'cong-nghe';
+function hasWordMatch(text: string, terms: string[]): boolean {
+  for (const term of terms) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'u');
+    if (re.test(text)) return true;
   }
-  if (/(bất động sản|chung cư|nhà ở xã hội|đất nền|đô thị|sổ đỏ|căn hộ)/.test(text)) {
-    return 'bat-dong-san';
-  }
-  if (/(ô tô|xe điện|xe máy|vinfast|toyota|hyundai|cao tốc|giao thông|lái xe)/.test(text)) {
-    return 'xe';
-  }
-  if (/(chứng khoán|vn-index|cổ phiếu|trái phiếu|đầu tư|fdi|tài chính|ngân hàng|lãi suất|xuất khẩu|gdp|doanh nghiệp|tỷ giá|vàng|kinh tế|thương mại|lợi nhuận|doanh thu)/.test(text)) {
-    return 'kinh-doanh';
-  }
-  if (/(bóng đá|v-league|premier league|champions league|sea games|aff|quần vợt|thể thao|hlv|đội tuyển|ghi bàn)/.test(text)) {
+  return false;
+}
+
+/**
+ * Parses Vietnamese & international RSS timestamps strictly without fabricating "now".
+ * Handles:
+ *  - RFC-2822 with explicit offset (`+0700`, `GMT+7`, `ICT`, `UTC`, `GMT`, 2-digit years)
+ *  - Tuoi Tre naive local ICT format (`12/30/2026 10:48:00\u202fAM` without timezone)
+ *  - ISO-8601 strings
+ * Returns `null` for missing, unparseable, or clearly future (>10m ahead) dates.
+ */
+export function parseRssPublishedAt(
+  rawPubDate?: unknown,
+  rawIsoDate?: unknown,
+  options?: { defaultTzOffset?: string; nowMs?: number },
+): string | null {
+  const defaultTz = options?.defaultTzOffset || '+07:00';
+  const nowMs = options?.nowMs ?? Date.now();
+  const maxFutureMs = nowMs + 10 * 60 * 1000;
+
+  const parseCandidate = (raw: unknown): number | null => {
+    if (typeof raw !== 'string') return null;
+    // Normalize non-breaking / narrow no-break spaces (Tuoi Tre emits \u202f before AM/PM)
+    let s = raw.replace(/[\u00a0\u202f\u2007]+/g, ' ').trim();
+    if (!s) return null;
+
+    // Normalize GMT+7 / GMT+07 / ICT to RFC/ISO +07:00
+    s = s
+      .replace(/\bGMT([+-])(\d{1,2})\b/i, (_m, sign, h) => `${sign}${String(h).padStart(2, '0')}00`)
+      .replace(/\bICT\b/i, '+0700');
+
+    // Naive Vietnamese RSS date: MM/DD/YYYY HH:mm(:ss)? (AM|PM)? (no timezone)
+    const slashMatch = s.match(
+      /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i,
+    );
+    if (slashMatch) {
+      const month = Number(slashMatch[1]);
+      const day = Number(slashMatch[2]);
+      const year = Number(slashMatch[3]);
+      let hour = Number(slashMatch[4]);
+      const minute = Number(slashMatch[5]);
+      const second = Number(slashMatch[6] || '0');
+      const ampm = slashMatch[7]?.toUpperCase();
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && hour >= 0 && hour <= 23 && minute < 60 && second < 60) {
+        if (ampm === 'PM' && hour < 12) hour += 12;
+        if (ampm === 'AM' && hour === 12) hour = 0;
+        const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}${defaultTz}`;
+        const ms = Date.parse(iso);
+        return Number.isNaN(ms) ? null : ms;
+      }
+      return null;
+    }
+
+    // RFC-2822 with 2-digit year (e.g. "Wed, 30 Dec 26 11:11:00 +0700" from Thanh Nien)
+    s = s.replace(
+      /\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)/i,
+      (_m, d, mon, yy, time) => `${d} ${mon} 20${yy} ${time}`,
+    );
+
+    const hasExplicitTz = /(?:Z|[+-]\d{2}:?\d{2}|\bUTC\b|\bGMT\b)/i.test(s);
+    const ms = Date.parse(hasExplicitTz ? s : `${s} ${defaultTz}`);
+    if (!Number.isNaN(ms)) return ms;
+    const fallbackMs = Date.parse(s);
+    return Number.isNaN(fallbackMs) ? null : fallbackMs;
+  };
+
+  // Prefer raw pubDate first because rss-parser coerces naive local dates to UTC on UTC servers
+  const ts = parseCandidate(rawPubDate) ?? parseCandidate(rawIsoDate);
+  if (ts === null) return null;
+  if (ts > maxFutureMs || ts < Date.UTC(2000, 0, 1)) return null;
+  return new Date(ts).toISOString();
+}
+
+export function inferCategoryHeuristic(title: string, summary: string, fallback: CategoryId): CategoryId {
+  const rawText = `${title} ${summary}`;
+  const text = rawText.toLowerCase();
+  if (
+    hasWordMatch(text, [
+      'bóng đá', 'v-league', 'vff', 'premier league', 'champions league', 'sea games', 'aff',
+      'quần vợt', 'thể thao', 'hlv', 'đội tuyển', 'ghi bàn', 'cờ vua', 'đại kiện tướng',
+      'kỳ thủ', 'bóng chuyền', 'cầu lông', 'điền kinh', 'bơi lội', 'olympic', 'asiad',
+      'pickleball', 'futsal', 'huy chương', 'giải đấu', 'vận động viên', 'bàn thắng',
+    ])
+  ) {
     return 'the-thao';
   }
-  if (/(công an|khởi tố|bắt giam|tòa án|xét xử|lừa đảo|pháp luật|vi phạm|truy tố)/.test(text)) {
+  if (
+    /(?<![\p{L}\p{N}])AI(?![\p{L}\p{N}])/u.test(rawText) ||
+    hasWordMatch(text, [
+      'trí tuệ nhân tạo', 'bán dẫn', 'chip', 'công nghệ', 'iphone', 'samsung',
+      'phần mềm', 'startup', 'không gian mạng', 'chuyển đổi số', 'vi mạch', 'gpu', 'robot',
+    ])
+  ) {
+    return 'cong-nghe';
+  }
+  if (
+    hasWordMatch(text, [
+      'bất động sản', 'chung cư', 'nhà ở xã hội', 'đất nền', 'đô thị', 'sổ đỏ', 'căn hộ',
+    ])
+  ) {
+    return 'bat-dong-san';
+  }
+  if (
+    hasWordMatch(text, [
+      'ô tô', 'xe điện', 'xe máy', 'vinfast', 'toyota', 'hyundai', 'cao tốc', 'giao thông', 'lái xe',
+    ])
+  ) {
+    return 'xe';
+  }
+  if (
+    hasWordMatch(text, [
+      'chứng khoán', 'vn-index', 'cổ phiếu', 'trái phiếu', 'đầu tư', 'fdi', 'tài chính',
+      'ngân hàng', 'lãi suất', 'xuất khẩu', 'gdp', 'doanh nghiệp', 'tỷ giá', 'giá vàng',
+      'kinh tế', 'thương mại', 'lợi nhuận', 'doanh thu',
+    ])
+  ) {
+    return 'kinh-doanh';
+  }
+  if (
+    hasWordMatch(text, [
+      'công an', 'khởi tố', 'bắt giam', 'tòa án', 'xét xử', 'lừa đảo', 'pháp luật', 'vi phạm', 'truy tố',
+    ])
+  ) {
     return 'phap-luat';
   }
-  if (/(bệnh viện|y tế|sức khỏe|bác sĩ|ung thư|dinh dưỡng|vaccine|phẫu thuật|dịch bệnh|tim mạch|huyết áp|tiểu đường|đột quỵ|giấc ngủ|thuốc|bệnh nhân)/.test(text)) {
+  if (
+    hasWordMatch(text, [
+      'bệnh viện', 'y tế', 'sức khỏe', 'bác sĩ', 'ung thư', 'dinh dưỡng', 'vaccine', 'phẫu thuật',
+      'dịch bệnh', 'tim mạch', 'huyết áp', 'tiểu đường', 'đột quỵ', 'giấc ngủ', 'thuốc', 'bệnh nhân',
+    ])
+  ) {
     return 'suc-khoe';
   }
-  if (/(giáo dục|đại học|tuyển sinh|học sinh|thi tốt nghiệp|sinh viên|trường học)/.test(text)) {
+  if (
+    hasWordMatch(text, [
+      'giáo dục', 'đại học', 'tuyển sinh', 'học sinh', 'thi tốt nghiệp', 'sinh viên', 'trường học',
+    ])
+  ) {
     return 'giao-duc';
   }
-  if (/(điện ảnh|âm nhạc|ca sĩ|diễn viên|showbiz|hoa hậu|phim|concert|giải trí)/.test(text)) {
+  if (
+    hasWordMatch(text, [
+      'điện ảnh', 'âm nhạc', 'ca sĩ', 'diễn viên', 'showbiz', 'hoa hậu', 'phim', 'concert', 'giải trí',
+    ])
+  ) {
     return 'giai-tri';
   }
-  if (/(mỹ|trung quốc|nga|ukraine|châu âu|g7|liên hợp quốc|ngoại giao|nhật bản|hàn quốc|asean|quốc tế|thế giới)/.test(text)) {
+  if (
+    hasWordMatch(text, [
+      'mỹ', 'trung quốc', 'nga', 'ukraine', 'châu âu', 'g7', 'liên hợp quốc', 'ngoại giao',
+      'nhật bản', 'hàn quốc', 'asean', 'quốc tế', 'thế giới',
+    ])
+  ) {
     return 'the-gioi';
   }
-  if (/(ẩm thực|du lịch|di sản|phố cổ|lễ hội|nghệ thuật|sách|đời sống|văn hóa)/.test(text)) {
+  if (
+    hasWordMatch(text, [
+      'ẩm thực', 'du lịch', 'di sản', 'phố cổ', 'lễ hội', 'nghệ thuật', 'sách', 'đời sống', 'văn hóa',
+    ])
+  ) {
     return 'du-lich';
   }
   return fallback;
 }
 
-function getStarterFallbackArticles(): AggregatedArticle[] {
-  const now = Date.now();
-  return [
-    {
-      id: 'editorial-hcmc-financial-hub',
-      titleVi: 'TP.HCM đẩy nhanh hạ tầng Trung tâm Tài chính Quốc tế tại Thủ Thiêm trong năm 2026',
-      titleEn: 'Ho Chi Minh City Accelerates Thu Thiem International Financial Center Infrastructure in 2026',
-      summaryVi: 'Các tuyến kết nối giao thông chiến lược, hạ tầng số và khung chính sách thử nghiệm Fintech đang được hoàn thiện nhằm thu hút dòng vốn đầu tư toàn cầu vào khu đô thị mới Thủ Thiêm.',
-      summaryEn: 'Strategic transport corridors, digital infrastructure, and a Fintech regulatory sandbox are being finalized to attract global capital flows into the Thu Thiem urban zone.',
-      contentVi: 'TP.HCM đang triển khai đồng bộ nhiều hạng mục trọng điểm cho đề án Trung tâm Tài chính Quốc tế tại khu đô thị mới Thủ Thiêm.\n\nTheo Sở Kế hoạch và Đầu tư, cơ chế đặc thù cho thị trường vốn, sàn giao dịch tài sản số thử nghiệm và hạ tầng kết nối metro đang được ưu tiên giải ngân trong giai đoạn 2026–2028. Các chuyên gia kinh tế nhận định vị trí chiến lược kết nối trực tiếp với sân bay quốc tế Long Thành sẽ giúp TP.HCM trở thành cực tăng trưởng tài chính mới của khu vực Đông Nam Á.\n\nNhiều tập đoàn tài chính từ Singapore, Nhật Bản và châu Âu đã bày tỏ sự quan tâm đối với các gói đầu tư hạ tầng xanh và trung tâm dữ liệu tài chính quy mô lớn tại khu vực này.',
-      contentEn: 'Ho Chi Minh City is rolling out synchronized flagship initiatives for the International Financial Center blueprint in the Thu Thiem New Urban Area.\n\nAccording to municipal planners, specialized frameworks for capital markets, fintech sandboxes, and metro transit links are prioritized for 2026–2028 disbursement. Economists highlight that direct connectivity to Long Thanh International Airport positions the city as a rising financial anchor in Southeast Asia.\n\nMajor financial institutions from Singapore, Japan, and Europe have signaled strong interest in green infrastructure and hyperscale financial data hubs across the district.',
-      category: 'kinh-doanh',
-      sourceName: 'VnExpress',
-      sourceUrl: 'https://vnexpress.net/kinh-doanh',
-      imageUrl: '/src/assets/images/hero_hcmc_skyline_1797437850604.jpg',
-      tags: ['TP.HCM', 'Thủ Thiêm', 'Tài chính', 'Fintech'],
-      isBreaking: true,
-      isFeatured: true,
-      aiClassified: true,
-      publishedAt: new Date(now - 12 * 60 * 1000).toISOString(),
-      viewsCount: 1840,
-    },
-    {
-      id: 'editorial-vietnam-semiconductor-ai',
-      titleVi: 'Việt Nam mở rộng phòng thí nghiệm thiết kế vi mạch bán dẫn và cụm máy tính AI quốc gia',
-      titleEn: 'Vietnam Expands Semiconductor Design Labs and National AI Compute Cluster',
-      summaryVi: 'Chương trình đào tạo 50.000 kỹ sư bán dẫn kết hợp trung tâm kiểm thử đóng gói tiên tiến tại Hà Nội và Đà Nẵng bước vào giai đoạn vận hành quy mô lớn.',
-      summaryEn: 'The 50,000-semiconductor-engineer initiative paired with advanced IC testing facilities in Hanoi and Da Nang enters full-scale operation.',
-      contentVi: 'Hệ sinh thái công nghiệp bán dẫn Việt Nam ghi nhận bước tiến mới khi loạt phòng thí nghiệm thiết kế vi mạch dùng chung chính thức đi vào hoạt động tại Khu công nghệ cao Hòa Lạc và Đà Nẵng.\n\nBên cạnh nguồn nhân lực trẻ am hiểu thiết kế mạch tích hợp, các doanh nghiệp công nghệ trong nước đang phối hợp cùng đối tác toàn cầu đầu tư hạ tầng GPU phục vụ huấn luyện mô hình AI tiếng Việt chuyên sâu cho y tế, giao thông và tài chính.',
-      contentEn: 'Vietnam’s semiconductor ecosystem reached a new milestone as shared IC design laboratories opened across Hoa Lac Hi-Tech Park and Da Nang.\n\nAlongside growing engineering talent in integrated circuit verification, domestic technology leaders are partnering with global chipmakers to deploy dedicated GPU clusters for Vietnamese-language AI applications in healthcare, mobility, and banking.',
-      category: 'cong-nghe',
-      sourceName: 'Tuổi Trẻ',
-      sourceUrl: 'https://tuoitre.vn/cong-nghe.htm',
-      imageUrl: '/src/assets/images/news_tech_semiconductor_1797437853606.jpg',
-      tags: ['Bán dẫn', 'Trí tuệ nhân tạo', 'Công nghệ cao'],
-      isBreaking: true,
-      isFeatured: true,
-      aiClassified: true,
-      publishedAt: new Date(now - 34 * 60 * 1000).toISOString(),
-      viewsCount: 1420,
-    },
-    {
-      id: 'editorial-haiphong-port-exports',
-      titleVi: 'Kim ngạch xuất nhập khẩu qua cảng nước sâu Hải Phòng lập kỷ lục mới nhờ tự động hóa logistics',
-      titleEn: 'Hai Phong Deep-Water Port Sets New Trade Record Through Automated Logistics',
-      summaryVi: 'Hệ thống cảng điện tử e-Port và ứng dụng AI điều phối container giúp rút ngắn 35% thời gian thông quan cho tàu trọng tải lớn đi thẳng tuyến xuyên Thái Bình Dương.',
-      summaryEn: 'Digital e-Port clearance and AI container orchestration cut customs turnaround times by 35% for direct trans-Pacific vessels.',
-      contentVi: 'Sản lượng hàng hóa thông qua hệ thống cảng biển Hải Phòng tăng trưởng ấn tượng trong quý gần nhất nhờ đưa vào khai thác các bến container nước sâu mới.\n\nViệc đồng bộ hóa thủ tục hải quan số và tự động hóa cần cẩu giàn giúp giảm chi phí logistics cho doanh nghiệp xuất khẩu dệt may, điện tử và nông sản công nghệ cao của toàn vùng kinh tế trọng điểm Bắc Bộ.',
-      contentEn: 'Cargo throughput across Hai Phong’s deep-water port complex surged to a new high following the commissioning of next-generation container berths.\n\nSynchronized digital customs procedures and automated gantry scheduling significantly lowered logistics costs for electronics, textile, and agri-tech exporters across Northern Vietnam.',
-      category: 'kinh-doanh',
-      sourceName: 'Dân Trí',
-      sourceUrl: 'https://dantri.com.vn/kinh-doanh.htm',
-      imageUrl: '/src/assets/images/news_economy_port_1797437850638.jpg',
-      tags: ['Xuất khẩu', 'Hải Phòng', 'Logistics'],
-      isBreaking: false,
-      isFeatured: true,
-      aiClassified: true,
-      publishedAt: new Date(now - 68 * 60 * 1000).toISOString(),
-      viewsCount: 980,
-    },
-    {
-      id: 'editorial-hanoi-heritage-autumn',
-      titleVi: 'Phố cổ Hà Nội ra mắt bản đồ di sản số và tuyến đi bộ nghệ thuật cuối tuần',
-      titleEn: 'Hanoi Old Quarter Launches Digital Heritage Map and Weekend Art Walking Route',
-      summaryVi: 'Hơn 120 công trình kiến trúc di sản và không gian sáng tạo tại quận Hoàn Kiếm được số hóa song ngữ Việt - Anh, thu hút đông đảo du khách quốc tế.',
-      summaryEn: 'Over 120 heritage buildings and creative ateliers in Hoan Kiem District have been digitized bilingually, drawing strong international visitor engagement.',
-      contentVi: 'Không gian văn hóa phố cổ Hà Nội trở nên sống động hơn với tuyến trải nghiệm kết hợp bảo tồn kiến trúc truyền thống và triển lãm nghệ thuật đương đại.\n\nDu khách chỉ cần quét mã tại các điểm dừng để nghe thuyết minh song ngữ Việt - Anh về lịch sử 36 phố phường, ẩm thực bản địa và các làng nghề thủ công lâu đời.',
-      contentEn: 'Hanoi’s Old Quarter is welcoming visitors with a newly curated cultural trail connecting preserved historic architecture with contemporary craft studios.\n\nWalkers can access bilingual audio guides detailing the century-old guild streets, heritage culinary spots, and traditional artisan workshops.',
-      category: 'du-lich',
-      sourceName: 'Thanh Niên',
-      sourceUrl: 'https://thanhnien.vn/du-lich.htm',
-      imageUrl: '/src/assets/images/news_culture_hanoi_1797437852541.jpg',
-      tags: ['Hà Nội', 'Di sản', 'Du lịch'],
-      isBreaking: false,
-      isFeatured: false,
-      aiClassified: true,
-      publishedAt: new Date(now - 115 * 60 * 1000).toISOString(),
-      viewsCount: 845,
-    },
-    {
-      id: 'editorial-vietnam-football-campaign',
-      titleVi: 'Đội tuyển Việt Nam tăng tốc chuẩn bị cho loạt trận quyết định vòng loại khu vực',
-      titleEn: 'Vietnam National Football Team Accelerates Preparation for Crucial Regional Qualifiers',
-      summaryVi: 'Ban huấn luyện thử nghiệm sơ đồ pressing tầm cao kết hợp dàn cầu thủ trẻ U23 giàu tốc độ trước thềm trận cầu tâm điểm trên sân nhà.',
-      summaryEn: 'The coaching staff is testing a high-pressing tactical system blending senior anchors with rapid U23 prospects ahead of the home clash.',
-      contentVi: 'Không khí tập luyện của đội tuyển Việt Nam đang diễn ra khẩn trương với giáo án thể lực và chuyển đổi trạng thái nhanh.\n\nSự trở lại của các trụ cột tuyến giữa cùng phong độ ấn tượng từ nhiều gương mặt trẻ tại V-League mang lại kỳ vọng lớn cho người hâm mộ trước loạt trận quốc tế quan trọng sắp tới.',
-      contentEn: 'Training intensity has ramped up for the Vietnam national squad with focused drills on high transitions and compact midfield pressing.\n\nThe return of key midfield anchors alongside breakout V-League young talents has raised supporter optimism ahead of the upcoming international fixtures.',
-      category: 'the-thao',
-      sourceName: 'VietnamNet',
-      sourceUrl: 'https://vietnamnet.vn/the-thao',
-      imageUrl: '/src/assets/images/news_sports_stadium_1797437854547.jpg',
-      tags: ['Bóng đá Việt Nam', 'V-League', 'Thể thao'],
-      isBreaking: false,
-      isFeatured: false,
-      aiClassified: true,
-      publishedAt: new Date(now - 160 * 60 * 1000).toISOString(),
-      viewsCount: 1210,
-    },
-  ];
+const DURABLE_RSS_NAMESPACE = 'rss:last-good:v1';
+const DURABLE_RSS_TTL_SEC = 24 * 60 * 60;
+
+interface DurableRssSnapshot {
+  capturedAt: string;
+  version: number;
+  origin: 'live_rss';
+  articles: AggregatedArticle[];
+  sources: { name: string; count: number; ok: boolean }[];
 }
 
+// Strictly holds VERIFIED real upstream RSS articles (never synthetic fallback items)
 let cachedArticles: AggregatedArticle[] = [];
 let lastFetchedAt = 0;
+let lastGoodSnapshotAt: string | null = null;
 let lastSourceStats: { name: string; count: number; ok: boolean }[] = [];
 let feedSnapshotVersion = 0;
+let durableHydrationAttempted = false;
+let durableHydrationPromise: Promise<boolean> | null = null;
 let inFlightFeedPromise: Promise<{
   articles: AggregatedArticle[];
-  fetchedAt: string;
+  fetchedAt: string | null;
+  lastGoodSnapshotAt: string | null;
   liveCount: number;
+  stale: boolean;
+  cacheState: 'live' | 'stale-durable' | 'empty-degraded';
   sources: { name: string; count: number; ok: boolean }[];
 }> | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const precomputedXmlCache = new Map<string, { version: number; xml: string; builtAt: number }>();
 
+function isVerifiedRssArticle(a: AggregatedArticle): boolean {
+  return Boolean(a && typeof a.id === 'string' && a.id.startsWith('rss-') && /^https?:\/\//i.test(a.sourceUrl || ''));
+}
+
+export async function hydrateLastGoodRssFromDurableStore(force = false): Promise<boolean> {
+  if (cachedArticles.length >= 4 && !force) return true;
+  if (durableHydrationAttempted && !force) return cachedArticles.length >= 4;
+  if (durableHydrationPromise && !force) return durableHydrationPromise;
+
+  durableHydrationPromise = (async () => {
+    durableHydrationAttempted = true;
+    const snap = await loadDurableJson<DurableRssSnapshot>(DURABLE_RSS_NAMESPACE);
+    if (!snap || snap.origin !== 'live_rss' || !Array.isArray(snap.articles)) {
+      return false;
+    }
+    const verified = snap.articles.filter(isVerifiedRssArticle);
+    if (verified.length < 4) return false;
+    const capturedMs = Date.parse(snap.capturedAt || '');
+    if (Number.isNaN(capturedMs)) return false;
+
+    cachedArticles = verified;
+    lastFetchedAt = capturedMs;
+    lastGoodSnapshotAt = new Date(capturedMs).toISOString();
+    lastSourceStats = Array.isArray(snap.sources) ? snap.sources : [];
+    feedSnapshotVersion = Math.max(feedSnapshotVersion + 1, Number(snap.version) || 1);
+    vistaMemoryCache.set('rss:last_good', verified, 6 * 60 * 60 * 1000);
+    precomputedXmlCache.clear();
+    return true;
+  })().finally(() => {
+    durableHydrationPromise = null;
+  });
+
+  return durableHydrationPromise;
+}
+
+export function getRssSnapshotStatus(): {
+  count: number;
+  lastGoodSnapshotAt: string | null;
+  isFresh: boolean;
+  cacheState: 'hit' | 'stale-while-revalidate' | 'empty-degraded';
+} {
+  const realCount = cachedArticles.filter(isVerifiedRssArticle).length;
+  const isFresh = realCount >= 4 && lastFetchedAt > 0 && Date.now() - lastFetchedAt < CACHE_TTL_MS;
+  return {
+    count: realCount,
+    lastGoodSnapshotAt,
+    isFresh,
+    cacheState: realCount >= 4 ? (isFresh ? 'hit' : 'stale-while-revalidate') : 'empty-degraded',
+  };
+}
+
+export function resetRssCacheForTests(): void {
+  cachedArticles = [];
+  lastFetchedAt = 0;
+  lastGoodSnapshotAt = null;
+  lastSourceStats = [];
+  feedSnapshotVersion = 0;
+  durableHydrationAttempted = false;
+  durableHydrationPromise = null;
+  inFlightFeedPromise = null;
+  precomputedXmlCache.clear();
+}
+
 /**
  * Non-blocking feed accessor for public SEO endpoints (rss.xml, sitemaps, SSR meta).
- * Immediately serves last-known-good cached articles (or starter fallback when cold)
- * and kicks off an asynchronous background SWR refresh when stale — never stalling
- * crawlers or end users on upstream RSS latency.
+ * Strictly serves ONLY verified real RSS articles (last-known-good cache) and never
+ * leaks synthetic fallback articles with fabricated timestamps into public feeds.
  */
 export function getCachedFeedsNonBlocking(): {
   articles: AggregatedArticle[];
-  fetchedAt: string;
-  cacheState: 'hit' | 'stale-while-revalidate' | 'cold-fallback';
+  fetchedAt: string | null;
+  lastGoodSnapshotAt: string | null;
+  cacheState: 'hit' | 'stale-while-revalidate' | 'empty-degraded';
   version: number;
 } {
   const now = Date.now();
   const isStale = lastFetchedAt === 0 || now - lastFetchedAt > CACHE_TTL_MS;
-  const memFallback =
+  const memCandidates =
     cachedArticles.length >= 4
       ? cachedArticles
       : vistaMemoryCache.get<AggregatedArticle[]>('rss:last_good')?.value || [];
+  const verified = memCandidates.filter(isVerifiedRssArticle);
 
   if (isStale && !inFlightFeedPromise && process.env.VISTA_DISABLE_BG_RSS_REFRESH !== 'true') {
-    void fetchLiveVietnameseFeeds().catch(() => {
-      // Keep last-known-good cache on transient upstream failure
+    void hydrateLastGoodRssFromDurableStore().finally(() => {
+      if (!inFlightFeedPromise) {
+        void fetchLiveVietnameseFeeds().catch(() => {
+          // Preserve verified snapshot on transient upstream failure
+        });
+      }
     });
   }
 
-  if (memFallback.length >= 4) {
+  if (verified.length >= 4) {
     return {
-      articles: memFallback,
-      fetchedAt: new Date(lastFetchedAt || now).toISOString(),
+      articles: verified,
+      fetchedAt: lastFetchedAt > 0 ? new Date(lastFetchedAt).toISOString() : lastGoodSnapshotAt,
+      lastGoodSnapshotAt,
       cacheState: isStale ? 'stale-while-revalidate' : 'hit',
       version: feedSnapshotVersion,
     };
   }
 
   return {
-    articles: getStarterFallbackArticles(),
-    fetchedAt: new Date(now).toISOString(),
-    cacheState: 'cold-fallback',
+    articles: [],
+    fetchedAt: null,
+    lastGoodSnapshotAt: null,
+    cacheState: 'empty-degraded',
     version: feedSnapshotVersion,
   };
 }
 
 export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]): Promise<{
   articles: AggregatedArticle[];
-  fetchedAt: string;
+  fetchedAt: string | null;
+  lastGoodSnapshotAt: string | null;
   liveCount: number;
+  stale: boolean;
+  cacheState: 'live' | 'stale-durable' | 'empty-degraded';
   sources: { name: string; count: number; ok: boolean }[];
 }> {
   const isDefaultFetch = !customFeeds || customFeeds.length === 0;
@@ -2202,8 +2335,7 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
           const imageUrl = extractImageFromItem(item as unknown as Record<string, unknown>, category);
           const rawLink = isSafeHttpUrl(String(item.link || '')) ? String(item.link) : `https://${feedCfg.domain}`;
           const link = canonicalizeArticleUrl(rawLink) || rawLink;
-          const pubDate = item.isoDate || item.pubDate ? new Date(String(item.isoDate || item.pubDate)) : new Date();
-          const validIso = Number.isNaN(pubDate.getTime()) ? new Date().toISOString() : pubDate.toISOString();
+          const validIso = parseRssPublishedAt(item.pubDate, item.isoDate) || '';
 
           return {
             id: makeSlugId(feedCfg.name, rawTitle, idx),
@@ -2222,7 +2354,7 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
             isFeatured: idx === 0,
             aiClassified: false,
             publishedAt: validIso,
-            viewsCount: 120 + ((idx * 73 + rawTitle.length * 17) % 850),
+            viewsCount: 0,
           };
         });
         rssCircuitBreakers.recordSuccess(breakerKey);
@@ -2275,7 +2407,12 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
     sourceStatsMap.set(feedCfg.name, prev);
   });
 
-  collected.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+  const sortByPublishedDesc = (a: AggregatedArticle, b: AggregatedArticle) => {
+    const ta = a.publishedAt ? Date.parse(a.publishedAt) : 0;
+    const tb = b.publishedAt ? Date.parse(b.publishedAt) : 0;
+    return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
+  };
+  collected.sort(sortByPublishedDesc);
 
   // Category-balanced editorial assembly: guarantee every one of the 12 categories has fresh,
   // photo-rich coverage (up to 14 guaranteed per category), then fill up to 216 total by recency!
@@ -2306,31 +2443,74 @@ export async function fetchLiveVietnameseFeeds(customFeeds?: DefaultFeedConfig[]
     }
   }
 
-  balanced.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+  balanced.sort(sortByPublishedDesc);
 
   const liveCount = collected.length;
-  // Last-known-good snapshot recovery: never clobber warm real articles with fallbacks on transient failure
-  const previousGood = cachedArticles.length >= 4 ? cachedArticles : vistaMemoryCache.get<AggregatedArticle[]>('rss:last_good')?.value || [];
-  const finalArticles =
-    liveCount >= 4
-      ? balanced
-      : previousGood.length >= 4
-        ? previousGood
-        : [...collected, ...getStarterFallbackArticles()];
-
-  cachedArticles = finalArticles;
-  if (liveCount >= 4) {
-    lastFetchedAt = Date.now();
-    feedSnapshotVersion += 1;
-    precomputedXmlCache.clear();
-    vistaMemoryCache.set('rss:last_good', finalArticles, 6 * 60 * 60 * 1000);
-  }
   lastSourceStats = Array.from(sourceStatsMap.values());
 
+  if (liveCount >= 4) {
+    const capturedIso = new Date().toISOString();
+    cachedArticles = balanced;
+    lastFetchedAt = Date.parse(capturedIso);
+    lastGoodSnapshotAt = capturedIso;
+    feedSnapshotVersion += 1;
+    precomputedXmlCache.clear();
+    vistaMemoryCache.set('rss:last_good', balanced, 6 * 60 * 60 * 1000);
+
+    // Persist compact verified snapshot across serverless cold starts (Upstash Redis REST)
+    if (isDefaultFetch) {
+      const compactSnapshot: DurableRssSnapshot = {
+        capturedAt: capturedIso,
+        version: feedSnapshotVersion,
+        origin: 'live_rss',
+        articles: balanced.slice(0, 120),
+        sources: lastSourceStats,
+      };
+      void persistDurableJson(DURABLE_RSS_NAMESPACE, compactSnapshot, DURABLE_RSS_TTL_SEC).catch(() => false);
+    }
+
+    return {
+      articles: balanced,
+      fetchedAt: capturedIso,
+      lastGoodSnapshotAt: capturedIso,
+      liveCount,
+      stale: false,
+      cacheState: 'live' as const,
+      sources: lastSourceStats,
+    };
+  }
+
+  // Upstream failed or returned too few items: recover ONLY verified durable/memory snapshot
+  if (cachedArticles.length < 4) {
+    await hydrateLastGoodRssFromDurableStore();
+  }
+  const previousGood = (
+    cachedArticles.length >= 4
+      ? cachedArticles
+      : vistaMemoryCache.get<AggregatedArticle[]>('rss:last_good')?.value || []
+  ).filter(isVerifiedRssArticle);
+
+  if (previousGood.length >= 4) {
+    return {
+      articles: previousGood,
+      fetchedAt: lastGoodSnapshotAt,
+      lastGoodSnapshotAt,
+      liveCount,
+      stale: true,
+      cacheState: 'stale-durable' as const,
+      sources: lastSourceStats,
+    };
+  }
+
+  // Honest empty degraded state — never inject synthetic starter articles into public RSS cache
+  cachedArticles = [];
   return {
-    articles: finalArticles,
-    fetchedAt: new Date(lastFetchedAt || Date.now()).toISOString(),
+    articles: collected,
+    fetchedAt: null,
+    lastGoodSnapshotAt: null,
     liveCount,
+    stale: true,
+    cacheState: 'empty-degraded' as const,
     sources: lastSourceStats,
   };
   };
@@ -2523,7 +2703,14 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
   app.set('trust proxy', 1);
   app.use(createCorsMiddleware());
   app.use(createResponseCompressionMiddleware());
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    }),
+  );
 
   const router = express.Router();
   router.use(optionalAuth);
@@ -3206,12 +3393,12 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
                 fxCache = {
                   usdVnd: Math.round(usdVnd),
                   eurVnd: Math.round(usdVnd / usdEur),
-                  jpyVnd: r.JPY ? Number((usdVnd / r.JPY).toFixed(1)) : 168,
-                  cnyVnd: r.CNY ? Math.round(usdVnd / r.CNY) : 3520,
-                  gbpVnd: r.GBP ? Math.round(usdVnd / r.GBP) : 32400,
-                  krwVnd: r.KRW ? Number((usdVnd / r.KRW).toFixed(2)) : 18.2,
-                  audVnd: r.AUD ? Math.round(usdVnd / r.AUD) : 16400,
-                  sgdVnd: r.SGD ? Math.round(usdVnd / r.SGD) : 19100,
+                  jpyVnd: r.JPY ? Number((usdVnd / r.JPY).toFixed(1)) : 0,
+                  cnyVnd: r.CNY ? Math.round(usdVnd / r.CNY) : 0,
+                  gbpVnd: r.GBP ? Math.round(usdVnd / r.GBP) : 0,
+                  krwVnd: r.KRW ? Number((usdVnd / r.KRW).toFixed(2)) : 0,
+                  audVnd: r.AUD ? Math.round(usdVnd / r.AUD) : 0,
+                  sgdVnd: r.SGD ? Math.round(usdVnd / r.SGD) : 0,
                   updatedAt: json.time_last_update_utc || new Date().toISOString(),
                   ts: Date.now(),
                 };
@@ -3556,20 +3743,26 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       } else {
         res.setHeader('Cache-Control', 'no-store');
       }
-      const hasCache = cachedArticles.length > 0;
-      const isFresh = hasCache && Date.now() - lastFetchedAt < CACHE_TTL_MS;
+      if (!force && cachedArticles.length < 4) {
+        await hydrateLastGoodRssFromDurableStore();
+      }
+      const hasCache = cachedArticles.length >= 4;
+      const isFresh = hasCache && lastFetchedAt > 0 && Date.now() - lastFetchedAt < CACHE_TTL_MS;
       if (!force && hasCache) {
-        // Stale-while-revalidate: serve immediately (<5ms) and refresh silently in background if stale
+        // Stale-while-revalidate: serve immediately and refresh silently in background if stale
         if (!isFresh) {
           void fetchLiveVietnameseFeeds().catch(() => {
-            // Keep serving warm cache on transient background fetch issue
+            // Keep serving verified snapshot on transient background fetch issue
           });
         }
         return res.json({
           articles: cachedArticles,
-          fetchedAt: new Date(lastFetchedAt).toISOString(),
+          fetchedAt: lastGoodSnapshotAt || (lastFetchedAt > 0 ? new Date(lastFetchedAt).toISOString() : null),
+          lastGoodSnapshotAt,
           cached: true,
+          stale: !isFresh,
           staleRevalidating: !isFresh,
+          cacheState: isFresh ? 'live-cache' : 'stale-durable',
           sources: lastSourceStats,
         });
       }
@@ -5083,26 +5276,22 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
 
       const articleEntries = items
         .map((a) => {
-          const pubDate = a.publishedAt || nowIso;
+          const parsedMs = a.publishedAt ? Date.parse(a.publishedAt) : NaN;
+          const pubDate = !Number.isNaN(parsedMs) ? new Date(parsedMs).toISOString() : '';
           const slug = toServerSeoSlug(a.titleVi);
           const loc = `${origin}/tin/${slug}--${encodeURIComponent(a.id)}`;
           const imgTag =
             a.imageUrl && /^https?:\/\//i.test(a.imageUrl)
               ? `\n    <image:image><image:loc>${escapeXml(a.imageUrl)}</image:loc><image:title>${escapeXml(a.titleVi.slice(0, 140))}</image:title></image:image>`
               : '';
+          const lastmodTag = pubDate ? `\n    <lastmod>${escapeXml(pubDate)}</lastmod>` : '';
+          const newsTag = pubDate
+            ? `\n    <news:news>\n      <news:publication>\n        <news:name>VISTA24</news:name>\n        <news:language>vi</news:language>\n      </news:publication>\n      <news:publication_date>${escapeXml(pubDate)}</news:publication_date>\n      <news:title>${escapeXml(a.titleVi.slice(0, 180))}</news:title>\n    </news:news>`
+            : '';
           return `  <url>
-    <loc>${escapeXml(loc)}</loc>
-    <lastmod>${escapeXml(pubDate)}</lastmod>
+    <loc>${escapeXml(loc)}</loc>${lastmodTag}
     <changefreq>daily</changefreq>
-    <priority>0.75</priority>
-    <news:news>
-      <news:publication>
-        <news:name>VISTA24</news:name>
-        <news:language>vi</news:language>
-      </news:publication>
-      <news:publication_date>${escapeXml(pubDate)}</news:publication_date>
-      <news:title>${escapeXml(a.titleVi.slice(0, 180))}</news:title>
-    </news:news>${imgTag}
+    <priority>0.75</priority>${newsTag}${imgTag}
   </url>`;
         })
         .join('\n');
@@ -5146,12 +5335,14 @@ ${articleEntries}
         .map((a) => {
           const slug = toServerSeoSlug(a.titleVi);
           const link = `${origin}/tin/${slug}--${encodeURIComponent(a.id)}`;
-          const pubRfc = new Date(a.publishedAt || Date.now()).toUTCString();
+          const parsedMs = a.publishedAt ? Date.parse(a.publishedAt) : NaN;
+          const pubDateLine = !Number.isNaN(parsedMs)
+            ? `\n      <pubDate>${escapeXml(new Date(parsedMs).toUTCString())}</pubDate>`
+            : '';
           return `    <item>
       <title>${escapeXml(a.titleVi)}</title>
       <link>${escapeXml(link)}</link>
-      <guid isPermaLink="true">${escapeXml(link)}</guid>
-      <pubDate>${escapeXml(pubRfc)}</pubDate>
+      <guid isPermaLink="true">${escapeXml(link)}</guid>${pubDateLine}
       <category>${escapeXml(a.category)}</category>
       <source url="${escapeXml(a.sourceUrl || origin)}">${escapeXml(a.sourceName)}</source>
       <description>${escapeXml(a.summaryVi || a.titleVi)}</description>
@@ -5749,7 +5940,7 @@ Trả về JSON thuần theo mẫu:
 
           const link = isSafeHttpUrl(String(item.link || '')) ? String(item.link) : `https://${src.domain}`;
           const imageUrl = extractImageFromItem(item as unknown as Record<string, unknown>, 'du-lich');
-          const pub = item.isoDate || item.pubDate ? new Date(String(item.isoDate || item.pubDate)) : new Date();
+          const validPub = parseRssPublishedAt(item.pubDate, item.isoDate) || '';
           const row: LifestyleFeedItem = {
             id: makeSlugId(src.name, title, idx),
             section: src.section,
@@ -5758,7 +5949,7 @@ Trả về JSON thuần theo mẫu:
             sourceName: src.name,
             sourceUrl: link,
             imageUrl: /^https?:\/\//i.test(imageUrl) ? imageUrl : '',
-            publishedAt: Number.isNaN(pub.getTime()) ? new Date().toISOString() : pub.toISOString(),
+            publishedAt: validPub,
           };
           if (src.section === 'guides') {
             if (GUIDE_INCLUDE_RE.test(combined)) guides.push(row);
@@ -5972,10 +6163,19 @@ Trả về JSON thuần theo mẫu:
     return res.json(getAnalyticsSummary(req.query.range));
   });
 
-  // Newsletter V2: 5 editions, explicit consent, double opt-in state, unsubscribe & deletion
+  // Newsletter V2: 5 editions, explicit consent, gated signups while sender is unverified,
+  // while preserving unsubscribe & data deletion for existing records.
+  const isNewsletterSignupEnabled = () =>
+    String(process.env.NEWSLETTER_SENDER_VERIFIED || '').trim().toLowerCase() === 'true';
+
   router.get('/vista/newsletter/editions', (_req, res) => {
+    const enabled = isNewsletterSignupEnabled();
     return res.json({
       editions: NEWSLETTER_EDITIONS,
+      signupsEnabled: enabled,
+      disabledReason: enabled
+        ? null
+        : 'Đăng ký bản tin tạm đóng cho đến khi xác minh nhà cung cấp gửi email (NEWSLETTER_SENDER_VERIFIED=false).',
       deliveryProvider: getPersistenceStatus().deliveryProvider,
     });
   });
@@ -5984,6 +6184,14 @@ Trả về JSON thuần theo mẫu:
     const ip = getClientIpFromHeaders(req.headers);
     const rl = checkRateLimit(ip, 'write');
     if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded' });
+    if (!isNewsletterSignupEnabled()) {
+      return res.status(503).json({
+        ok: false,
+        disabled: true,
+        error:
+          'Đăng ký bản tin tạm đóng trong khi dịch vụ gửi email chưa kích hoạt. Các yêu cầu hủy đăng ký và xóa dữ liệu vẫn hoạt động bình thường.',
+      });
+    }
     const body = (req.body || {}) as {
       email?: string;
       lang?: 'vi' | 'en';
@@ -6278,18 +6486,50 @@ Trả về JSON thuần theo mẫu:
     });
   });
 
-  // Readiness & unified live integration status matrix (CONNECTED | DEGRADED | NOT_CONFIGURED | FAILED)
+  // Honest readiness check (separate from /api/health liveness). Returns HTTP 503 when mandatory gates fail.
   router.get('/ready', async (_req, res) => {
+    await hydrateLastGoodRssFromDurableStore();
     const sourceHealth = getSourceHealthSnapshot();
     const persistence = await probePersistenceHealth();
-    const ready = true;
+    const authStatus = getAuthRuntimeStatus();
+    const rssSnapshot = getRssSnapshotStatus();
+
+    const checks = {
+      authConfigured: authStatus.serverAuthStrictMode,
+      persistenceDurable: persistence.redis.reachable || persistence.firestore.reachable,
+      rssReady: sourceHealth.healthy > 0 || (Boolean(rssSnapshot.lastGoodSnapshotAt) && rssSnapshot.count >= 4),
+      revocationCheckActive: authStatus.revocationCheckActive,
+      revocationDenyListActive: authStatus.revocationDenyListActive,
+    };
+
+    const blockers: string[] = [];
+    if (!checks.authConfigured) blockers.push('auth_unconfigured');
+    if (!checks.persistenceDurable) blockers.push('persistence_not_durable');
+    if (!checks.rssReady) blockers.push('rss_no_verified_snapshot');
+
+    const warnings: string[] = [];
+    if (!checks.revocationCheckActive) {
+      warnings.push(
+        checks.revocationDenyListActive ? 'iam_revocation_inactive_denylist_only' : 'revocation_check_inactive',
+      );
+    }
+
+    const ready = checks.authConfigured && checks.persistenceDurable && checks.rssReady;
     res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).json({
+    return res.status(ready ? 200 : 503).json({
       ready,
       version: VISTA_VERSION,
       rssHealthy: sourceHealth.healthy,
       rssDegraded: sourceHealth.degraded,
+      rssCacheState: rssSnapshot.cacheState,
+      rssCachedCount: rssSnapshot.count,
+      lastGoodSnapshotAt: rssSnapshot.lastGoodSnapshotAt,
       persistenceOverall: persistence.overall,
+      revocationCheckActive: checks.revocationCheckActive,
+      revocationDenyListActive: checks.revocationDenyListActive,
+      checks,
+      blockers,
+      warnings,
       checkedAt: new Date().toISOString(),
     });
   });
@@ -7165,6 +7405,102 @@ Trả về JSON thuần theo mẫu:
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Content-Disposition', 'attachment; filename="vista24-ops-backup.json"');
     return res.json(buildNonDestructiveBackupExport());
+  });
+
+  // V6.0.0-RC.5 Unified Go-Live Control Center (Admin-only, zero secrets)
+  router.get('/ops/go-live', requireRole([...OPS_ADMINS]), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(getGoLiveControlCenterSnapshot());
+  });
+
+  // V6.0.0-RC.5 SOCIVI & TIM Tech Hub Integration Contracts (Admin management)
+  router.get('/ops/ecosystem/:platform', requireRole([...OPS_ADMINS]), (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const platform = String(req.params.platform || '').trim().toLowerCase();
+    if (!isEcosystemPlatform(platform)) {
+      return res.status(404).json({ error: 'Unknown ecosystem platform.' });
+    }
+    return res.json(getEcosystemSnapshot(platform));
+  });
+
+  router.post('/ops/ecosystem/:platform/dispatch', requireRole([...OPS_ADMINS]), async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const platform = String(req.params.platform || '').trim().toLowerCase();
+    if (!isEcosystemPlatform(platform)) {
+      return res.status(404).json({ error: 'Unknown ecosystem platform.' });
+    }
+    const user = getAuthenticatedUser(req);
+    const out = await dispatchEcosystemItem({
+      platform,
+      title: String(req.body?.title || ''),
+      summary: String(req.body?.summary || ''),
+      humanApproved: Boolean(req.body?.humanApproved),
+      actor: user?.email || user?.uid || 'admin',
+    });
+    appendServerAuditLog({
+      event: `ops.ecosystem.${platform}.dispatch`,
+      outcome: out.ok ? 'allowed' : 'denied',
+      actorUid: user?.uid || null,
+      actorRole: user?.role || 'administrator',
+      route: `/api/ops/ecosystem/${platform}/dispatch`,
+      method: 'POST',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `mode=${out.mode} status=${out.status}`,
+    });
+    return res.status(out.status).json(out);
+  });
+
+  router.post('/ops/ecosystem/:platform/incidents', requireRole([...OPS_ADMINS]), (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const platform = String(req.params.platform || '').trim().toLowerCase();
+    if (!isEcosystemPlatform(platform)) {
+      return res.status(404).json({ error: 'Unknown ecosystem platform.' });
+    }
+    const user = getAuthenticatedUser(req);
+    const out = reportEcosystemIncident({
+      platform,
+      severity:
+        req.body?.severity === 'critical' || req.body?.severity === 'warning'
+          ? req.body.severity
+          : 'info',
+      summary: String(req.body?.summary || ''),
+      source: 'internal',
+      reportedBy: user?.email || user?.uid || 'admin',
+    });
+    return res.status(out.status).json(out);
+  });
+
+  // Public server-to-server ecosystem webhook (fails closed 503 if secret unset, 401 on bad HMAC)
+  router.post('/ecosystem/:platform/webhook', (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const platform = String(req.params.platform || '').trim().toLowerCase();
+    if (!isEcosystemPlatform(platform)) {
+      return res.status(404).json({ error: 'Unknown ecosystem platform.' });
+    }
+    const rawBody =
+      (req as express.Request & { rawBody?: string }).rawBody ?? JSON.stringify(req.body || {});
+    const sig = String(
+      req.headers['x-vista24-signature'] || req.headers['x-hub-signature-256'] || '',
+    );
+    const eventHeader = req.headers['x-vista24-event'] ? String(req.headers['x-vista24-event']) : undefined;
+    const out = handleEcosystemInboundWebhook({
+      platform,
+      rawBody,
+      signatureHeader: sig,
+      eventHeader,
+      parsedBody: (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>,
+    });
+    appendServerAuditLog({
+      event: `ecosystem.${platform}.webhook`,
+      outcome: out.ok ? 'allowed' : 'denied',
+      actorUid: null,
+      actorRole: 'guest',
+      route: `/api/ecosystem/${platform}/webhook`,
+      method: 'POST',
+      ip: getClientIpFromHeaders(req.headers),
+      detail: `status=${out.status} event=${out.event || 'rejected'}`,
+    });
+    return res.status(out.status).json(out);
   });
 
   // Public Media Kit & Campaign Inquiry intake

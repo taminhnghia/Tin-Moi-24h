@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('VISTA24 V6.0 Smoke E2E', () => {
-  test('loads homepage, verifies GSC meta tag in initial HTML, and exposes health v6.0.0-rc.4', async ({ page, request }) => {
+  test('loads homepage, verifies GSC meta tag in initial HTML, and exposes health v6.0.0-rc.5', async ({ page, request }) => {
     const health = await request.get('/api/health');
     expect(health.ok()).toBeTruthy();
     expect(health.headers()['permissions-policy']).toContain('camera=()');
     const json = await health.json();
     expect(json.brand).toBe('VISTA24');
-    expect(json.version).toBe('6.0.0-rc.4');
+    expect(json.version).toBe('6.0.0-rc.5');
 
     const robots = await request.get('/robots.txt');
     expect(robots.status()).toBe(200);
@@ -41,16 +41,23 @@ test.describe('VISTA24 V6.0 Smoke E2E', () => {
 
     const rss = await request.get('/rss.xml');
     expect(rss.status()).toBe(200);
-    expect(rss.headers()['x-vista-feed-cache']).toMatch(/hit|stale-while-revalidate|cold-fallback/);
+    expect(rss.headers()['x-vista-feed-cache']).toMatch(/hit|stale-while-revalidate|empty-degraded/);
 
     const newsSm = await request.get('/sitemap-news.xml');
     expect(newsSm.status()).toBe(200);
-    expect(newsSm.headers()['x-vista-feed-cache']).toMatch(/hit|stale-while-revalidate|cold-fallback/);
+    expect(newsSm.headers()['x-vista-feed-cache']).toMatch(/hit|stale-while-revalidate|empty-degraded/);
     expect(await newsSm.text()).toContain('sitemap-news/0.9');
 
     const ready = await request.get('/api/ready');
-    expect(ready.status()).toBe(200);
+    expect([200, 503]).toContain(ready.status());
     expect(ready.headers()['x-request-id']).toBeTruthy();
+    const readyBody = await ready.json();
+    expect(typeof readyBody.ready).toBe('boolean');
+    expect(readyBody.checks).toBeTruthy();
+    expect(Array.isArray(readyBody.blockers)).toBeTruthy();
+    if (ready.status() === 503) {
+      expect(readyBody.ready).toBe(false);
+    }
   });
 
   test('renders V5.0 public routes (/media-kit, /intelligence, /original, /developers) cleanly', async ({ page }) => {
@@ -78,6 +85,7 @@ test.describe('VISTA24 V6.0 Smoke E2E', () => {
 
   test('renders cleanly across mobile and tablet viewports without horizontal overflow', async ({ page }) => {
     for (const vp of [
+      { width: 360, height: 800 },
       { width: 390, height: 844 },
       { width: 768, height: 1024 },
     ]) {
@@ -85,7 +93,7 @@ test.describe('VISTA24 V6.0 Smoke E2E', () => {
       await page.goto('/');
       await expect(page.locator('body')).toContainText('VISTA24');
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
-      expect(overflow).toBeFalsy();
+      expect(overflow, `Horizontal overflow at ${vp.width}x${vp.height}`).toBeFalsy();
     }
   });
 });

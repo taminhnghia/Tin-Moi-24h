@@ -60,7 +60,7 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
   const [newFinCertainty, setNewFinCertainty] = useState<'actual' | 'forecast' | 'estimated'>('forecast');
 
   const endpointMap: Record<OpsSection, string> = {
-    setup: '/api/ops/integrations',
+    setup: '/api/ops/go-live',
     executive: '/api/ops/executive',
     automation: '/api/ops/automation',
     newsroom: '/api/ops/newsroom',
@@ -281,18 +281,21 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
     flash(isVi ? 'Đã tải bản sao lưu cấu hình.' : 'Config backup downloaded.');
   };
 
+  const providerCount =
+    data.setup?.integrations?.length || data.integrations?.integrations?.length || 24;
+
   const navItems: { id: OpsSection; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'setup', label: isVi ? 'Setup Wizard (21)' : 'Setup Wizard (21)', Icon: Plug },
-    { id: 'executive', label: isVi ? 'Executive' : 'Executive', Icon: Activity },
-    { id: 'automation', label: isVi ? 'Automation' : 'Automation', Icon: Workflow },
-    { id: 'newsroom', label: 'Newsroom 360', Icon: ClipboardList },
+    { id: 'setup', label: isVi ? `Go-Live (${providerCount})` : `Go-Live (${providerCount})`, Icon: Plug },
+    { id: 'executive', label: isVi ? 'Điều hành' : 'Executive', Icon: Activity },
+    { id: 'automation', label: isVi ? 'Tự động hóa' : 'Automation', Icon: Workflow },
+    { id: 'newsroom', label: isVi ? 'Tòa soạn 360' : 'Newsroom 360', Icon: ClipboardList },
     { id: 'sources', label: isVi ? 'Nguồn tin' : 'Sources', Icon: Globe },
     { id: 'social', label: 'Social / SOCIVI', Icon: Share2 },
-    { id: 'audience', label: 'Audience 360', Icon: Users },
+    { id: 'audience', label: isVi ? 'Độc giả 360' : 'Audience 360', Icon: Users },
     { id: 'crm', label: 'CRM', Icon: Briefcase },
     { id: 'agents', label: 'AI Agents (9)', Icon: Bot },
     { id: 'finance', label: isVi ? 'Tài chính' : 'Finance', Icon: DollarSign },
-    { id: 'integrations', label: isVi ? 'Tích hợp (21)' : 'Integrations (21)', Icon: Plug },
+    { id: 'integrations', label: isVi ? `Tích hợp (${providerCount})` : `Integrations (${providerCount})`, Icon: Plug },
     { id: 'cost', label: isVi ? 'Chi phí' : 'Cost Control', Icon: Cpu },
     { id: 'security', label: isVi ? 'Bảo mật & DR' : 'Security & DR', Icon: Shield },
   ];
@@ -304,7 +307,7 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#B91C1C]">
-            VISTA24 V6.0.0-rc.4
+            VISTA24 V6.0.0-rc.5
           </p>
           <h2 className="font-serif text-xl font-bold">
             {isVi ? 'Trung tâm Tự động hóa & Vận hành Hợp nhất' : 'Unified Automation & Operations Suite'}
@@ -437,13 +440,15 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
         </div>
       )}
 
-      {/* OWNER SETUP WIZARD */}
+      {/* GO-LIVE CONTROL CENTER / OWNER SETUP WIZARD */}
       {section === 'setup' && (
         <OwnerSetupWizard
           lang={lang}
           providers={cur?.integrations || []}
+          controlCenter={cur || null}
           onTest={testIntegration}
           onRefresh={() => loadSection('setup')}
+          onDownloadBackup={downloadBackup}
         />
       )}
 
@@ -578,19 +583,19 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
       {section === 'audience' && cur && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
           <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
-            <p className="text-stone-500">Registered Users</p>
+            <p className="text-stone-500">{isVi ? 'Người dùng đăng ký' : 'Registered Users'}</p>
             <p className="font-bold mt-1">{cur.registeredUsers}</p>
           </div>
           <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
-            <p className="text-stone-500">Newsletter Confirmed</p>
+            <p className="text-stone-500">{isVi ? 'Bản tin đã xác nhận' : 'Newsletter Confirmed'}</p>
             <p className="font-bold mt-1">{cur.newsletter?.confirmed ?? 0}</p>
           </div>
           <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
-            <p className="text-stone-500">Consented</p>
+            <p className="text-stone-500">{isVi ? 'Đã đồng ý dữ liệu' : 'Consented'}</p>
             <p className="font-bold mt-1">{cur.consentedCount}</p>
           </div>
           <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
-            <p className="text-stone-500">Page Views (30d)</p>
+            <p className="text-stone-500">{isVi ? 'Lượt xem (30 ngày)' : 'Page Views (30d)'}</p>
             <p className="font-bold mt-1">{cur.measuredEngagement30d?.pageViews ?? 0}</p>
           </div>
         </div>
@@ -642,31 +647,31 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
         <div className="space-y-3 text-xs">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
-              <p className="text-stone-500">Actual Revenue</p>
+              <p className="text-stone-500">{isVi ? 'Doanh thu thực tế' : 'Actual Revenue'}</p>
               <p className="font-bold mt-1">{Number(cur.totals.actualRevenueVnd).toLocaleString()}₫</p>
             </div>
             <div className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
-              <p className="text-stone-500">Actual Expense</p>
+              <p className="text-stone-500">{isVi ? 'Chi phí thực tế' : 'Actual Expense'}</p>
               <p className="font-bold mt-1">{Number(cur.totals.actualExpenseVnd).toLocaleString()}₫</p>
             </div>
             <div className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
-              <p className="text-stone-500">Forecast Revenue</p>
+              <p className="text-stone-500">{isVi ? 'Doanh thu dự báo' : 'Forecast Revenue'}</p>
               <p className="font-bold mt-1">{Number(cur.totals.forecastRevenueVnd).toLocaleString()}₫</p>
             </div>
             <div className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
-              <p className="text-stone-500">Receivables</p>
+              <p className="text-stone-500">{isVi ? 'Công nợ phải thu' : 'Receivables'}</p>
               <p className="font-bold mt-1">{Number(cur.commercialInvoices?.receivablesVnd || 0).toLocaleString()}₫</p>
             </div>
           </div>
           <form onSubmit={addFinanceItem} className="flex flex-wrap gap-2">
             <select value={newFinType} onChange={(e) => setNewFinType(e.target.value as any)} className="px-2.5 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161412]">
-              <option value="expense">Expense</option>
-              <option value="revenue">Revenue</option>
+              <option value="expense">{isVi ? 'Chi phí' : 'Expense'}</option>
+              <option value="revenue">{isVi ? 'Doanh thu' : 'Revenue'}</option>
             </select>
             <select value={newFinCertainty} onChange={(e) => setNewFinCertainty(e.target.value as any)} className="px-2.5 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161412]">
-              <option value="forecast">Forecast</option>
-              <option value="estimated">Estimated</option>
-              <option value="actual">Actual</option>
+              <option value="forecast">{isVi ? 'Dự báo' : 'Forecast'}</option>
+              <option value="estimated">{isVi ? 'Ước tính' : 'Estimated'}</option>
+              <option value="actual">{isVi ? 'Thực tế' : 'Actual'}</option>
             </select>
             <input value={newFinAmount} onChange={(e) => setNewFinAmount(e.target.value)} type="number" placeholder="VND" className="w-32 px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent" />
             <input value={newFinDesc} onChange={(e) => setNewFinDesc(e.target.value)} placeholder={isVi ? 'Mô tả...' : 'Description...'} className="flex-1 min-w-[160px] px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-transparent" />
@@ -683,20 +688,22 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
               <div className="flex justify-between items-start gap-2">
                 <div>
                   <strong>{item.name}</strong>
-                  <p className="text-[10px] text-stone-500">{item.category} · {item.requiredOrOptional}</p>
+                  <p className="text-[10px] text-stone-500">{item.priority} · {item.category} · {item.requiredOrOptional}</p>
                 </div>
                 <span className="font-mono text-[10px] font-bold">{item.status}</span>
               </div>
               <p className="text-stone-600 dark:text-stone-300">{item.purpose}</p>
               <p className="text-stone-500">{item.detail}</p>
-              <p className="text-[10px] font-mono text-stone-500">Env: {(item.requiredEnv || []).join(', ')}</p>
+              <p className="text-[10px] font-mono text-stone-500">{isVi ? 'Biến môi trường:' : 'Env:'} {(item.requiredEnv || []).join(', ')}</p>
               <p className="text-[10px] text-stone-500">{item.estimatedCostNote}</p>
               {item.lastError && (
-                <p className="text-[10px] text-amber-700 dark:text-amber-300">Last error: {item.lastError}</p>
+                <p className="text-[10px] text-amber-700 dark:text-amber-300">{isVi ? 'Lỗi gần nhất:' : 'Last error:'} {item.lastError}</p>
               )}
               <div className="flex items-center justify-between pt-1">
                 <span className="text-[10px] text-stone-400">
-                  {item.lastSuccessAt ? `OK: ${new Date(item.lastSuccessAt).toLocaleTimeString()}` : 'Not tested'}
+                  {item.lastSuccessAt
+                    ? `OK: ${new Date(item.lastSuccessAt).toLocaleTimeString()}`
+                    : (isVi ? 'Chưa kiểm tra' : 'Not tested')}
                 </span>
                 <button
                   type="button"
@@ -714,9 +721,11 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
       {/* COST CONTROL */}
       {section === 'cost' && cur?.aiBudget && (
         <div className="space-y-2 text-xs p-4 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412]">
-          <p><strong>AI Budget Today:</strong> {cur.aiBudget.requestsToday} / {cur.aiBudget.dailyRequestCap} ({cur.aiBudget.utilizationPct}%)</p>
-          <p><strong>Paid Services Auto-Enabled:</strong> {String(cur.paidServicesAutoEnabled)}</p>
-          <p><strong>Cache Strategy:</strong> {cur.caching?.strategy}</p>
+          <p><strong>{isVi ? 'Ngân sách tháng (USD):' : 'Monthly Budget Cap (USD):'}</strong> ${cur.monthlyBudgetUsd ?? 0} ({cur.freeTierOnlyEnforced ? (isVi ? 'Chỉ dùng miễn phí' : 'Free-tier only') : (isVi ? 'Có giới hạn' : 'Capped')})</p>
+          <p><strong>{isVi ? 'Hạn mức AI hôm nay:' : 'AI Budget Today:'}</strong> {cur.aiBudget.requestsToday} / {cur.aiBudget.dailyRequestCap} ({cur.aiBudget.utilizationPct}%)</p>
+          <p><strong>{isVi ? 'Hạn mức AI theo tháng:' : 'AI Monthly Cap:'}</strong> {cur.aiBudget.monthlyRequestCap ?? 0}</p>
+          <p><strong>{isVi ? 'Tự động bật dịch vụ trả phí:' : 'Paid Services Auto-Enabled:'}</strong> {cur.paidServicesAutoEnabled ? (isVi ? 'Có' : 'Yes') : (isVi ? 'Không' : 'No')}</p>
+          <p><strong>{isVi ? 'Chiến lược bộ đệm:' : 'Cache Strategy:'}</strong> {cur.caching?.strategy}</p>
         </div>
       )}
 
@@ -724,9 +733,14 @@ export const VistaOperationsSuite: React.FC<VistaOperationsSuiteProps> = ({ lang
       {section === 'security' && cur?.safetyGates && (
         <div className="space-y-3 text-xs">
           <div className="p-4 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-1">
-            <p><strong>Auth Strict Mode:</strong> {String(cur.authStrictMode)}</p>
-            <p><strong>Auto Publish:</strong> {String(cur.safetyGates.autoPublishEnabled)} · <strong>Billing:</strong> {String(cur.safetyGates.billingEnabled)}</p>
-            <p><strong>Audit Events:</strong> {cur.recentSummary?.totalEvents ?? 0} (Denied: {cur.recentSummary?.deniedCount ?? 0})</p>
+            <p><strong>{isVi ? 'Xác thực nghiêm ngặt:' : 'Auth Strict Mode:'}</strong> {cur.authStrictMode ? (isVi ? 'Bật' : 'On') : (isVi ? 'Tắt' : 'Off')}</p>
+            <p>
+              <strong>{isVi ? 'Tự động xuất bản:' : 'Auto Publish:'}</strong> {cur.safetyGates.autoPublishEnabled ? (isVi ? 'Bật' : 'On') : (isVi ? 'Tắt' : 'Off')} ·{' '}
+              <strong>{isVi ? 'Thanh toán:' : 'Billing:'}</strong> {cur.safetyGates.billingEnabled ? (isVi ? 'Bật' : 'On') : (isVi ? 'Tắt' : 'Off')}
+            </p>
+            <p>
+              <strong>{isVi ? 'Sự kiện kiểm toán:' : 'Audit Events:'}</strong> {cur.recentSummary?.totalEvents ?? 0} ({isVi ? 'Từ chối:' : 'Denied:'} {cur.recentSummary?.deniedCount ?? 0})
+            </p>
           </div>
         </div>
       )}

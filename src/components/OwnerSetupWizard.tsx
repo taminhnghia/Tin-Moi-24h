@@ -1,15 +1,23 @@
 import React, { useState } from 'react';
-import { ExternalLink, RefreshCw, ShieldAlert } from 'lucide-react';
+import {
+  Activity,
+  Download,
+  ExternalLink,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
 import type { Lang } from '../types';
 
 export interface SetupProviderItem {
   id: string;
-  priority: 'P0' | 'P1' | 'P2';
+  priority: 'P0' | 'P1' | 'P2' | 'P3';
   name: string;
   category: string;
   registrationUrl: string;
   status: 'NOT CONFIGURED' | 'CONFIGURED' | 'VERIFIED' | 'DEGRADED' | 'FAILED' | 'DISABLED';
   purpose: string;
+  dependencies?: string[];
   requiredEnv: string[];
   requiredOrOptional: 'required' | 'recommended' | 'optional';
   howToObtain: string;
@@ -25,11 +33,74 @@ export interface SetupProviderItem {
   detail: string;
 }
 
+export interface GoLiveControlCenterData {
+  releaseVersion?: string;
+  deployment?: {
+    runtime: string;
+    environment: string;
+    siteUrl: string;
+    livePreviewVerified: boolean;
+    note: string;
+  };
+  health?: {
+    healthySources: number;
+    totalSources: number;
+    persistenceMode: string;
+    redisConfigured: boolean;
+    clientFirestoreDurable: boolean;
+  };
+  safetyLocks?: Record<string, boolean>;
+  security?: {
+    authStrictMode: boolean;
+    revocationCheckActive: boolean;
+    recentDeniedEvents: number;
+    recentErrorEvents: number;
+    totalAuditEvents: number;
+  };
+  costControl?: {
+    monthlyBudgetUsd: number;
+    freeTierOnlyEnforced: boolean;
+    autoSwitchToPaid: boolean;
+    aiBudget?: {
+      dailyRequestCap: number;
+      monthlyRequestCap: number;
+      requestsToday: number;
+      utilizationPct: number;
+      alertTriggered: boolean;
+    };
+  };
+  ecosystem?: Array<{
+    platform: string;
+    displayName: string;
+    deliveryMode: string;
+    webhookUrlConfigured: boolean;
+    webhookSecretConfigured: boolean;
+  }>;
+  incidents?: {
+    deadLetterJobs: number;
+    ecosystemOpen: number;
+    ecosystemCriticalOpen: number;
+  };
+  backupAndRollback?: {
+    backupEndpoint: string;
+    rollbackGuidePath: string;
+    safePauseEndpoint: string;
+  };
+  auditHistory?: Array<{
+    event: string;
+    outcome: string;
+    route: string;
+    timestamp: string;
+  }>;
+}
+
 interface OwnerSetupWizardProps {
   lang: Lang;
   providers: SetupProviderItem[];
+  controlCenter?: GoLiveControlCenterData | null;
   onTest: (id: string) => Promise<void>;
   onRefresh: () => Promise<void>;
+  onDownloadBackup?: () => Promise<void>;
 }
 
 const STATUS_STYLE: Record<SetupProviderItem['status'], string> = {
@@ -41,14 +112,23 @@ const STATUS_STYLE: Record<SetupProviderItem['status'], string> = {
   'NOT CONFIGURED': 'border-stone-300 text-stone-600 dark:text-stone-400 bg-stone-50 dark:bg-stone-900',
 };
 
+const TIER_LABELS: Record<'P0' | 'P1' | 'P2' | 'P3', { vi: string; en: string }> = {
+  P0: { vi: 'Hạ tầng cốt lõi', en: 'Core Infra' },
+  P1: { vi: 'AI, Email & SEO', en: 'AI, Email & SEO' },
+  P2: { vi: 'PayOS & Hệ sinh thái', en: 'PayOS & Social' },
+  P3: { vi: 'Mở rộng tùy chọn', en: 'Optional Scale' },
+};
+
 export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
   lang,
   providers,
+  controlCenter,
   onTest,
   onRefresh,
+  onDownloadBackup,
 }) => {
   const isVi = lang === 'vi';
-  const [priorityFilter, setPriorityFilter] = useState<'ALL' | 'P0' | 'P1' | 'P2'>('P0');
+  const [priorityFilter, setPriorityFilter] = useState<'ALL' | 'P0' | 'P1' | 'P2' | 'P3'>('P0');
   const [query, setQuery] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
 
@@ -68,6 +148,7 @@ export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
     P0: providers.filter((p) => p.priority === 'P0').length,
     P1: providers.filter((p) => p.priority === 'P1').length,
     P2: providers.filter((p) => p.priority === 'P2').length,
+    P3: providers.filter((p) => p.priority === 'P3').length,
   };
 
   const statusCounts = {
@@ -88,17 +169,22 @@ export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
     }
   };
 
+  const safetyEntries = Object.entries(controlCenter?.safetyLocks || {});
+
   return (
     <div className="space-y-4 text-xs">
-      <div className="p-4 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex flex-wrap items-center justify-between gap-3">
+      {/* Unified Go-Live Control Center Header */}
+      <div className="p-4 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <p className="text-[10px] font-bold uppercase tracking-wider text-[#B91C1C]">
-            {isVi ? 'Trình thiết lập dịch vụ ngoài (One-Time Owner Setup Wizard)' : 'One-Time Owner Setup Wizard'}
+            {isVi
+              ? `Trung tâm Điều khiển Go-Live & Thiết lập (${providers.length} dịch vụ)`
+              : `Go-Live Control Center & Setup Wizard (${providers.length} providers)`}
           </p>
           <p className="text-stone-600 dark:text-stone-300">
             {isVi
-              ? 'Không tự tạo gói trả phí, không lưu khóa bí mật trên trình duyệt. Cấu hình một lần theo thứ tự P0 → P1 → P2.'
-              : 'No paid subscriptions are created automatically and no secrets are exposed in the browser. Configure once in P0 → P1 → P2 order.'}
+              ? 'Không tự bật dịch vụ trả phí, không hiển thị khóa bí mật trên trình duyệt. Triển khai theo thứ tự P0 → P1 → P2 → P3.'
+              : 'Paid services never activate automatically and secrets are never exposed in the browser. Activate in P0 → P1 → P2 → P3 order.'}
           </p>
           <div className="flex flex-wrap gap-2 pt-1 font-mono text-[10px]">
             <span className="text-emerald-700 dark:text-emerald-300">VERIFIED: {statusCounts.VERIFIED}</span>
@@ -109,19 +195,107 @@ export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
             <span className="text-stone-500">NOT CONFIGURED: {statusCounts['NOT CONFIGURED']}</span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void onRefresh()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 font-semibold"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          {isVi ? 'Làm mới' : 'Refresh'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onDownloadBackup && (
+            <button
+              type="button"
+              onClick={() => void onDownloadBackup()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 font-semibold hover:bg-stone-100 dark:hover:bg-stone-800"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {isVi ? 'Sao lưu cấu hình' : 'Export Backup'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void onRefresh()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 font-semibold hover:bg-stone-100 dark:hover:bg-stone-800"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            {isVi ? 'Làm mới' : 'Refresh'}
+          </button>
+        </div>
       </div>
 
+      {/* System Health, Cost, Safety Locks & Rollback Summary */}
+      {controlCenter && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-1">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1">
+              <Activity className="w-3 h-3" />
+              {isVi ? 'Hệ thống & Triển khai' : 'System & Deployment'}
+            </p>
+            <p className="font-mono font-bold">v{controlCenter.releaseVersion}</p>
+            <p className="text-[11px] text-stone-600 dark:text-stone-300">
+              {controlCenter.deployment?.runtime} · {controlCenter.deployment?.environment}
+            </p>
+            <p className="text-[10px] text-stone-500">
+              {isVi ? 'Nguồn tin:' : 'Sources:'} {controlCenter.health?.healthySources ?? 0}/{controlCenter.health?.totalSources ?? 0} ·{' '}
+              {controlCenter.health?.persistenceMode}
+            </p>
+          </div>
+
+          <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-1">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1">
+              <ShieldCheck className="w-3 h-3" />
+              {isVi ? 'Bảo mật & Kiểm soát' : 'Security & Audit'}
+            </p>
+            <p className="font-bold">
+              {controlCenter.security?.authStrictMode
+                ? (isVi ? 'Xác thực nghiêm ngặt' : 'Strict Auth Active')
+                : (isVi ? 'Chưa cấu hình Auth' : 'Auth Unconfigured')}
+            </p>
+            <p className="text-[11px] text-stone-600 dark:text-stone-300">
+              {isVi ? 'Sự kiện nhật ký:' : 'Audit events:'} {controlCenter.security?.totalAuditEvents ?? 0} ·{' '}
+              {isVi ? 'Từ chối:' : 'Denied:'} {controlCenter.security?.recentDeniedEvents ?? 0}
+            </p>
+            <p className="text-[10px] text-stone-500">
+              {isVi ? 'Hàng đợi lỗi:' : 'Dead-letter:'} {controlCenter.incidents?.deadLetterJobs ?? 0} ·{' '}
+              {isVi ? 'Sự cố mở:' : 'Open incidents:'} {controlCenter.incidents?.ecosystemOpen ?? 0}
+            </p>
+          </div>
+
+          <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-1">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+              {isVi ? 'Ngân sách ưu tiên miễn phí' : 'Free-First Cost Cap'}
+            </p>
+            <p className="font-mono font-bold">
+              ${controlCenter.costControl?.monthlyBudgetUsd ?? 0}/{isVi ? 'tháng' : 'mo'}
+            </p>
+            <p className="text-[11px] text-stone-600 dark:text-stone-300">
+              AI: {controlCenter.costControl?.aiBudget?.requestsToday ?? 0}/
+              {controlCenter.costControl?.aiBudget?.dailyRequestCap ?? 0}{' '}
+              ({controlCenter.costControl?.aiBudget?.utilizationPct ?? 0}%)
+            </p>
+            <p className="text-[10px] text-stone-500">
+              {controlCenter.costControl?.freeTierOnlyEnforced
+                ? (isVi ? 'Chế độ chỉ miễn phí đang bật' : 'Free-tier-only guard active')
+                : (isVi ? 'Có hạn mức ngân sách tháng' : 'Monthly budget cap active')}
+            </p>
+          </div>
+
+          <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-1">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+              {isVi ? 'Khóa an toàn & Rollback' : 'Safety Locks & Rollback'}
+            </p>
+            <div className="space-y-0.5 font-mono text-[10px]">
+              {safetyEntries.slice(0, 4).map(([k, v]) => (
+                <p key={k} className={v ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'}>
+                  {k}={String(v)}
+                </p>
+              ))}
+            </div>
+            <p className="text-[10px] text-stone-500 truncate" title={controlCenter.backupAndRollback?.rollbackGuidePath}>
+              {isVi ? 'Hướng dẫn:' : 'Guide:'} {controlCenter.backupAndRollback?.rollbackGuidePath || 'docs/VISTA24_ROLLBACK_GUIDE.md'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Priority Filter Tabs (P0–P3 + ALL) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-1.5">
-          {(['P0', 'P1', 'P2', 'ALL'] as const).map((tier) => (
+          {(['P0', 'P1', 'P2', 'P3', 'ALL'] as const).map((tier) => (
             <button
               key={tier}
               type="button"
@@ -132,7 +306,9 @@ export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
                   : 'border-stone-300 dark:border-stone-700'
               }`}
             >
-              {tier === 'ALL' ? (isVi ? `Tất cả (${counts.ALL})` : `All (${counts.ALL})`) : `${tier} (${counts[tier]})`}
+              {tier === 'ALL'
+                ? (isVi ? `Tất cả (${counts.ALL})` : `All (${counts.ALL})`)
+                : `${tier} · ${isVi ? TIER_LABELS[tier].vi : TIER_LABELS[tier].en} (${counts[tier]})`}
             </button>
           ))}
         </div>
@@ -146,6 +322,7 @@ export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
         />
       </div>
 
+      {/* Provider Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         {visible.map((p) => (
           <div
@@ -173,7 +350,10 @@ export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
             <p className="text-stone-500">{p.detail}</p>
 
             <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-stone-900/60 space-y-1 text-[11px]">
-              <p><strong>Env vars:</strong> <span className="font-mono">{p.requiredEnv.join(', ')}</span></p>
+              <p><strong>{isVi ? 'Biến môi trường:' : 'Env vars:'}</strong> <span className="font-mono">{p.requiredEnv.join(', ')}</span></p>
+              {p.dependencies && p.dependencies.length > 0 && (
+                <p><strong>{isVi ? 'Phụ thuộc:' : 'Dependencies:'}</strong> <span className="font-mono">{p.dependencies.join(', ')}</span></p>
+              )}
               <p><strong>{isVi ? 'Cách lấy:' : 'How to obtain:'}</strong> {p.howToObtain}</p>
               <p><strong>{isVi ? 'Vị trí trên Vercel:' : 'Vercel placement:'}</strong> {p.vercelPlacement}</p>
               <p><strong>Preview / Prod:</strong> {p.envSeparationNote}</p>
@@ -222,6 +402,23 @@ export const OwnerSetupWizard: React.FC<OwnerSetupWizardProps> = ({
           </div>
         ))}
       </div>
+
+      {/* Recent Audit History Strip */}
+      {controlCenter?.auditHistory && controlCenter.auditHistory.length > 0 && (
+        <div className="p-4 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] space-y-2">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+            {isVi ? 'Lịch sử kiểm toán gần nhất' : 'Recent Audit History'}
+          </p>
+          <div className="divide-y divide-stone-100 dark:divide-stone-800/80 text-[11px] font-mono">
+            {controlCenter.auditHistory.slice(0, 6).map((entry, idx) => (
+              <div key={`${entry.timestamp}_${idx}`} className="py-1.5 flex flex-wrap justify-between gap-2">
+                <span>{entry.event} · {entry.route}</span>
+                <span className="text-stone-500">{entry.outcome} · {entry.timestamp}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -21,6 +21,7 @@ import { getAuthRuntimeStatus, getServerAuditLogs } from './vistaAuth.js';
 import {
   listAutomationLogs,
   listAutomationWorkflows,
+  listDeadLetterJobs,
   getSocialChannelStatuses,
   getSourceIntelligenceReport,
 } from './vistaAutomation.js';
@@ -33,7 +34,8 @@ import {
   listCommercialInvoices,
 } from './vistaCommercial.js';
 import { listOriginalContent } from './vistaContentStudio.js';
-import { getAiUsageSnapshot, getSourceHealthSnapshot, getVistaFeatureFlags } from './vistaCore.js';
+import { getAiUsageSnapshot, getSourceHealthSnapshot, getVistaFeatureFlags, VISTA_VERSION } from './vistaCore.js';
+import { getEcosystemIncidentSummary, getEcosystemMetadata } from './vistaEcosystem.js';
 import { getMonetizationConfig, getRevenueSummary } from './vistaMonetization.js';
 import { assertFinancialWriteAllowed, getPersistenceStatus } from './vistaPersistence.js';
 
@@ -387,11 +389,11 @@ export function triggerAiAgent(input: {
 }
 
 /* -------------------------------------------------------------------------- */
-/* 5. Integration Hub (14 Providers, Zero Secrets Returned)                   */
+/* 5. Integration Hub (24 Providers, P0–P3, Zero Secrets Returned)            */
 /* -------------------------------------------------------------------------- */
 
 export type HubStatus = 'NOT CONFIGURED' | 'CONFIGURED' | 'VERIFIED' | 'DEGRADED' | 'FAILED' | 'DISABLED';
-export type SetupPriority = 'P0' | 'P1' | 'P2';
+export type SetupPriority = 'P0' | 'P1' | 'P2' | 'P3';
 
 export interface IntegrationHubItem {
   id: string;
@@ -401,6 +403,7 @@ export interface IntegrationHubItem {
   registrationUrl: string;
   status: HubStatus;
   purpose: string;
+  dependencies: string[];
   requiredEnv: string[];
   requiredOrOptional: 'required' | 'recommended' | 'optional';
   howToObtain: string;
@@ -445,12 +448,13 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
   };
 
   return [
-    // P0 — Foundation
+    // P0 — Core Hosting, DB/Auth/Rules, Durable Redis & Operational Monitoring (6)
     attachProbe({
       id: 'vercel', priority: 'P0', name: 'Vercel Hosting', category: 'Core',
       registrationUrl: 'https://vercel.com/',
       status: env.VERCEL ? 'VERIFIED' : 'NOT CONFIGURED',
       purpose: 'Serverless API hosting, CDN edge caching, and custom domain routing for vista24.asia.',
+      dependencies: [],
       requiredEnv: ['APP_URL', 'VISTA_ALLOWED_ORIGINS'],
       requiredOrOptional: 'required',
       howToObtain: 'Connect GitHub repo taminhnghia/Tin-Moi-24h in Vercel Dashboard and add domain vista24.asia.',
@@ -469,6 +473,7 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       registrationUrl: 'https://console.firebase.google.com/',
       status: persistence.clientFirestoreDurable && auth.enforcing ? 'VERIFIED' : 'NOT CONFIGURED',
       purpose: 'Authoritative durable business data store with tenant-isolated security rules.',
+      dependencies: ['firebase_auth'],
       requiredEnv: ['FIREBASE_PROJECT_ID', 'VITE_FIREBASE_PROJECT_ID', 'VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_DATABASE_ID'],
       requiredOrOptional: 'required',
       howToObtain: 'Firebase Console → Project Settings → General (Web app config) & Firestore Database ID.',
@@ -487,6 +492,7 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       registrationUrl: 'https://console.firebase.google.com/',
       status: auth.enforcing ? 'VERIFIED' : 'NOT CONFIGURED',
       purpose: 'Unified Google/Email login and server X509 JWT verification.',
+      dependencies: [],
       requiredEnv: ['FIREBASE_PROJECT_ID', 'VITE_FIREBASE_AUTH_DOMAIN'],
       requiredOrOptional: 'required',
       howToObtain: 'Firebase Console → Authentication → Settings → Authorized domains.',
@@ -505,6 +511,7 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       registrationUrl: 'https://console.cloud.google.com/iam-admin/serviceaccounts',
       status: hasFsIam ? 'CONFIGURED' : 'NOT CONFIGURED',
       purpose: 'Optional server-side privileged Firestore writes, listUsers, and token revocation checks.',
+      dependencies: ['firebase_firestore'],
       requiredEnv: ['FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY'],
       requiredOrOptional: 'optional',
       howToObtain: 'Only on user-owned upgraded GCP project: create least-privilege service account (roles/datastore.user).',
@@ -523,6 +530,7 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       registrationUrl: 'https://console.upstash.com/',
       status: persistence.redisRestConfigured ? 'CONFIGURED' : (persistence.redisUrlConfigured ? 'DEGRADED' : 'NOT CONFIGURED'),
       purpose: 'Distributed cache, rate limits, SET NX EX event dedup, automation locks & durable operational JSON.',
+      dependencies: ['vercel'],
       requiredEnv: ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'],
       requiredOrOptional: 'recommended',
       howToObtain: 'Upstash Console → Create Database → REST API tab → copy HTTPS URL and Token.',
@@ -537,11 +545,33 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       setupHint: 'Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.',
     }),
     attachProbe({
-      id: 'gemini', priority: 'P0', name: 'Google Gemini API', category: 'AI',
+      id: 'sentry', priority: 'P0', name: 'Sentry Error Monitoring', category: 'Operations',
+      registrationUrl: 'https://sentry.io/',
+      status: env.SENTRY_DSN ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'External exception alerting, stack traces, and incident notification.',
+      dependencies: ['vercel'],
+      requiredEnv: ['SENTRY_DSN'],
+      requiredOrOptional: 'recommended',
+      howToObtain: 'Sentry → Create Project (Node/React) → copy DSN.',
+      vercelPlacement: 'Server env (Production & Preview)',
+      envSeparationNote: 'Tag environment as preview vs production.',
+      freeTierNote: 'Developer free tier covers low monthly error events.',
+      commercialLimitNote: 'Team plans required for longer retention and alerts.',
+      estimatedCostNote: '$0 developer tier; paid at scale.',
+      troubleshooting: 'Structured JSON logs remain active on stdout even when unset.',
+      requiresOwnerApproval: false,
+      detail: env.SENTRY_DSN ? 'DSN configured.' : 'Structured JSON logs active on stdout.',
+      setupHint: 'Set SENTRY_DSN on server for external alerting.',
+    }),
+
+    // P1 — AI, Email Delivery, Search Console, Analytics & AdSense/CMP (6)
+    attachProbe({
+      id: 'gemini', priority: 'P1', name: 'Google Gemini API', category: 'AI',
       registrationUrl: 'https://aistudio.google.com/apikey',
       status: env.GEMINI_API_KEY ? 'CONFIGURED' : 'NOT CONFIGURED',
       purpose: 'Primary server-side summarization, impact analysis, and daily brief generation.',
-      requiredEnv: ['GEMINI_API_KEY', 'VISTA_AI_DAILY_QUOTA', 'VISTA_AI_USER_DAILY_QUOTA'],
+      dependencies: ['vercel'],
+      requiredEnv: ['GEMINI_API_KEY', 'VISTA_AI_DAILY_QUOTA', 'VISTA_AI_USER_DAILY_QUOTA', 'VISTA_AI_MONTHLY_BUDGET_USD'],
       requiredOrOptional: 'recommended',
       howToObtain: 'Google AI Studio → Get API key → store only in server env.',
       vercelPlacement: 'Server-only encrypted env (NEVER VITE_*)',
@@ -555,66 +585,11 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       setupHint: 'Set GEMINI_API_KEY in server env (never VITE_*).',
     }),
     attachProbe({
-      id: 'gsc', priority: 'P0', name: 'Google Search Console', category: 'SEO',
-      registrationUrl: 'https://search.google.com/search-console',
-      status: persistence.gscConfigured ? 'VERIFIED' : 'NOT CONFIGURED',
-      purpose: 'Domain ownership verification, sitemap submission, and search indexing health.',
-      requiredEnv: ['GSC_VERIFICATION', 'VITE_GSC_VERIFICATION'],
-      requiredOrOptional: 'required',
-      howToObtain: 'Search Console → HTML tag verification token.',
-      vercelPlacement: 'Production',
-      envSeparationNote: 'Only verify Production domain vista24.asia.',
-      freeTierNote: 'Completely free.',
-      commercialLimitNote: 'None.',
-      estimatedCostNote: '$0.',
-      troubleshooting: 'Submit https://vista24.asia/sitemap.xml and /sitemap-news.xml after launch.',
-      requiresOwnerApproval: false,
-      detail: persistence.gscConfigured ? 'Meta tag injected into initial HTML.' : 'Token unset.',
-      setupHint: 'Set GSC_VERIFICATION / VITE_GSC_VERIFICATION.',
-    }),
-
-    // P1 — Growth, Monetization & Reliability
-    attachProbe({
-      id: 'ga4', priority: 'P1', name: 'Google Analytics 4', category: 'Analytics',
-      registrationUrl: 'https://analytics.google.com/',
-      status: env.VITE_GA4_MEASUREMENT_ID ? 'CONFIGURED' : 'NOT CONFIGURED',
-      purpose: 'Consent Mode v2 gated traffic, retention, and engagement analytics.',
-      requiredEnv: ['VITE_GA4_MEASUREMENT_ID'],
-      requiredOrOptional: 'recommended',
-      howToObtain: 'GA4 Admin → Data Streams → Web → Measurement ID (G-XXXX).',
-      vercelPlacement: 'Production (optional separate stream for Preview)',
-      envSeparationNote: 'Avoid polluting Production traffic with Preview test visits.',
-      freeTierNote: 'Standard GA4 property is free.',
-      commercialLimitNote: 'Requires explicit user consent before firing analytics events.',
-      estimatedCostNote: '$0.',
-      troubleshooting: 'Verify banner consent state if no events appear in Realtime.',
-      requiresOwnerApproval: false,
-      detail: env.VITE_GA4_MEASUREMENT_ID ? 'Consent Mode v2 gated.' : 'Measurement ID unset.',
-      setupHint: 'Set VITE_GA4_MEASUREMENT_ID.',
-    }),
-    attachProbe({
-      id: 'adsense', priority: 'P1', name: 'Google AdSense & CMP', category: 'Monetization',
-      registrationUrl: 'https://www.google.com/adsense/',
-      status: adsClient ? 'CONFIGURED' : 'NOT CONFIGURED',
-      purpose: 'Consent-gated display ads across 8 placements using publisher ca-pub-3643806559525282.',
-      requiredEnv: ['ADSENSE_CLIENT_ID', 'VITE_ADSENSE_CLIENT_ID', 'ADSENSE_OAUTH_CLIENT_ID', 'ADSENSE_OAUTH_CLIENT_SECRET', 'ADSENSE_OAUTH_REFRESH_TOKEN', 'ADSENSE_ACCOUNT_ID'],
-      requiredOrOptional: 'recommended',
-      howToObtain: 'AdSense Console → Sites & Ads → real Ad Unit Slot IDs (never fake IDs).',
-      vercelPlacement: 'Production only (OAuth tokens server-only)',
-      envSeparationNote: 'Never send real ad requests from Preview or Admin CMS previews.',
-      freeTierNote: 'Revenue-share program.',
-      commercialLimitNote: 'Requires Google domain approval and certified CMP for EEA/UK users.',
-      estimatedCostNote: '$0 cost.',
-      troubleshooting: 'Check https://vista24.asia/ads.txt returns 200 text/plain.',
-      requiresOwnerApproval: true,
-      detail: `Publisher ${adsClient || 'unset'}; /ads.txt live.`,
-      setupHint: 'Add real Slot IDs in Admin CMS → Monetization and verify CMP.',
-    }),
-    attachProbe({
       id: 'resend', priority: 'P1', name: 'Resend Email API', category: 'Growth',
       registrationUrl: 'https://resend.com/',
       status: hasResend ? (senderVerified ? 'CONFIGURED' : 'DEGRADED') : 'NOT CONFIGURED',
       purpose: 'Primary transactional double opt-in & newsletter delivery provider.',
+      dependencies: ['vercel'],
       requiredEnv: ['RESEND_API_KEY', 'NEWSLETTER_FROM_EMAIL', 'NEWSLETTER_SENDER_VERIFIED'],
       requiredOrOptional: 'recommended',
       howToObtain: 'Resend Dashboard → Domains (add SPF/DKIM/DMARC DNS) → API Keys.',
@@ -633,6 +608,7 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       registrationUrl: 'https://developers.google.com/gmail/api',
       status: hasSmtp ? (senderVerified ? 'CONFIGURED' : 'DEGRADED') : 'NOT CONFIGURED',
       purpose: 'Alternative SMTP transport when Resend is not used.',
+      dependencies: ['vercel'],
       requiredEnv: ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'NEWSLETTER_FROM_EMAIL', 'NEWSLETTER_SENDER_VERIFIED'],
       requiredOrOptional: 'optional',
       howToObtain: 'Obtain SMTP host, username, and app password from your mail provider.',
@@ -647,84 +623,127 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       setupHint: 'Configure SMTP_HOST, SMTP_USER, SMTP_PASS if not using Resend.',
     }),
     attachProbe({
-      id: 'sentry', priority: 'P1', name: 'Sentry Error Monitoring', category: 'Operations',
-      registrationUrl: 'https://sentry.io/',
-      status: env.SENTRY_DSN ? 'CONFIGURED' : 'NOT CONFIGURED',
-      purpose: 'External exception alerting, stack traces, and incident notification.',
-      requiredEnv: ['SENTRY_DSN'],
-      requiredOrOptional: 'recommended',
-      howToObtain: 'Sentry → Create Project (Node/React) → copy DSN.',
-      vercelPlacement: 'Server env (Production & Preview)',
-      envSeparationNote: 'Tag environment as preview vs production.',
-      freeTierNote: 'Developer free tier covers low monthly error events.',
-      commercialLimitNote: 'Team plans required for longer retention and alerts.',
-      estimatedCostNote: '$0 developer tier; paid at scale.',
-      troubleshooting: 'Structured JSON logs remain active on stdout even when unset.',
+      id: 'gsc', priority: 'P1', name: 'Google Search Console', category: 'SEO',
+      registrationUrl: 'https://search.google.com/search-console',
+      status: persistence.gscConfigured ? 'VERIFIED' : 'NOT CONFIGURED',
+      purpose: 'Domain ownership verification, sitemap submission, and search indexing health.',
+      dependencies: ['vercel'],
+      requiredEnv: ['GSC_VERIFICATION', 'VITE_GSC_VERIFICATION'],
+      requiredOrOptional: 'required',
+      howToObtain: 'Search Console → HTML tag verification token.',
+      vercelPlacement: 'Production',
+      envSeparationNote: 'Only verify Production domain vista24.asia.',
+      freeTierNote: 'Completely free.',
+      commercialLimitNote: 'None.',
+      estimatedCostNote: '$0.',
+      troubleshooting: 'Submit https://vista24.asia/sitemap.xml and /sitemap-news.xml after launch.',
       requiresOwnerApproval: false,
-      detail: env.SENTRY_DSN ? 'DSN configured.' : 'Structured JSON logs active on stdout.',
-      setupHint: 'Set SENTRY_DSN on server for external alerting.',
+      detail: persistence.gscConfigured ? 'Meta tag injected into initial HTML.' : 'Token unset.',
+      setupHint: 'Set GSC_VERIFICATION / VITE_GSC_VERIFICATION.',
+    }),
+    attachProbe({
+      id: 'ga4', priority: 'P1', name: 'Google Analytics 4', category: 'Analytics',
+      registrationUrl: 'https://analytics.google.com/',
+      status: env.VITE_GA4_MEASUREMENT_ID ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Consent Mode v2 gated traffic, retention, and engagement analytics.',
+      dependencies: ['vercel'],
+      requiredEnv: ['VITE_GA4_MEASUREMENT_ID'],
+      requiredOrOptional: 'recommended',
+      howToObtain: 'GA4 Admin → Data Streams → Web → Measurement ID (G-XXXX).',
+      vercelPlacement: 'Production (optional separate stream for Preview)',
+      envSeparationNote: 'Avoid polluting Production traffic with Preview test visits.',
+      freeTierNote: 'Standard GA4 property is free.',
+      commercialLimitNote: 'Requires explicit user consent before firing analytics events.',
+      estimatedCostNote: '$0.',
+      troubleshooting: 'Verify banner consent state if no events appear in Realtime.',
+      requiresOwnerApproval: false,
+      detail: env.VITE_GA4_MEASUREMENT_ID ? 'Consent Mode v2 gated.' : 'Measurement ID unset.',
+      setupHint: 'Set VITE_GA4_MEASUREMENT_ID.',
+    }),
+    attachProbe({
+      id: 'adsense', priority: 'P1', name: 'Google AdSense & CMP', category: 'Monetization',
+      registrationUrl: 'https://www.google.com/adsense/',
+      status: adsClient ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Consent-gated display ads across 8 placements using publisher ca-pub-3643806559525282.',
+      dependencies: ['vercel', 'gsc'],
+      requiredEnv: ['ADSENSE_CLIENT_ID', 'VITE_ADSENSE_CLIENT_ID', 'ADSENSE_OAUTH_CLIENT_ID', 'ADSENSE_OAUTH_CLIENT_SECRET', 'ADSENSE_OAUTH_REFRESH_TOKEN', 'ADSENSE_ACCOUNT_ID'],
+      requiredOrOptional: 'recommended',
+      howToObtain: 'AdSense Console → Sites & Ads → real Ad Unit Slot IDs (never fake IDs).',
+      vercelPlacement: 'Production only (OAuth tokens server-only)',
+      envSeparationNote: 'Never send real ad requests from Preview or Admin CMS previews.',
+      freeTierNote: 'Revenue-share program.',
+      commercialLimitNote: 'Requires Google domain approval and certified CMP for EEA/UK users.',
+      estimatedCostNote: '$0 cost.',
+      troubleshooting: 'Check https://vista24.asia/ads.txt returns 200 text/plain.',
+      requiresOwnerApproval: true,
+      detail: `Publisher ${adsClient || 'unset'}; /ads.txt live.`,
+      setupHint: 'Add real Slot IDs in Admin CMS → Monetization and verify CMP.',
     }),
 
-    // P2 — Optional Expansion & Commercial
+    // P2 — PayOS, Ecosystem Integrations & Core Social Distribution (7)
     attachProbe({
-      id: 'groq', priority: 'P2', name: 'Groq Fallback API', category: 'AI',
-      registrationUrl: 'https://console.groq.com/',
-      status: env.GROQ_API_KEY ? 'CONFIGURED' : 'NOT CONFIGURED',
-      purpose: 'Fast secondary AI fallback when Gemini hits rate limits.',
-      requiredEnv: ['GROQ_API_KEY'],
+      id: 'payos', priority: 'P2', name: 'PayOS (Vietnam VietQR)', category: 'Commercial',
+      registrationUrl: 'https://payos.vn/',
+      status: !billingOn ? 'DISABLED' : payosCreds ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Optional Vietnam bank-transfer/VietQR adapter with HMAC-SHA256 webhook verification.',
+      dependencies: ['firebase_firestore', 'redis'],
+      requiredEnv: ['VISTA_ENABLE_BILLING', 'PAYOS_CLIENT_ID', 'PAYOS_API_KEY', 'PAYOS_CHECKSUM_KEY'],
       requiredOrOptional: 'optional',
-      howToObtain: 'Groq Console → API Keys.',
+      howToObtain: 'PayOS Dashboard → Channels → copy Client ID, API Key, and Checksum Key.',
       vercelPlacement: 'Server-only encrypted env',
-      envSeparationNote: 'Optional across environments.',
-      freeTierNote: 'Free tier with RPM caps.',
-      commercialLimitNote: 'Usage-based paid tier for higher throughput.',
-      estimatedCostNote: '$0 free tier; pay-as-you-go if exceeded.',
-      troubleshooting: 'Automatic fallback activates after Gemini failure.',
-      requiresOwnerApproval: false,
-      detail: env.GROQ_API_KEY ? 'Fallback key present.' : 'Optional fallback unset.',
-      setupHint: 'Set GROQ_API_KEY in server env.',
+      envSeparationNote: 'Keep VISTA_ENABLE_BILLING=false in Preview unless testing sandbox.',
+      freeTierNote: 'No fixed cost while disabled.',
+      commercialLimitNote: 'Requires business/bank verification & Vietnamese tax compliance.',
+      estimatedCostNote: 'Disabled ($0) until owner enables billing.',
+      troubleshooting: 'Webhook signature check uses timing-safe HMAC-SHA256 over sorted keys.',
+      requiresOwnerApproval: true,
+      detail: billingOn ? (payosCreds ? 'PayOS credentials present.' : 'Billing ON but PayOS keys missing.') : 'Adapter ready; DISABLED until VISTA_ENABLE_BILLING=true.',
+      setupHint: 'Set PAYOS_CLIENT_ID, PAYOS_API_KEY, PAYOS_CHECKSUM_KEY after owner approval.',
     }),
     attachProbe({
-      id: 'openrouter', priority: 'P2', name: 'OpenRouter Fallback API', category: 'AI',
-      registrationUrl: 'https://openrouter.ai/',
-      status: env.OPENROUTER_API_KEY ? 'CONFIGURED' : 'NOT CONFIGURED',
-      purpose: 'Tertiary multi-model AI gateway fallback.',
-      requiredEnv: ['OPENROUTER_API_KEY'],
-      requiredOrOptional: 'optional',
-      howToObtain: 'OpenRouter → Keys → create capped key.',
-      vercelPlacement: 'Server-only encrypted env',
-      envSeparationNote: 'Set spend caps per key.',
-      freeTierNote: 'Select free models with rate limits.',
-      commercialLimitNote: 'Prepaid credit model for paid models.',
-      estimatedCostNote: '$0 free models; prepaid otherwise.',
-      troubleshooting: 'Set strict spend limit in OpenRouter dashboard.',
-      requiresOwnerApproval: false,
-      detail: env.OPENROUTER_API_KEY ? 'Fallback key present.' : 'Optional fallback unset.',
-      setupHint: 'Set OPENROUTER_API_KEY in server env.',
-    }),
-    attachProbe({
-      id: 'socivi', priority: 'P2', name: 'SOCIVI Scheduler Webhook', category: 'Distribution',
+      id: 'socivi', priority: 'P2', name: 'SOCIVI Scheduler Webhook', category: 'Ecosystem',
       registrationUrl: 'https://vista24.asia/admin',
-      status: env.SOCIVI_WEBHOOK_URL ? 'CONFIGURED' : 'NOT CONFIGURED',
-      purpose: 'Outbound signed webhook for human-approved social scheduling.',
+      status: env.SOCIVI_WEBHOOK_URL && env.SOCIVI_WEBHOOK_SECRET ? 'CONFIGURED' : env.SOCIVI_WEBHOOK_URL ? 'DEGRADED' : 'NOT CONFIGURED',
+      purpose: 'Bidirectional HMAC-SHA256 signed contract for human-approved social scheduling & incidents.',
+      dependencies: ['firebase_auth'],
       requiredEnv: ['SOCIVI_WEBHOOK_URL', 'SOCIVI_WEBHOOK_SECRET'],
       requiredOrOptional: 'optional',
       howToObtain: 'Copy HTTPS webhook URL and shared secret from your SOCIVI/scheduler account.',
       vercelPlacement: 'Server-only encrypted env (Production)',
-      envSeparationNote: 'Keep unset in Preview to prevent accidental public posts.',
+      envSeparationNote: 'Keep unset in Preview to use dry-run mode safely.',
       freeTierNote: 'External scheduler pricing applies.',
-      commercialLimitNote: 'Only dispatches after human approval in Social workspace.',
+      commercialLimitNote: 'Only dispatches after human approval in Social/Ecosystem workspace.',
       estimatedCostNote: '$0 on VISTA24 side.',
-      troubleshooting: 'URL must use HTTPS public host (SSRF guard blocks internal IPs).',
+      troubleshooting: 'URL must use HTTPS public host; inbound webhook requires SHA-256 HMAC header.',
       requiresOwnerApproval: true,
-      detail: env.SOCIVI_WEBHOOK_URL ? 'Webhook URL set.' : 'Optional webhook unset.',
+      detail: env.SOCIVI_WEBHOOK_URL && env.SOCIVI_WEBHOOK_SECRET ? 'Webhook URL & HMAC secret set.' : 'Dry-run adapter active until URL & secret are configured.',
       setupHint: 'Set SOCIVI_WEBHOOK_URL & SOCIVI_WEBHOOK_SECRET.',
+    }),
+    attachProbe({
+      id: 'tim_tech_hub', priority: 'P2', name: 'TIM Tech Hub Bridge', category: 'Ecosystem',
+      registrationUrl: 'https://vista24.asia/admin',
+      status: env.TIM_TECH_HUB_WEBHOOK_URL && env.TIM_TECH_HUB_WEBHOOK_SECRET ? 'CONFIGURED' : env.TIM_TECH_HUB_WEBHOOK_URL ? 'DEGRADED' : 'NOT CONFIGURED',
+      purpose: 'Ecosystem contract for sharing approved technology briefs, health snapshots & incidents.',
+      dependencies: ['firebase_auth'],
+      requiredEnv: ['TIM_TECH_HUB_WEBHOOK_URL', 'TIM_TECH_HUB_WEBHOOK_SECRET'],
+      requiredOrOptional: 'optional',
+      howToObtain: 'Configure signed HTTPS endpoint and shared secret from TIM Tech Hub.',
+      vercelPlacement: 'Server-only encrypted env (Production)',
+      envSeparationNote: 'Keep unset in Preview/Demo to stay in dry-run mode.',
+      freeTierNote: 'Internal ecosystem webhook.',
+      commercialLimitNote: 'Dispatches only after human approval.',
+      estimatedCostNote: '$0.',
+      troubleshooting: 'URL must use public HTTPS host; inbound webhook verifies HMAC-SHA256.',
+      requiresOwnerApproval: true,
+      detail: env.TIM_TECH_HUB_WEBHOOK_URL && env.TIM_TECH_HUB_WEBHOOK_SECRET ? 'Webhook URL & HMAC secret set.' : 'Dry-run adapter active until URL & secret are configured.',
+      setupHint: 'Set TIM_TECH_HUB_WEBHOOK_URL & TIM_TECH_HUB_WEBHOOK_SECRET.',
     }),
     attachProbe({
       id: 'facebook', priority: 'P2', name: 'Facebook Page API', category: 'Distribution',
       registrationUrl: 'https://developers.facebook.com/',
       status: env.FACEBOOK_PAGE_ID && env.FACEBOOK_PAGE_ACCESS_TOKEN ? 'CONFIGURED' : 'NOT CONFIGURED',
       purpose: 'Official Meta Graph API publishing for approved posts.',
+      dependencies: ['firebase_auth'],
       requiredEnv: ['FACEBOOK_PAGE_ID', 'FACEBOOK_PAGE_ACCESS_TOKEN'],
       requiredOrOptional: 'optional',
       howToObtain: 'Meta for Developers → App → Page Access Token.',
@@ -743,6 +762,7 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       registrationUrl: 'https://www.linkedin.com/developers/',
       status: env.LINKEDIN_ORG_URN && env.LINKEDIN_ACCESS_TOKEN ? 'CONFIGURED' : 'NOT CONFIGURED',
       purpose: 'Official LinkedIn Company Page publishing for approved briefs.',
+      dependencies: ['firebase_auth'],
       requiredEnv: ['LINKEDIN_ORG_URN', 'LINKEDIN_ACCESS_TOKEN'],
       requiredOrOptional: 'optional',
       howToObtain: 'LinkedIn Developers → Organization Community Management API.',
@@ -761,6 +781,7 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       registrationUrl: 'https://developers.facebook.com/docs/threads',
       status: env.THREADS_USER_ID && env.THREADS_ACCESS_TOKEN ? 'CONFIGURED' : 'NOT CONFIGURED',
       purpose: 'Official Threads publishing for concise approved updates.',
+      dependencies: ['firebase_auth'],
       requiredEnv: ['THREADS_USER_ID', 'THREADS_ACCESS_TOKEN'],
       requiredOrOptional: 'optional',
       howToObtain: 'Meta for Developers → Threads API setup.',
@@ -779,6 +800,7 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       registrationUrl: 'https://core.telegram.org/bots',
       status: env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHANNEL_ID ? 'CONFIGURED' : 'NOT CONFIGURED',
       purpose: 'Instant channel broadcasts for approved breaking/daily briefs.',
+      dependencies: ['firebase_auth'],
       requiredEnv: ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHANNEL_ID'],
       requiredOrOptional: 'optional',
       howToObtain: 'Create bot via @BotFather and add bot as channel admin.',
@@ -792,65 +814,14 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       detail: env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHANNEL_ID ? 'Credentials present.' : 'Not configured (returns 503).',
       setupHint: 'Set TELEGRAM_BOT_TOKEN & TELEGRAM_CHANNEL_ID.',
     }),
+
+    // P3 — Optional Expansion (Alternative Gateways, AI Fallbacks & Video) (5)
     attachProbe({
-      id: 'youtube', priority: 'P2', name: 'YouTube Data API', category: 'Distribution',
-      registrationUrl: 'https://console.cloud.google.com/apis/library/youtube.googleapis.com',
-      status: env.YOUTUBE_API_KEY && env.YOUTUBE_CHANNEL_ID ? 'CONFIGURED' : 'NOT CONFIGURED',
-      purpose: 'Optional video distribution metadata & channel sync for approved briefings.',
-      requiredEnv: ['YOUTUBE_CHANNEL_ID', 'YOUTUBE_API_KEY'],
-      requiredOrOptional: 'optional',
-      howToObtain: 'Enable YouTube Data API v3 in Google Cloud and copy channel ID.',
-      vercelPlacement: 'Server-only encrypted env (Production)',
-      envSeparationNote: 'Keep unset in Preview/Demo.',
-      freeTierNote: 'Free daily API quota units apply.',
-      commercialLimitNote: 'Strict upload/read quota per day.',
-      estimatedCostNote: '$0 within free quota.',
-      troubleshooting: 'Returns 503 NOT_CONFIGURED until credentials are supplied.',
-      requiresOwnerApproval: true,
-      detail: env.YOUTUBE_API_KEY && env.YOUTUBE_CHANNEL_ID ? 'Credentials present.' : 'Not configured (returns 503).',
-      setupHint: 'Set YOUTUBE_CHANNEL_ID & YOUTUBE_API_KEY.',
-    }),
-    attachProbe({
-      id: 'tiktok', priority: 'P2', name: 'TikTok Content Posting API', category: 'Distribution',
-      registrationUrl: 'https://developers.tiktok.com/',
-      status: env.TIKTOK_ACCESS_TOKEN && env.TIKTOK_OPEN_ID ? 'CONFIGURED' : 'NOT CONFIGURED',
-      purpose: 'Optional short-video distribution queue for human-approved updates.',
-      requiredEnv: ['TIKTOK_OPEN_ID', 'TIKTOK_ACCESS_TOKEN'],
-      requiredOrOptional: 'optional',
-      howToObtain: 'TikTok for Developers → App → Content Posting API approval.',
-      vercelPlacement: 'Server-only encrypted env (Production)',
-      envSeparationNote: 'Keep unset in Preview/Demo.',
-      freeTierNote: 'Free API access subject to TikTok app review.',
-      commercialLimitNote: 'Requires content moderation compliance.',
-      estimatedCostNote: '$0.',
-      troubleshooting: 'Returns 503 NOT_CONFIGURED until access token exists.',
-      requiresOwnerApproval: true,
-      detail: env.TIKTOK_ACCESS_TOKEN && env.TIKTOK_OPEN_ID ? 'Credentials present.' : 'Not configured (returns 503).',
-      setupHint: 'Set TIKTOK_OPEN_ID & TIKTOK_ACCESS_TOKEN.',
-    }),
-    attachProbe({
-      id: 'tim_tech_hub', priority: 'P2', name: 'TIM Tech Hub Webhook', category: 'Distribution',
-      registrationUrl: 'https://vista24.asia/admin',
-      status: env.TIM_TECH_HUB_WEBHOOK_URL ? 'CONFIGURED' : 'NOT CONFIGURED',
-      purpose: 'Optional ecosystem webhook for sharing approved technology briefs with TIM Tech Hub.',
-      requiredEnv: ['TIM_TECH_HUB_WEBHOOK_URL', 'TIM_TECH_HUB_WEBHOOK_SECRET'],
-      requiredOrOptional: 'optional',
-      howToObtain: 'Configure signed HTTPS endpoint from TIM Tech Hub.',
-      vercelPlacement: 'Server-only encrypted env (Production)',
-      envSeparationNote: 'Keep unset in Preview/Demo.',
-      freeTierNote: 'Internal ecosystem webhook.',
-      commercialLimitNote: 'Dispatches only after human approval.',
-      estimatedCostNote: '$0.',
-      troubleshooting: 'URL must use public HTTPS host (SSRF guard active).',
-      requiresOwnerApproval: true,
-      detail: env.TIM_TECH_HUB_WEBHOOK_URL ? 'Webhook URL set.' : 'Optional webhook unset.',
-      setupHint: 'Set TIM_TECH_HUB_WEBHOOK_URL & TIM_TECH_HUB_WEBHOOK_SECRET.',
-    }),
-    attachProbe({
-      id: 'payments_existing', priority: 'P2', name: 'Stripe / VNPay / MoMo', category: 'Commercial',
+      id: 'payments_existing', priority: 'P3', name: 'Stripe / VNPay / MoMo', category: 'Commercial',
       registrationUrl: 'https://dashboard.stripe.com/',
       status: !billingOn ? 'DISABLED' : existingPayCreds ? 'CONFIGURED' : 'NOT CONFIGURED',
       purpose: 'Optional card/wallet payment processors (strictly disabled until approved).',
+      dependencies: ['firebase_firestore', 'redis'],
       requiredEnv: ['VISTA_ENABLE_BILLING', 'STRIPE_SECRET_KEY', 'VNPAY_HASH_SECRET', 'MOMO_SECRET_KEY'],
       requiredOrOptional: 'optional',
       howToObtain: 'Register merchant account with Stripe, VNPay, or MoMo.',
@@ -865,22 +836,80 @@ export function getIntegrationHub(env = process.env): IntegrationHubItem[] {
       setupHint: 'Configure merchant credentials + legal approval before enabling.',
     }),
     attachProbe({
-      id: 'payos', priority: 'P2', name: 'PayOS (Vietnam VietQR)', category: 'Commercial',
-      registrationUrl: 'https://payos.vn/',
-      status: !billingOn ? 'DISABLED' : payosCreds ? 'CONFIGURED' : 'NOT CONFIGURED',
-      purpose: 'Optional Vietnam bank-transfer/VietQR adapter with HMAC-SHA256 webhook verification.',
-      requiredEnv: ['VISTA_ENABLE_BILLING', 'PAYOS_CLIENT_ID', 'PAYOS_API_KEY', 'PAYOS_CHECKSUM_KEY'],
+      id: 'groq', priority: 'P3', name: 'Groq Fallback API', category: 'AI',
+      registrationUrl: 'https://console.groq.com/',
+      status: env.GROQ_API_KEY ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Fast secondary AI fallback when Gemini hits rate limits.',
+      dependencies: ['gemini'],
+      requiredEnv: ['GROQ_API_KEY'],
       requiredOrOptional: 'optional',
-      howToObtain: 'PayOS Dashboard → Channels → copy Client ID, API Key, and Checksum Key.',
+      howToObtain: 'Groq Console → API Keys.',
       vercelPlacement: 'Server-only encrypted env',
-      envSeparationNote: 'Keep VISTA_ENABLE_BILLING=false in Preview unless testing sandbox.',
-      freeTierNote: 'No fixed cost while disabled.',
-      commercialLimitNote: 'Requires business/bank verification & Vietnamese tax compliance.',
-      estimatedCostNote: 'Disabled ($0) until owner enables billing.',
-      troubleshooting: 'Webhook signature check uses timing-safe HMAC-SHA256 over sorted keys.',
+      envSeparationNote: 'Optional across environments.',
+      freeTierNote: 'Free tier with RPM caps.',
+      commercialLimitNote: 'Usage-based paid tier for higher throughput.',
+      estimatedCostNote: '$0 free tier; pay-as-you-go if exceeded.',
+      troubleshooting: 'Automatic fallback activates after Gemini failure.',
+      requiresOwnerApproval: false,
+      detail: env.GROQ_API_KEY ? 'Fallback key present.' : 'Optional fallback unset.',
+      setupHint: 'Set GROQ_API_KEY in server env.',
+    }),
+    attachProbe({
+      id: 'openrouter', priority: 'P3', name: 'OpenRouter Fallback API', category: 'AI',
+      registrationUrl: 'https://openrouter.ai/',
+      status: env.OPENROUTER_API_KEY ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Tertiary multi-model AI gateway fallback.',
+      dependencies: ['gemini'],
+      requiredEnv: ['OPENROUTER_API_KEY'],
+      requiredOrOptional: 'optional',
+      howToObtain: 'OpenRouter → Keys → create capped key.',
+      vercelPlacement: 'Server-only encrypted env',
+      envSeparationNote: 'Set spend caps per key.',
+      freeTierNote: 'Select free models with rate limits.',
+      commercialLimitNote: 'Prepaid credit model for paid models.',
+      estimatedCostNote: '$0 free models; prepaid otherwise.',
+      troubleshooting: 'Set strict spend limit in OpenRouter dashboard.',
+      requiresOwnerApproval: false,
+      detail: env.OPENROUTER_API_KEY ? 'Fallback key present.' : 'Optional fallback unset.',
+      setupHint: 'Set OPENROUTER_API_KEY in server env.',
+    }),
+    attachProbe({
+      id: 'youtube', priority: 'P3', name: 'YouTube Data API', category: 'Distribution',
+      registrationUrl: 'https://console.cloud.google.com/apis/library/youtube.googleapis.com',
+      status: env.YOUTUBE_API_KEY && env.YOUTUBE_CHANNEL_ID ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Optional video distribution metadata & channel sync for approved briefings.',
+      dependencies: ['firebase_auth'],
+      requiredEnv: ['YOUTUBE_CHANNEL_ID', 'YOUTUBE_API_KEY'],
+      requiredOrOptional: 'optional',
+      howToObtain: 'Enable YouTube Data API v3 in Google Cloud and copy channel ID.',
+      vercelPlacement: 'Server-only encrypted env (Production)',
+      envSeparationNote: 'Keep unset in Preview/Demo.',
+      freeTierNote: 'Free daily API quota units apply.',
+      commercialLimitNote: 'Strict upload/read quota per day.',
+      estimatedCostNote: '$0 within free quota.',
+      troubleshooting: 'Returns 503 NOT_CONFIGURED until credentials are supplied.',
       requiresOwnerApproval: true,
-      detail: billingOn ? (payosCreds ? 'PayOS credentials present.' : 'Billing ON but PayOS keys missing.') : 'Adapter ready; DISABLED until VISTA_ENABLE_BILLING=true.',
-      setupHint: 'Set PAYOS_CLIENT_ID, PAYOS_API_KEY, PAYOS_CHECKSUM_KEY after owner approval.',
+      detail: env.YOUTUBE_API_KEY && env.YOUTUBE_CHANNEL_ID ? 'Credentials present.' : 'Not configured (returns 503).',
+      setupHint: 'Set YOUTUBE_CHANNEL_ID & YOUTUBE_API_KEY.',
+    }),
+    attachProbe({
+      id: 'tiktok', priority: 'P3', name: 'TikTok Content Posting API', category: 'Distribution',
+      registrationUrl: 'https://developers.tiktok.com/',
+      status: env.TIKTOK_ACCESS_TOKEN && env.TIKTOK_OPEN_ID ? 'CONFIGURED' : 'NOT CONFIGURED',
+      purpose: 'Optional short-video distribution queue for human-approved updates.',
+      dependencies: ['firebase_auth'],
+      requiredEnv: ['TIKTOK_OPEN_ID', 'TIKTOK_ACCESS_TOKEN'],
+      requiredOrOptional: 'optional',
+      howToObtain: 'TikTok for Developers → App → Content Posting API approval.',
+      vercelPlacement: 'Server-only encrypted env (Production)',
+      envSeparationNote: 'Keep unset in Preview/Demo.',
+      freeTierNote: 'Free API access subject to TikTok app review.',
+      commercialLimitNote: 'Requires content moderation compliance.',
+      estimatedCostNote: '$0.',
+      troubleshooting: 'Returns 503 NOT_CONFIGURED until access token exists.',
+      requiresOwnerApproval: true,
+      detail: env.TIKTOK_ACCESS_TOKEN && env.TIKTOK_OPEN_ID ? 'Credentials present.' : 'Not configured (returns 503).',
+      setupHint: 'Set TIKTOK_OPEN_ID & TIKTOK_ACCESS_TOKEN.',
     }),
   ];
 }
@@ -955,16 +984,28 @@ export function getCostControlSnapshot(env = process.env) {
   const aiUsage = getAiUsageSnapshot();
   const persistence = getPersistenceStatus(env);
   const _storage = getStorageStatusSnapshot();
-  const dailyQuota = Number(env.VISTA_AI_DAILY_QUOTA || 800);
+  const dailyQuota = Math.max(1, Number(env.VISTA_AI_DAILY_QUOTA || 800));
+  const monthlyQuota = Math.max(1, Number(env.VISTA_AI_MONTHLY_QUOTA || 15000));
+  const rawMonthlyBudget = Number(env.VISTA_AI_MONTHLY_BUDGET_USD ?? 0);
+  const monthlyBudgetUsd = Number.isFinite(rawMonthlyBudget) && rawMonthlyBudget >= 0 ? rawMonthlyBudget : 0;
+  const alertThresholdPct = 80;
   const usedToday = Number(aiUsage.requests || 0);
-  const pct = dailyQuota > 0 ? Math.min(100, Math.round((usedToday / dailyQuota) * 100)) : 0;
+  const dailyPct = Math.min(100, Math.round((usedToday / dailyQuota) * 100));
+  const monthlyPct = Math.min(100, Math.round((usedToday / monthlyQuota) * 100));
   return {
     paidServicesAutoEnabled: false,
+    autoSwitchToPaid: false,
+    freeTierOnlyEnforced: monthlyBudgetUsd === 0,
+    monthlyBudgetUsd,
+    alertThresholdPct,
     aiBudget: {
       dailyRequestCap: dailyQuota,
+      monthlyRequestCap: monthlyQuota,
       requestsToday: usedToday,
-      utilizationPct: pct,
-      alertTriggered: pct >= 80,
+      utilizationPct: dailyPct,
+      monthlyUtilizationPct: monthlyPct,
+      alertTriggered: dailyPct >= alertThresholdPct || monthlyPct >= alertThresholdPct,
+      gracefulDegradation: 'return_503_no_provider_or_cached_summary',
       fallbackOrder: ['gemini', 'groq', 'openrouter'],
     },
     caching: {
@@ -973,6 +1014,7 @@ export function getCostControlSnapshot(env = process.env) {
     },
     recommendations: [
       'Giữ bộ đệm SWR trên Vercel Edge để giảm số lần đọc Firestore và RSS.',
+      'Giữ VISTA_AI_MONTHLY_BUDGET_USD=0 cho tới khi chủ sở hữu phê duyệt ngân sách trả phí.',
       'Chỉ kích hoạt gói trả phí Redis/Email/AI sau khi lưu lượng vượt hạn mức miễn phí.',
     ],
   };
@@ -1054,6 +1096,93 @@ export function buildNonDestructiveBackupExport() {
     crmCount: crmRecords.size,
     inquiriesCount: listCommercialInquiries().length,
     financeOverview: getFinanceOverview(),
+  };
+}
+
+export function getGoLiveControlCenterSnapshot(env = process.env) {
+  const integrations = getIntegrationHub(env);
+  const auth = getAuthRuntimeStatus(env);
+  const persistence = getPersistenceStatus(env);
+  const costControl = getCostControlSnapshot(env);
+  const security = getSecurityCenterSnapshot();
+  const sources = getSourceHealthSnapshot();
+  const flags = getVistaFeatureFlags();
+  const deadLetterCount = listDeadLetterJobs().length;
+  const ecosystemIncidents = getEcosystemIncidentSummary();
+  const demoModeEnabled = String(env.VISTA_DEMO_MODE || '').trim().toLowerCase() === 'true';
+  const newsletterSenderVerified =
+    String(env.NEWSLETTER_SENDER_VERIFIED || '').trim().toLowerCase() === 'true';
+
+  const countByPriority = (priority: SetupPriority) => {
+    const items = integrations.filter((i) => i.priority === priority);
+    return {
+      total: items.length,
+      verifiedOrConfigured: items.filter((i) => i.status === 'VERIFIED' || i.status === 'CONFIGURED').length,
+      degradedOrFailed: items.filter((i) => i.status === 'DEGRADED' || i.status === 'FAILED').length,
+      disabled: items.filter((i) => i.status === 'DISABLED').length,
+      notConfigured: items.filter((i) => i.status === 'NOT CONFIGURED').length,
+    };
+  };
+
+  return {
+    generatedAt: new Date().toISOString(),
+    releaseVersion: VISTA_VERSION,
+    deployment: {
+      runtime: env.VERCEL ? 'vercel' : 'local_node',
+      environment: env.VERCEL_ENV || env.NODE_ENV || 'development',
+      siteUrl: env.APP_URL || 'https://vista24.asia',
+      livePreviewVerified: false,
+      note: env.VERCEL
+        ? 'Running in Vercel runtime.'
+        : 'Local/container runtime; live Vercel Preview & Production checks remain owner-run.',
+    },
+    health: {
+      healthySources: sources.healthy,
+      totalSources: sources.totalTracked,
+      persistenceMode: persistence.mode,
+      redisConfigured: persistence.redisRestConfigured,
+      clientFirestoreDurable: persistence.clientFirestoreDurable,
+    },
+    safetyLocks: {
+      VISTA_DEMO_MODE: demoModeEnabled,
+      VISTA_ENABLE_AUTO_PUBLISH: flags.autoPublishEnabled,
+      VISTA_ENABLE_BILLING: flags.billingEnabled,
+      VISTA_PUSH_BACKEND_VERIFIED: flags.backgroundPushVerified,
+      NEWSLETTER_SENDER_VERIFIED: newsletterSenderVerified,
+    },
+    readiness: {
+      totalProviders: integrations.length,
+      p0: countByPriority('P0'),
+      p1: countByPriority('P1'),
+      p2: countByPriority('P2'),
+      p3: countByPriority('P3'),
+      authEnforcing: auth.enforcing,
+    },
+    security: {
+      authStrictMode: security.authStrictMode,
+      revocationCheckActive: security.revocationCheckActive,
+      recentDeniedEvents: security.recentSummary.deniedCount,
+      recentErrorEvents: security.recentSummary.errorCount,
+      totalAuditEvents: security.recentSummary.totalEvents,
+    },
+    costControl,
+    ecosystem: [
+      getEcosystemMetadata('socivi', env),
+      getEcosystemMetadata('tim_tech_hub', env),
+    ],
+    incidents: {
+      deadLetterJobs: deadLetterCount,
+      ecosystemOpen: ecosystemIncidents.open,
+      ecosystemCriticalOpen: ecosystemIncidents.criticalOpen,
+      recent: ecosystemIncidents.recent,
+    },
+    backupAndRollback: {
+      backupEndpoint: '/api/ops/export',
+      rollbackGuidePath: 'docs/VISTA24_ROLLBACK_GUIDE.md',
+      safePauseEndpoint: '/api/ops/automation/pause-all',
+    },
+    auditHistory: security.auditLogs.slice(0, 12),
+    integrations,
   };
 }
 

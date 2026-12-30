@@ -73,8 +73,10 @@ import {
 import {
   addFinanceEntry,
   createCrmRecord,
+  getCostControlSnapshot,
   getExecutiveDashboard,
   getFinanceOverview,
+  getGoLiveControlCenterSnapshot,
   getIntegrationHub,
   listAiAgents,
   listCrmRecords,
@@ -83,6 +85,15 @@ import {
   triggerAiAgent,
   updateCrmStage,
 } from '../server/vistaOperations.js';
+import {
+  dispatchEcosystemItem,
+  getEcosystemSnapshot,
+  handleEcosystemInboundWebhook,
+  reportEcosystemIncident,
+  resetEcosystemForTests,
+  signEcosystemPayload,
+  verifyEcosystemSignature,
+} from '../server/vistaEcosystem.js';
 import {
   buildPayosCheckoutGuard,
   computePayosSignature,
@@ -136,7 +147,7 @@ import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
   assert.equal(VISTA_BRAND, 'VISTA24');
-  assert.equal(VISTA_VERSION, '6.0.0-rc.4');
+  assert.equal(VISTA_VERSION, '6.0.0-rc.5');
   assert.equal(VISTA_MODULES.length, 9);
 });
 
@@ -1158,3 +1169,109 @@ test('V6.0.0-rc.4 newsroom role hierarchy, consolidated master data, AI risk, so
   assert.equal(missingInvRefund.ok, false);
   assert.equal(missingInvRefund.status, 404);
 });
+
+test('V6.0.0-rc.5 Go-Live Control Center (P0-P3), free-first monthly cost cap, and SOCIVI/TIM Tech Hub HMAC contracts', async () => {
+  resetOperationsForTests();
+  resetEcosystemForTests();
+
+  // 1. Go-Live Control Center aggregates 24 providers across P0/P1/P2/P3 with dependencies & zero secrets
+  const goLive = getGoLiveControlCenterSnapshot({});
+  assert.equal(goLive.releaseVersion, '6.0.0-rc.5');
+  assert.equal(goLive.readiness.totalProviders, 24);
+  assert.equal(goLive.readiness.p0.total, 6);
+  assert.equal(goLive.readiness.p1.total, 6);
+  assert.equal(goLive.readiness.p2.total, 7);
+  assert.equal(goLive.readiness.p3.total, 5);
+  assert.equal(goLive.safetyLocks.VISTA_DEMO_MODE, false);
+  assert.equal(goLive.safetyLocks.VISTA_ENABLE_AUTO_PUBLISH, false);
+  assert.equal(goLive.safetyLocks.VISTA_ENABLE_BILLING, false);
+  assert.equal(goLive.safetyLocks.VISTA_PUSH_BACKEND_VERIFIED, false);
+  assert.equal(goLive.safetyLocks.NEWSLETTER_SENDER_VERIFIED, false);
+  for (const p of goLive.integrations) {
+    assert.ok(Array.isArray(p.dependencies), `Missing dependencies array on ${p.id}`);
+    assert.ok(!('secret' in p) && !('apiKey' in p));
+  }
+
+  // 2. Free-first monthly cost cap defaults to $0 and never auto-switches to paid
+  const cost = getCostControlSnapshot({});
+  assert.equal(cost.monthlyBudgetUsd, 0);
+  assert.equal(cost.freeTierOnlyEnforced, true);
+  assert.equal(cost.autoSwitchToPaid, false);
+  assert.equal(cost.paidServicesAutoEnabled, false);
+  assert.ok(cost.aiBudget.monthlyRequestCap >= cost.aiBudget.dailyRequestCap);
+
+  // 3. SOCIVI & TIM Tech Hub enforce human approval, dry-run mode when unset, and timing-safe HMAC verification
+  const blockedDispatch = await dispatchEcosystemItem({
+    platform: 'socivi',
+    title: 'Morning Briefing',
+    summary: 'Test summary',
+    humanApproved: false,
+    actor: 'admin@vista24.asia',
+    env: {},
+  });
+  assert.equal(blockedDispatch.ok, false);
+  assert.equal(blockedDispatch.status, 409);
+
+  const dryRunDispatch = await dispatchEcosystemItem({
+    platform: 'tim_tech_hub',
+    title: 'AI Chip Digest',
+    summary: 'Verified brief for dry-run check',
+    humanApproved: true,
+    actor: 'admin@vista24.asia',
+    env: {},
+  });
+  assert.equal(dryRunDispatch.ok, true);
+  assert.equal(dryRunDispatch.status, 202);
+  assert.equal(dryRunDispatch.mode, 'dry_run_unconfigured');
+  assert.equal(dryRunDispatch.item?.distributionStatus, 'dry_run_recorded');
+
+  // Inbound webhook fails closed when secret is unset
+  const unconfigured = handleEcosystemInboundWebhook({
+    platform: 'socivi',
+    rawBody: '{"event":"status.update"}',
+    signatureHeader: '',
+    parsedBody: { event: 'status.update' },
+    env: {},
+  });
+  assert.equal(unconfigured.ok, false);
+  assert.equal(unconfigured.status, 503);
+
+  // Rejects bad HMAC signature and accepts valid timing-safe HMAC signature
+  const secret = 'rc5-test-shared-secret';
+  const raw = JSON.stringify({ event: 'incident.report', severity: 'warning', summary: 'Queue lag observed' });
+  const badSig = handleEcosystemInboundWebhook({
+    platform: 'socivi',
+    rawBody: raw,
+    signatureHeader: `sha256=${'0'.repeat(64)}`,
+    parsedBody: JSON.parse(raw),
+    env: { SOCIVI_WEBHOOK_SECRET: secret },
+  });
+  assert.equal(badSig.ok, false);
+  assert.equal(badSig.status, 401);
+
+  const validSig = signEcosystemPayload(raw, secret);
+  assert.equal(verifyEcosystemSignature(raw, `sha256=${validSig}`, secret), true);
+  const okWebhook = handleEcosystemInboundWebhook({
+    platform: 'socivi',
+    rawBody: raw,
+    signatureHeader: `sha256=${validSig}`,
+    parsedBody: JSON.parse(raw),
+    env: { SOCIVI_WEBHOOK_SECRET: secret },
+  });
+  assert.equal(okWebhook.ok, true);
+  assert.equal(okWebhook.status, 200);
+  assert.equal(okWebhook.incident?.source, 'inbound_webhook');
+
+  const inc = reportEcosystemIncident({
+    platform: 'tim_tech_hub',
+    severity: 'info',
+    summary: 'Manual connectivity drill',
+    reportedBy: 'admin@vista24.asia',
+  });
+  assert.equal(inc.ok, true);
+  const snap = getEcosystemSnapshot('socivi', {});
+  assert.equal(snap.project.releaseVersion, '6.0.0-rc.5');
+  assert.ok(snap.incidents.length >= 1);
+  assert.ok(snap.integrationLogs.length >= 1);
+});
+

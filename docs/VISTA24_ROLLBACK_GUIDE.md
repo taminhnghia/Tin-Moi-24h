@@ -1,6 +1,6 @@
-# VISTA24 Rollback & Incident Recovery Guide (`6.0.0-rc.4`)
+# VISTA24 Rollback & Incident Recovery Guide (`6.0.0-rc.5`)
 
-Fast, non-destructive containment and rollback steps for Vercel Production, Firestore rules, automation, AI, ads, and payments.
+Fast, non-destructive containment and rollback steps for Vercel Production, Firestore rules, automation, ecosystem bridges, AI, ads, and payments.
 
 ---
 
@@ -10,8 +10,9 @@ Fast, non-destructive containment and rollback steps for Vercel Production, Fire
 |---|---|---|
 | Looping / failing automation workflow | Pause all workflows immediately | `POST /api/ops/automation/pause-all` (Admin+) |
 | Failed transient job | Retry specific dead-letter queue item | `GET /api/ops/automation/dead-letter` → `POST /api/ops/automation/dead-letter/:id/retry` |
+| Ecosystem webhook issue (SOCIVI / TIM Tech Hub) | Unset `SOCIVI_WEBHOOK_SECRET` / `TIM_TECH_HUB_WEBHOOK_SECRET` (fails closed `503`, outbound reverts to dry-run) | Vercel Env Vars → Redeploy |
 | Bad ad placement / policy alert | Toggle off placement or global AdSense switch | Admin CMS → Monetization Center |
-| Runaway AI cost / outage | Lower `VISTA_AI_DAILY_QUOTA` or unset `GEMINI_API_KEY` (honest `503 NO_PROVIDER`) | Vercel Env Vars → Redeploy |
+| Runaway AI cost / outage | Keep `VISTA_AI_MONTHLY_BUDGET_USD=0`, lower `VISTA_AI_DAILY_QUOTA`, or unset `GEMINI_API_KEY` | Vercel Env Vars → Redeploy |
 | Payment webhook issue | Set `VISTA_ENABLE_BILLING=false` (locks all checkouts to `503`) | Vercel Env Vars → Redeploy |
 | Accidental auto-publish risk | Confirm `VISTA_ENABLE_AUTO_PUBLISH=false` & `VISTA_FEATURE_AUTO_APPROVE=false` | Vercel Env Vars → Redeploy |
 | Broken deployment / UI regression | Trigger **Vercel Instant Rollback** to previous known-good release | Vercel Dashboard → Deployments |

@@ -519,6 +519,7 @@ export default function App() {
   const [newsletterConsent, setNewsletterConsent] = useState(false);
   const [newsletterStatus, setNewsletterStatus] = useState<string | null>(null);
   const [newsletterSubmitting, setNewsletterSubmitting] = useState(false);
+  const [newsletterSignupsEnabled, setNewsletterSignupsEnabled] = useState(false);
   const [adminAdPreview, setAdminAdPreview] = useState<boolean>(() => {
     try {
       return localStorage.getItem('tm24_admin_ad_preview_v1') === '1';
@@ -538,6 +539,17 @@ export default function App() {
       }
       return val;
     });
+  }, []);
+
+  useEffect(() => {
+    fetch('/api/vista/newsletter/editions')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { signupsEnabled?: boolean } | null) => {
+        if (data) setNewsletterSignupsEnabled(Boolean(data.signupsEnabled));
+      })
+      .catch(() => {
+        setNewsletterSignupsEnabled(false);
+      });
   }, []);
 
   useEffect(() => {
@@ -1089,8 +1101,8 @@ export default function App() {
           aiClassified: Boolean(a.aiClassified),
           authorId: 'rss-aggregator',
           authorName: String(a.sourceName || 'Báo chí VN'),
-          viewsCount: Number(a.viewsCount) || 120,
-          publishedAt: String(a.publishedAt || new Date().toISOString()),
+          viewsCount: Number(a.viewsCount) || 0,
+          publishedAt: typeof a.publishedAt === 'string' ? a.publishedAt : '',
           origin: 'rss',
         }));
 
@@ -2362,20 +2374,22 @@ export default function App() {
             >
               {t(lang, 'navLibrary')}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedArticle(null);
-                setActiveView('cms');
-              }}
-              className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
-                activeView === 'cms' && !selectedArticle
-                  ? 'border-red-700 dark:border-red-500 text-stone-950 dark:text-stone-50 font-semibold'
-                  : 'border-transparent hover:text-stone-950 dark:hover:text-stone-50'
-              }`}
-            >
-              {t(lang, 'navCMS')}
-            </button>
+            {userProfile && ROLE_META[userProfile.role].canAccessCMS && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedArticle(null);
+                  setActiveView('cms');
+                }}
+                className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                  activeView === 'cms' && !selectedArticle
+                    ? 'border-red-700 dark:border-red-500 text-stone-950 dark:text-stone-50 font-semibold'
+                    : 'border-transparent hover:text-stone-950 dark:hover:text-stone-50'
+                }`}
+              >
+                {t(lang, 'navCMS')}
+              </button>
+            )}
           </nav>
 
           {/* Zone 3: Mobile Bilingual & Flashcards Hub (replaces Account on Mobile) */}
@@ -2383,11 +2397,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowFlashcardsModal(true)}
+              aria-label="Flashcards"
               className="inline-flex items-center gap-1 h-8 px-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-[11px] font-medium text-stone-800 dark:text-stone-100 active:scale-95 transition-transform whitespace-nowrap"
               title="Flashcards EN"
             >
               <BookOpen className="w-3.5 h-3.5 text-red-700 dark:text-red-400 shrink-0" />
-              <span>Flashcards</span>
+              <span className="hidden min-[400px]:inline">Flashcards</span>
               {vocabCards.length > 0 && (
                 <span className="font-mono text-[10px] font-bold text-red-700 dark:text-red-400">
                   {vocabCards.length}
@@ -4708,35 +4723,43 @@ export default function App() {
             </strong>{' '}
             · {lang === 'vi' ? 'Điểm tin chọn lọc mỗi sáng (tùy chọn).' : 'Optional morning digest.'}
           </div>
-          <form onSubmit={(e) => void handleNewsletterSubmit(e)} className="flex flex-wrap items-center gap-2">
-            <input
-              type="email"
-              required
-              value={newsletterEmail}
-              onChange={(e) => setNewsletterEmail(e.target.value)}
-              placeholder={lang === 'vi' ? 'email@cuaban.com' : 'you@example.com'}
-              className="px-2.5 py-1.5 rounded border border-stone-300 dark:border-stone-700 bg-transparent text-xs w-48"
-            />
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-600 dark:text-stone-400 cursor-pointer">
+          {newsletterSignupsEnabled ? (
+            <form onSubmit={(e) => void handleNewsletterSubmit(e)} className="flex flex-wrap items-center gap-2">
               <input
-                type="checkbox"
-                checked={newsletterConsent}
-                onChange={(e) => setNewsletterConsent(e.target.checked)}
-                className="accent-[#B91C1C]"
+                type="email"
+                required
+                value={newsletterEmail}
+                onChange={(e) => setNewsletterEmail(e.target.value)}
+                placeholder={lang === 'vi' ? 'email@cuaban.com' : 'you@example.com'}
+                className="px-2.5 py-1.5 rounded border border-stone-300 dark:border-stone-700 bg-transparent text-xs w-48"
               />
-              {lang === 'vi' ? 'Đồng ý nhận bản tin' : 'I consent'}
-            </label>
-            <button
-              type="submit"
-              disabled={newsletterSubmitting}
-              className="px-3 py-1.5 rounded bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] font-semibold text-xs disabled:opacity-50 cursor-pointer"
-            >
-              {lang === 'vi' ? 'Đăng ký' : 'Subscribe'}
-            </button>
-            {newsletterStatus && (
-              <span className="text-[11px] text-emerald-700 dark:text-emerald-400">{newsletterStatus}</span>
-            )}
-          </form>
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-600 dark:text-stone-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newsletterConsent}
+                  onChange={(e) => setNewsletterConsent(e.target.checked)}
+                  className="accent-[#B91C1C]"
+                />
+                {lang === 'vi' ? 'Đồng ý nhận bản tin' : 'I consent'}
+              </label>
+              <button
+                type="submit"
+                disabled={newsletterSubmitting}
+                className="px-3 py-1.5 rounded bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] font-semibold text-xs disabled:opacity-50 cursor-pointer"
+              >
+                {lang === 'vi' ? 'Đăng ký' : 'Subscribe'}
+              </button>
+              {newsletterStatus && (
+                <span className="text-[11px] text-emerald-700 dark:text-emerald-400">{newsletterStatus}</span>
+              )}
+            </form>
+          ) : (
+            <span className="text-[11px] text-stone-500 dark:text-stone-400">
+              {lang === 'vi'
+                ? 'Đăng ký mới tạm đóng cho đến khi kích hoạt gửi email.'
+                : 'New signups are paused while email delivery is disabled.'}
+            </span>
+          )}
         </div>
       </footer>
       )}

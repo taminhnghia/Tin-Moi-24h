@@ -1,22 +1,25 @@
-# VISTA24 Go-Live Checklist — `6.0.0-rc.4`
+# VISTA24 Go-Live Checklist (`6.0.0-rc.5`)
 
-## Completed in Code (`6.0.0-rc.4`)
-- [x] Version synced to `6.0.0-rc.4` across `package.json`, client, server, Operations Suite, unit, integration, and E2E suites
-- [x] 11-role newsroom hierarchy (`reader` → `editor_in_chief` → `super_admin`) enforced server-side
-- [x] Consolidated Master Data exposed via `GET /api/vista/master-data` (12 categories, 10-step workflow, 10 social/ecosystem channels, 13 roles)
-- [x] AI Editorial Risk oversight (`assessEditorialAiRisk()`) flags sensitive/uncited AI drafts honestly for human review
-- [x] Coupons/promotions & manual refund request ledger wired behind RBAC while `VISTA_ENABLE_BILLING=false`
-- [x] YouTube, TikTok, and TIM Tech Hub added to social registry & Owner Setup Wizard (24 providers total; honest `503 NOT_CONFIGURED`)
-- [x] Demo mode `X-Robots-Tag: noindex, nofollow`, `<meta name="robots">`, and production-blocked fixtures/reset verified
-- [x] `firestore.indexes.json` created matching real composite queries in `src/`
-- [x] Awaited workflow retry backoff bug (`server/vistaAutomation.ts`) and tablet `768×1024` footer overflow (`src/App.tsx`) fixed
-- [x] All local gates passing: `bun install --frozen-lockfile --dry-run`, `compile_applet`, `lint_applet`, `npm test` (27/27), `npm run test:integration` (34/34), `npm run test:rules` (25/25), `eslint firestore.rules`, Playwright Chromium E2E (5/5 mobile/tablet/desktop)
+Release status: **Release Candidate (`6.0.0-rc.5`) — do NOT promote to `6.0.0` stable until owner-run gates below pass.**
 
-## Required Before Promoting `6.0.0-rc.4` → Stable `6.0.0`
-- [ ] Commit & push `6.0.0-rc.4` to GitHub (`taminhnghia/Tin-Moi-24h`) and confirm all 3 CI jobs pass (`verify`, `firestore-rules-emulator`, `e2e`)
-- [ ] Deploy Vercel Preview, run Playwright against Preview via `VISTA_E2E_BASE_URL`
-- [ ] Deploy `firestore.rules` and `firestore.indexes.json` to Firebase project `gen-lang-client-0963983235`
-- [ ] Provision Upstash Redis REST (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`) in Production
-- [ ] Verify Resend/SMTP DNS (SPF/DKIM/DMARC) before setting `NEWSLETTER_SENDER_VERIFIED=true`
-- [ ] Confirm `vista24.asia` is listed under Firebase Authorized Domains and submit `/sitemap.xml` + `/sitemap-news.xml` in Google Search Console
-- [ ] Keep `VISTA_DEMO_MODE=false`, `VISTA_ENABLE_AUTO_PUBLISH=false`, `VISTA_ENABLE_BILLING=false`, and `VISTA_PUSH_BACKEND_VERIFIED=false` until formal owner sign-off
+## Completed Code-Level Gates (`6.0.0-rc.5`)
+- [x] Version synced to `6.0.0-rc.5` across `package.json`, `src/lib/version.ts`, `server/vistaCore.ts`, `src/components/VistaOperationsSuite.tsx`, tests, and E2E.
+- [x] Unified **Go-Live Control Center** (`OwnerSetupWizard` + `GET /api/ops/go-live`) covering all 24 providers grouped by **P0 → P1 → P2 → P3** with dependencies and zero exposed secrets.
+- [x] Free-first cost controls (`VISTA_AI_MONTHLY_BUDGET_USD=0`, `VISTA_AI_MONTHLY_QUOTA=15000`, `autoSwitchToPaid: false`).
+- [x] **SOCIVI & TIM Tech Hub** integration contracts with HMAC-SHA256 timing-safe webhook verification, dry-run mode, retries, and incident tracking.
+- [x] Static security headers in `vercel.json` matched to Express API (`Referrer-Policy`, `Permissions-Policy`, `X-Permitted-Cross-Domain-Policies`).
+- [x] Safety locks verified off by default: `VISTA_DEMO_MODE=false`, `VISTA_ENABLE_AUTO_PUBLISH=false`, `VISTA_ENABLE_BILLING=false`, `VISTA_PUSH_BACKEND_VERIFIED=false`, `NEWSLETTER_SENDER_VERIFIED=false`.
+- [x] Market data honesty check completed (real external feeds; secondary FX fallback constants replaced with `0`).
+- [x] Build, TypeScript (`tsc --noEmit`), unit (`28/28`), integration (`34/34`), static rules (`25/25`), ESLint rules, HTTP probes (`16/16`), and local Playwright E2E (`5/5`) passed.
+- [x] All release documents reconciled to `6.0.0-rc.5`.
+
+## Owner-Run External Gates (Required Before Stable `6.0.0`)
+- [ ] Push `6.0.0-rc.5` commit to `https://github.com/taminhnghia/Tin-Moi-24h.git`.
+- [ ] Confirm all 3 GitHub Actions jobs pass: `verify`, `firestore-rules-emulator` (JDK 21), and `e2e`.
+- [ ] Deploy Vercel **Preview** first with isolated env vars (`APP_URL` = Preview URL).
+- [ ] Run Playwright against Preview: `VISTA_E2E_BASE_URL=https://<preview>.vercel.app npx playwright test`.
+- [ ] Verify Firestore rules & composite indexes deployed to `ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f`.
+- [ ] Configure **P0** credentials (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `SENTRY_DSN`, Vercel domain `vista24.asia`).
+- [ ] Configure **P1** credentials (`GEMINI_API_KEY`, `RESEND_API_KEY`/SMTP + DNS SPF/DKIM/DMARC, `VITE_GA4_MEASUREMENT_ID`, real AdSense Slot IDs + CMP).
+- [ ] Only when ready for commercial/ecosystem activation: configure **P2** (`SOCIVI_*`, `TIM_TECH_HUB_*`, social tokens, `PAYOS_*` after legal/tax approval) and **P3** (optional expansion).
+- [ ] Flip `VISTA_ENABLE_BILLING`, `VISTA_ENABLE_AUTO_PUBLISH`, or `NEWSLETTER_SENDER_VERIFIED` only after live verification passes.

@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## [6.0.0-rc.5] — 2026-12-29 (Final Acceptance & Go-Live Control Center)
+Baseline cited: `6.0.0-rc.4` (`9547b1438aefd0b09528b52f8602b9592cbf3c05`)
+
+### Added & Reconciled
+- **Unified Go-Live Control Center (`server/vistaOperations.ts`, `src/components/OwnerSetupWizard.tsx`, `GET /api/ops/go-live`):** Upgraded the existing Owner Setup Wizard into a unified P0–P3 Go-Live Control Center displaying release version, runtime/environment status, source/DB health, safety locks, `$0`/mo free-first cost cap, readiness counters across all 24 providers (with `dependencies`), backup export trigger, rollback guide path, incident counts, and recent audit history (zero secrets exposed).
+- **P0–P3 Priority Reclassification & Free-First Cost Controls (`server/vistaOperations.ts`, `.env.example`):** Extended `SetupPriority` to `'P0' | 'P1' | 'P2' | 'P3'` (6 P0, 6 P1, 7 P2, 5 P3) and added `VISTA_AI_MONTHLY_BUDGET_USD=0` and `VISTA_AI_MONTHLY_QUOTA=15000` with `freeTierOnlyEnforced: true`, `autoSwitchToPaid: false`, and `80%` alert threshold.
+- **SOCIVI & TIM Tech Hub Integration Contracts (`server/vistaEcosystem.ts`, `server/apiApp.ts`):** Added typed integration contracts with metadata, health snapshot, publishing queue, approval status, bounded retry helper, incident reporting, bounded logs, honest `dry_run_unconfigured` mode outbound, and timing-safe HMAC-SHA256 inbound webhook verification (`POST /api/ecosystem/:platform/webhook`, failing closed `503` unconfigured / `401` invalid signature) with exact raw-body capture.
+- **Vercel Static Security Headers & Market Data Honesty (`vercel.json`, `server/apiApp.ts`):** Added `Referrer-Policy`, `Permissions-Policy`, and `X-Permitted-Cross-Domain-Policies` to `vercel.json` to match Express API responses; replaced hardcoded partial FX fallback constants with `0`.
+- **Full Bilingual Ops UI (`src/components/VistaOperationsSuite.tsx`):** Fixed stale `(21)` provider label to dynamic `(24)` and localized remaining English labels across `audience`, `finance`, `integrations`, `cost`, and `security` tabs.
+- **Emulator Coverage & Documentation Reconciliation:** Added cross-user `/users` isolation & non-admin enumeration test to `tests/firestore.emulator.test.ts` and reconciled all release docs (including stale `v4.5.0` `docs/KNOWN_LIMITATIONS.md` and `rc.2` `docs/VISTA24_SERVICE_COST_MATRIX.md`).
+- **Verified:** `bun install --frozen-lockfile --dry-run`, `tsc --noEmit` (0 errors), `vite build`, 28/28 unit tests (`3.26s`), 34/34 integration tests (`5.69s`), 25/25 static rules invariants, `eslint firestore.rules` (0 errors/warnings), 16/16 live HTTP probes, 5/5 Chromium E2E across desktop/mobile/tablet (`14.2s`), `bun audit` (0 critical / 0 high / 3 moderate dev/build tooling).
+
 ## [6.0.0-rc.4] — 2026-12-26 (Final Release Hardening & Production Readiness)
 Baseline cited: `6.0.0-rc.3`
 

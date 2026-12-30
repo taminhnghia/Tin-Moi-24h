@@ -1,14 +1,23 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createApiApp } from '../server/apiApp.js';
+import {
+  createApiApp,
+  getCachedFeedsNonBlocking,
+  hydrateLastGoodRssFromDurableStore,
+  inferCategoryHeuristic,
+  parseRssPublishedAt,
+  resetRssCacheForTests,
+} from '../server/apiApp.js';
 import {
   isPrivateOrReservedIp,
   isOriginAllowed,
   redactSecrets,
   setCustomTokenVerifierForTests,
+  setRevocationCheckerForTests,
   type VerifiedVistaUser,
 } from '../server/vistaAuth.js';
+import { setRedisFetchForTests } from '../server/vistaPersistence.js';
 import {
   CircuitBreakerRegistry,
   MemoryLruCacheStore,
@@ -100,7 +109,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(h.status, 200);
     const hj = (await h.json()) as { version: string; brand: string; services: { auth: { serverAuthStrictMode: boolean } } };
     assert.equal(hj.brand, 'VISTA24');
-    assert.equal(hj.version, '6.0.0-rc.4');
+    assert.equal(hj.version, '6.0.0-rc.5');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
     assert.equal(h.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
     assert.equal(h.headers.get('x-permitted-cross-domain-policies'), 'none');
@@ -111,7 +120,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
       version: string;
       integrations: Record<string, string>;
     };
-    assert.equal(stJson.version, '6.0.0-rc.4');
+    assert.equal(stJson.version, '6.0.0-rc.5');
     assert.equal(stJson.integrations.billing, 'DISABLED');
     assert.equal(stJson.integrations.autoPublish, 'DISABLED');
     assert.equal(stJson.integrations.backgroundPush, 'DISABLED');
@@ -596,20 +605,41 @@ describe('VISTA24 Monetization & Google AdSense V1.0', () => {
 });
 
 describe('VISTA24 V4.6 Analytics, Newsletter & SSR SEO', () => {
-  it('validates explicit consent on newsletter and protects subscriber list with admin RBAC', async () => {
-    const badConsent = await fetch(`${baseUrl}/api/vista/newsletter`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'reader@example.com', consentGiven: false, lang: 'vi' }),
-    });
-    assert.equal(badConsent.status, 400);
+  it('gates new newsletter signups when delivery is OFF and enforces consent + admin RBAC when enabled', async () => {
+    const prev = process.env.NEWSLETTER_SENDER_VERIFIED;
+    try {
+      delete process.env.NEWSLETTER_SENDER_VERIFIED;
+      const disabledRes = await fetch(`${baseUrl}/api/vista/newsletter`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'reader@example.com', consentGiven: true, lang: 'vi' }),
+      });
+      assert.equal(disabledRes.status, 503);
+      const disabledJson = (await disabledRes.json()) as { disabled?: boolean };
+      assert.equal(disabledJson.disabled, true);
 
-    const okSub = await fetch(`${baseUrl}/api/vista/newsletter`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'reader@example.com', consentGiven: true, lang: 'vi' }),
-    });
-    assert.equal(okSub.status, 201);
+      const editionsRes = await fetch(`${baseUrl}/api/vista/newsletter/editions`);
+      assert.equal(editionsRes.status, 200);
+      assert.equal(((await editionsRes.json()) as { signupsEnabled?: boolean }).signupsEnabled, false);
+
+      process.env.NEWSLETTER_SENDER_VERIFIED = 'true';
+      const badConsent = await fetch(`${baseUrl}/api/vista/newsletter`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'reader@example.com', consentGiven: false, lang: 'vi' }),
+      });
+      assert.equal(badConsent.status, 400);
+
+      const okSub = await fetch(`${baseUrl}/api/vista/newsletter`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'reader@example.com', consentGiven: true, lang: 'vi' }),
+      });
+      assert.equal(okSub.status, 201);
+    } finally {
+      if (prev === undefined) delete process.env.NEWSLETTER_SENDER_VERIFIED;
+      else process.env.NEWSLETTER_SENDER_VERIFIED = prev;
+    }
 
     const listNoAuth = await fetch(`${baseUrl}/api/vista/newsletter`);
     assert.equal(listNoAuth.status, 401);
@@ -949,11 +979,20 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
 
   it('exposes X-Request-Id, /api/ready, /api/vista/integrations, honest newsletter test, /sitemap-news.xml, and zero fake debate counts', async () => {
     const readyRes = await fetch(`${baseUrl}/api/ready`);
-    assert.equal(readyRes.status, 200);
+    assert.equal(readyRes.status, 503);
     assert.ok(readyRes.headers.get('x-request-id'));
-    const readyJson = (await readyRes.json()) as { ready: boolean; version: string };
-    assert.equal(readyJson.ready, true);
-    assert.equal(readyJson.version, '6.0.0-rc.4');
+    const readyJson = (await readyRes.json()) as {
+      ready: boolean;
+      version: string;
+      revocationCheckActive: boolean;
+      checks: { persistenceDurable: boolean; rssReady: boolean };
+      blockers: string[];
+    };
+    assert.equal(readyJson.ready, false);
+    assert.equal(readyJson.version, '6.0.0-rc.5');
+    assert.equal(readyJson.revocationCheckActive, false);
+    assert.equal(readyJson.checks.persistenceDurable, false);
+    assert.ok(readyJson.blockers.includes('persistence_not_durable'));
 
     assert.equal((await fetch(`${baseUrl}/api/vista/integrations`)).status, 401);
     assert.equal(
@@ -992,7 +1031,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     const newsMs = Date.now() - t0;
     assert.equal(newsSm.status, 200);
     assert.ok(newsMs < 2000, `Expected non-blocking sitemap-news.xml (<2s), got ${newsMs}ms`);
-    assert.ok(['hit', 'stale-while-revalidate', 'cold-fallback'].includes(newsSm.headers.get('x-vista-feed-cache') || ''));
+    assert.ok(['hit', 'stale-while-revalidate', 'empty-degraded'].includes(newsSm.headers.get('x-vista-feed-cache') || ''));
     const newsSmXml = await newsSm.text();
     assert.ok(newsSmXml.includes('xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"'));
 
@@ -1017,7 +1056,7 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
       socialChannels: unknown[];
       releaseFlags: { billingEnabled: boolean; autoPublishEnabled: boolean; v6MasterDataConsolidated: boolean };
     };
-    assert.equal(mdJson.version, '6.0.0-rc.4');
+    assert.equal(mdJson.version, '6.0.0-rc.5');
     assert.equal(mdJson.categories.length, 12);
     assert.equal(mdJson.industries.length, 16);
     assert.equal(mdJson.regions.length, 5);
@@ -1293,6 +1332,172 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     assert.equal(couponsAdmin.status, 200);
     assert.equal(((await couponsAdmin.json()) as { billingActive: boolean }).billingActive, false);
     assert.equal((await fetch(`${baseUrl}/api/commercial/refunds`)).status, 401);
+
+    // V6.0.0-rc.5 Go-Live Control Center & Ecosystem integration contract guards
+    assert.equal((await fetch(`${baseUrl}/api/ops/go-live`)).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/ops/go-live`, { headers: { Authorization: 'Bearer valid-user' } })).status,
+      403,
+    );
+    const goLiveRes = await fetch(`${baseUrl}/api/ops/go-live`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(goLiveRes.status, 200);
+    const goLiveJson = (await goLiveRes.json()) as {
+      releaseVersion: string;
+      readiness: { totalProviders: number; p0: { total: number }; p1: { total: number }; p2: { total: number }; p3: { total: number } };
+      costControl: { freeTierOnlyEnforced: boolean; autoSwitchToPaid: boolean };
+    };
+    assert.equal(goLiveJson.releaseVersion, '6.0.0-rc.5');
+    assert.equal(goLiveJson.readiness.totalProviders, 24);
+    assert.equal(goLiveJson.readiness.p0.total, 6);
+    assert.equal(goLiveJson.readiness.p1.total, 6);
+    assert.equal(goLiveJson.readiness.p2.total, 7);
+    assert.equal(goLiveJson.readiness.p3.total, 5);
+    assert.equal(goLiveJson.costControl.freeTierOnlyEnforced, true);
+    assert.equal(goLiveJson.costControl.autoSwitchToPaid, false);
+
+    assert.equal((await fetch(`${baseUrl}/api/ops/ecosystem/socivi`)).status, 401);
+    const ecoAdmin = await fetch(`${baseUrl}/api/ops/ecosystem/tim_tech_hub`, {
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+    assert.equal(ecoAdmin.status, 200);
+    const ecoJson = (await ecoAdmin.json()) as { project: { deliveryMode: string; releaseVersion: string } };
+    assert.equal(ecoJson.project.deliveryMode, 'dry_run_unconfigured');
+    assert.equal(ecoJson.project.releaseVersion, '6.0.0-rc.5');
+
+    const ecoHookUnconf = await fetch(`${baseUrl}/api/ecosystem/socivi/webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: 'status.update' }),
+    });
+    assert.equal(ecoHookUnconf.status, 503);
+  });
+
+  it('RC4 Issue #2 closure: strict RSS timestamp parsing, chess/sport classification, durable snapshot hydration, and revocation deny-list', async () => {
+    const fixedNow = Date.UTC(2026, 11, 30, 5, 0, 0);
+
+    // 1. Tuoi Tre naive local ICT date with narrow no-break space \u202f
+    assert.equal(
+      parseRssPublishedAt('12/30/2026 10:48:00\u202fAM', undefined, { nowMs: fixedNow }),
+      '2026-12-30T03:48:00.000Z',
+    );
+    // 2. Explicit GMT+7 and RFC-2822 +0700 (including 2-digit year from Thanh Nien)
+    assert.equal(
+      parseRssPublishedAt('Wed, 30 Dec 2026 06:05:00 GMT+7', undefined, { nowMs: fixedNow }),
+      '2026-12-29T23:05:00.000Z',
+    );
+    assert.equal(
+      parseRssPublishedAt('Wed, 30 Dec 26 11:11:00 +0700', undefined, { nowMs: fixedNow }),
+      '2026-12-30T04:11:00.000Z',
+    );
+    // 3. Missing, malformed, and future dates NEVER fabricate "now"
+    assert.equal(parseRssPublishedAt('', '', { nowMs: fixedNow }), null);
+    assert.equal(parseRssPublishedAt('not-a-date', undefined, { nowMs: fixedNow }), null);
+    assert.equal(parseRssPublishedAt('2026-12-31T10:00:00Z', undefined, { nowMs: fixedNow }), null);
+
+    // 4. Tuoi Tre chess article & Vietnamese words containing "ai" must NOT misclassify as cong-nghe
+    assert.equal(
+      inferCategoryHeuristic(
+        'Nữ đại kiện tướng Việt Nam đánh bại người thách thức ngôi nữ hoàng cờ vua',
+        'Kỳ thủ Việt Nam giành chiến thắng quan trọng sau hai giai đoạn thi đấu.',
+        'thoi-su',
+      ),
+      'the-thao',
+    );
+    assert.equal(
+      inferCategoryHeuristic(
+        'Hai doanh nghiệp xuất khẩu tăng trưởng trong giai đoạn cuối năm',
+        'Không ai dự đoán mức lợi nhuận sai lệch so với kỳ vọng.',
+        'thoi-su',
+      ),
+      'kinh-doanh',
+    );
+    assert.equal(
+      inferCategoryHeuristic(
+        'Việt Nam ra mắt mô hình AI mới cho lĩnh vực bán dẫn',
+        'Nghiên cứu chip thế hệ mới.',
+        'thoi-su',
+      ),
+      'cong-nghe',
+    );
+
+    // 5. Durable RSS snapshot hydrates across simulated cold start without starter fallback pollution
+    const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+    const prevTok = process.env.UPSTASH_REDIS_REST_TOKEN;
+    const prevBg = process.env.VISTA_DISABLE_BG_RSS_REFRESH;
+    try {
+      process.env.VISTA_DISABLE_BG_RSS_REFRESH = 'true';
+      resetRssCacheForTests();
+      const cold = getCachedFeedsNonBlocking();
+      assert.equal(cold.cacheState, 'empty-degraded');
+      assert.equal(cold.articles.length, 0);
+
+      process.env.UPSTASH_REDIS_REST_URL = 'https://mock-upstash.example';
+      process.env.UPSTASH_REDIS_REST_TOKEN = 'mock-upstash-token-123456';
+      const capturedAt = '2026-12-29T23:05:00.000Z';
+      const snapshot = {
+        capturedAt,
+        version: 9,
+        origin: 'live_rss',
+        sources: [{ name: 'Tuổi Trẻ', count: 4, ok: true }],
+        articles: [1, 2, 3, 4].map((n) => ({
+          id: `rss-tuoitre-item-${n}`,
+          titleVi: `Tin thật từ Tuổi Trẻ số ${n}`,
+          titleEn: '',
+          summaryVi: `Tóm tắt thật ${n}`,
+          summaryEn: '',
+          contentVi: `Nội dung ${n}`,
+          contentEn: '',
+          category: 'the-thao',
+          sourceName: 'Tuổi Trẻ',
+          sourceUrl: `https://tuoitre.vn/bai-viet-${n}.htm`,
+          imageUrl: '',
+          tags: ['Tuổi Trẻ'],
+          isBreaking: n === 1,
+          isFeatured: n === 1,
+          aiClassified: false,
+          publishedAt: capturedAt,
+          viewsCount: 0,
+        })),
+      };
+      setRedisFetchForTests(
+        async () =>
+          new Response(JSON.stringify({ result: JSON.stringify(snapshot) }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      );
+
+      const hydrated = await hydrateLastGoodRssFromDurableStore(true);
+      assert.equal(hydrated, true);
+      const afterHydrate = getCachedFeedsNonBlocking();
+      assert.equal(afterHydrate.articles.length, 4);
+      assert.equal(afterHydrate.lastGoodSnapshotAt, capturedAt);
+      assert.equal(afterHydrate.articles[0].viewsCount, 0);
+    } finally {
+      setRedisFetchForTests(null);
+      resetRssCacheForTests();
+      if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+      else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+      if (prevTok === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+      else process.env.UPSTASH_REDIS_REST_TOKEN = prevTok;
+      if (prevBg === undefined) delete process.env.VISTA_DISABLE_BG_RSS_REFRESH;
+      else process.env.VISTA_DISABLE_BG_RSS_REFRESH = prevBg;
+    }
+
+    // 6. Token revocation deny-list rejects revoked sessions with 401 AUTH_REVOKED
+    try {
+      setRevocationCheckerForTests(async (uid) => uid === mockRegularUser.uid);
+      const revokedRes = await fetch(`${baseUrl}/api/vista/integrations`, {
+        headers: { Authorization: 'Bearer valid-user' },
+      });
+      assert.equal(revokedRes.status, 401);
+      const revokedBody = (await revokedRes.json()) as { code?: string };
+      assert.equal(revokedBody.code, 'AUTH_REVOKED');
+    } finally {
+      setRevocationCheckerForTests(null);
+    }
   });
 });
 

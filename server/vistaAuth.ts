@@ -17,6 +17,7 @@ import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import type express from 'express';
+import { isRedisRestConfigured, redisRestExecute } from './vistaPersistence.js';
 
 export type VistaRole =
   | 'guest'
@@ -80,6 +81,8 @@ export interface AuthRuntimeStatus {
   enforcing: boolean;
   serverAuthStrictMode: boolean;
   revocationCheckActive: boolean;
+  revocationDenyListActive: boolean;
+  revocationMode: 'iam_revocation' | 'redis_denylist_only' | 'inactive';
   mode: 'google_x509_jwt' | 'unconfigured';
   projectId: string | null;
   certCacheLoaded: boolean;
@@ -179,12 +182,56 @@ let certMap: Record<string, string> = {};
 let certExpiresAt = 0;
 let inFlightCertFetch: Promise<Record<string, string>> | null = null;
 
-// Injectable verifier strictly for automated unit/integration tests
+// Injectable verifier & revocation checker strictly for automated unit/integration tests
 type TokenVerifierFn = (token: string) => Promise<VerifiedVistaUser | null>;
+type RevocationCheckerFn = (uid: string, issuedAtSec: number) => Promise<boolean>;
 let customVerifierForTests: TokenVerifierFn | null = null;
+let customRevocationCheckerForTests: RevocationCheckerFn | null = null;
 
 export function setCustomTokenVerifierForTests(fn: TokenVerifierFn | null): void {
   customVerifierForTests = fn;
+}
+
+export function setRevocationCheckerForTests(fn: RevocationCheckerFn | null): void {
+  customRevocationCheckerForTests = fn;
+}
+
+/**
+ * Bounded session revocation deny-list backed by Upstash Redis REST.
+ * Note: This is NOT a substitute for IAM-backed Firebase Admin Auth `checkRevoked: true`,
+ * which requires a service account on the owner's project. We report both states honestly.
+ */
+export async function revokeUserSessionsInDenyList(
+  uid: string,
+  revokedAfterSec = Math.floor(Date.now() / 1000),
+  ttlSec = 3600,
+): Promise<boolean> {
+  const safeUid = String(uid || '').trim().slice(0, 128);
+  if (!safeUid || !isRedisRestConfigured()) return false;
+  const key = `vista24:revoked:uid:${safeUid}`;
+  const exec = await redisRestExecute<string>([
+    'SET',
+    key,
+    String(Math.max(1, Math.floor(revokedAfterSec))),
+    'EX',
+    Math.max(60, Math.min(86400, Math.floor(ttlSec))),
+  ]);
+  return exec.ok && exec.result === 'OK';
+}
+
+export async function isTokenRevokedViaDenyList(uid: string, issuedAtSec: number): Promise<boolean> {
+  if (!uid) return false;
+  if (customRevocationCheckerForTests) {
+    return customRevocationCheckerForTests(uid, issuedAtSec);
+  }
+  if (!isRedisRestConfigured()) return false;
+  const key = `vista24:revoked:uid:${uid.slice(0, 128)}`;
+  const exec = await redisRestExecute<string | null>(['GET', key], 1500);
+  if (!exec.ok || !exec.result) return false;
+  if (exec.result === '1') return true;
+  const revokedAfter = Number(exec.result);
+  if (!Number.isFinite(revokedAfter) || revokedAfter <= 0) return false;
+  return issuedAtSec <= revokedAfter;
 }
 
 export function resolveFirebaseProjectId(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -275,17 +322,23 @@ function resolveUserRole(payload: Record<string, unknown>): {
 export function getAuthRuntimeStatus(env: NodeJS.ProcessEnv = process.env): AuthRuntimeStatus {
   const projectId = resolveFirebaseProjectId(env);
   const configured = Boolean(projectId) || Boolean(customVerifierForTests);
+  const denyListActive = isRedisRestConfigured(env) || Boolean(customRevocationCheckerForTests);
   return {
     initialized: configured,
     enforcing: configured,
     serverAuthStrictMode: configured,
+    // IAM-backed Firebase Admin Auth checkRevoked requires a service account; always report honestly.
     revocationCheckActive: false,
+    revocationDenyListActive: denyListActive,
+    revocationMode: denyListActive ? 'redis_denylist_only' : 'inactive',
     mode: configured ? 'google_x509_jwt' : 'unconfigured',
     projectId,
     certCacheLoaded: Object.keys(certMap).length > 0,
     certCount: Object.keys(certMap).length,
     note: configured
-      ? 'Firebase ID tokens are cryptographically verified against Google public x509 certificates. Token revocation checks require IAM-backed Admin Auth (not active).'
+      ? denyListActive
+        ? 'Firebase ID tokens are verified against Google public x509 certificates with Redis deny-list revocation active. IAM-backed Firebase Admin checkRevoked remains inactive.'
+        : 'Firebase ID tokens are cryptographically verified against Google public x509 certificates. Token revocation checks require IAM-backed Admin Auth or Upstash Redis deny-list (neither active).'
       : 'Firebase projectId is not configured; protected endpoints fail closed with HTTP 503 while public reading stays online.',
   };
 }
@@ -475,6 +528,24 @@ export const requireAuth: express.RequestHandler = async (req, res, next) => {
     return res.status(401).json({
       error: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.',
       code: 'AUTH_INVALID_TOKEN',
+    });
+  }
+
+  const revoked = await isTokenRevokedViaDenyList(user.uid, user.issuedAt);
+  if (revoked) {
+    appendServerAuditLog({
+      event: 'auth_revoked_token',
+      outcome: 'denied',
+      actorUid: user.uid,
+      actorRole: user.role,
+      route: req.path,
+      method: req.method,
+      ip: req.ip || 'unknown',
+      detail: 'Token rejected by server revocation deny-list',
+    });
+    return res.status(401).json({
+      error: 'Phiên đăng nhập đã bị thu hồi. Vui lòng đăng nhập lại.',
+      code: 'AUTH_REVOKED',
     });
   }
 

@@ -1,30 +1,29 @@
-# VISTA24 Production Readiness — `6.0.0-rc.4`
+# VISTA24 Production Readiness — `6.0.0-rc.5`
 
-- **Version:** `6.0.0-rc.4` (Final Release Hardening — NOT promoted to stable `6.0.0`)
+- **Version:** `6.0.0-rc.5` (Final Acceptance & Go-Live Control Center — NOT promoted to stable `6.0.0`)
 - **Production Domain:** `https://vista24.asia/`
 - **Repository:** `https://github.com/taminhnghia/Tin-Moi-24h.git`
-- **Overall Classification:** **CODE-COMPLETE RELEASE CANDIDATE (External Services, GitHub CI & Vercel Deploy Pending Owner Action)**
+- **Overall Classification:** **CODE-COMPLETE RELEASE CANDIDATE (Ready for Owner Push, CI Emulator Run, Vercel Preview E2E & One-Time Service Setup)**
 
-## Verified RC4 Hardening Improvements
-1. **Consolidated Master Data (`server/vistaMasterData.ts`):** Unified categories (12), industries (16), regions (5), reliability tiers (4), rights profiles (5), languages (2), roles (13), ad formats (6), payment statuses (7), 10-step editorial workflow, notification templates (6), and social/ecosystem channels (10) via `GET /api/vista/master-data`.
-2. **11-Role Newsroom Hierarchy (`server/vistaAuth.ts`):** Server-enforced hierarchy spanning `reader` through `editor_in_chief`, `administrator`, and `super_admin` with backward compatibility for legacy role aliases.
-3. **AI Editorial Risk Oversight (`server/vistaContentStudio.ts`):** Automatic sensitive-topic and uncited AI-draft risk flagging requiring human approval; never asserts AI risk scores prove factual accuracy.
-4. **Commercial Coupons & Refund Ledger (`server/vistaCommercial.ts`):** RBAC-gated coupon validation and manual refund workflow respecting `VISTA_ENABLE_BILLING=false` and durable write guards.
-5. **Social Ecosystem Parity (`server/vistaAutomation.ts`, `server/vistaOperations.ts`):** Added optional YouTube, TikTok, and TIM Tech Hub adapters (24 total providers in Owner Setup Wizard), returning honest `503 NOT_CONFIGURED` until owner credentials are supplied.
-6. **Demo Isolation & Search Engine Guard (`server/vistaDemoMode.ts`, `server/apiApp.ts`, `server.ts`):** Demo mode emits `X-Robots-Tag: noindex, nofollow` and `<meta name="robots" content="noindex, nofollow">`, and blocks `/api/ops/demo-mode/fixtures` and `/api/ops/demo-mode/reset` with HTTP `403` whenever `NODE_ENV=production` or `VISTA_DEMO_MODE !== 'true'`.
-7. **Composite Firestore Indexes (`firestore.indexes.json`):** Created index definitions matching actual composite queries in `src/` (`articles`, `comments`, `payouts`).
-8. **Bug Fixes Confirmed by Automated Tests:**
-   - Removed erroneous `unref()` on awaited workflow retry backoff timer (`server/vistaAutomation.ts`) that caused premature event-loop exit on retry.
-   - Added `flex-wrap` to footer rows (`src/App.tsx`), resolving a real `111px` horizontal overflow on tablet (`768×1024`) viewports verified by Playwright.
+## Verified RC.5 Improvements
+1. **Unified Go-Live Control Center (`OwnerSetupWizard.tsx`, `server/vistaOperations.ts`, `GET /api/ops/go-live`):** Single-screen readiness dashboard aggregating release version, runtime/env status, source/DB health, safety locks, `$0`/mo free-first cost cap, backup export, rollback guide link, incidents, audit slice, and all **24 providers** grouped by **P0 (6) / P1 (6) / P2 (7) / P3 (5)** with dependencies and zero exposed secrets.
+2. **Free-First Cost Controls (`server/vistaOperations.ts`, `.env.example`):** Added `VISTA_AI_MONTHLY_BUDGET_USD=0` and `VISTA_AI_MONTHLY_QUOTA=15000` with `freeTierOnlyEnforced: true`, `autoSwitchToPaid: false`, and `80%` utilization alert.
+3. **SOCIVI & TIM Tech Hub Integration Contracts (`server/vistaEcosystem.ts`, `server/apiApp.ts`):** Typed metadata, health, publishing queue, approval status, retries, incident reporting, bounded logs, `dry_run_unconfigured` outbound mode, and raw-body HMAC-SHA256 timing-safe webhook verification (`503` unconfigured / `401` invalid signature).
+4. **Vercel Security Headers & Market Data Honesty (`vercel.json`, `server/apiApp.ts`):** Added `Referrer-Policy`, `Permissions-Policy`, and `X-Permitted-Cross-Domain-Policies` to static routes; removed partial hardcoded FX fallback constants.
+5. **Bilingual Ops UI & Emulator Coverage (`VistaOperationsSuite.tsx`, `tests/firestore.emulator.test.ts`):** Fixed stale `(21)` count to dynamic `(24)`, localized remaining English labels, and added cross-user `/users` isolation & non-admin enumeration emulator test.
+6. **Documentation Reconciliation:** Updated all 11 release/audit/setup/cost/limitation documents to one consistent `6.0.0-rc.5` baseline.
 
 ## Safety Locks (Verified OFF)
 - `VISTA_DEMO_MODE=false`
 - `VISTA_ENABLE_AUTO_PUBLISH=false`
 - `VISTA_ENABLE_BILLING=false`
 - `VISTA_PUSH_BACKEND_VERIFIED=false`
+- `NEWSLETTER_SENDER_VERIFIED=false`
+- `VISTA_AI_MONTHLY_BUDGET_USD=0`
 
-## Remaining Honest Blockers Before Stable `6.0.0`
-- Container has no `.git` directory → push `6.0.0-rc.4` to GitHub to run CI (`verify`, `firestore-rules-emulator`, `e2e`) and deploy Vercel Preview/Production.
-- Container has no Java JDK → runtime `@firebase/rules-unit-testing` suite runs in GitHub Actions `firestore-rules-emulator` job.
-- External live credentials (Upstash Redis REST, Resend/SMTP + DNS verification, AdSense Unit Slot IDs, PayOS merchant keys if billing is approved, YouTube/TikTok/SOCIVI/TIM Tech Hub credentials, Sentry DSN) require one-time owner setup.
-- 3 moderate build/dev-tooling advisories (`glob`, `minimatch`); 0 high / 0 critical.
+## Remaining Owner-Run Blockers Before Stable `6.0.0`
+- No `.git` in container → push `6.0.0-rc.5` to GitHub to execute `verify`, `firestore-rules-emulator`, and `e2e` workflows and deploy Vercel Preview/Production.
+- No Java JDK in container → run `tests/firestore.emulator.test.ts` via GitHub Actions `firestore-rules-emulator` job (JDK 21).
+- No live Vercel Preview URL access → run `VISTA_E2E_BASE_URL=<preview> npx playwright test` externally after deployment.
+- Live external credentials (Redis, Sentry, Gemini, Resend/SMTP + DNS, GA4, AdSense Slot IDs + CMP, SOCIVI/TIM Tech Hub, PayOS when approved) remain owner-supplied via **Go-Live Control Center**.
+- 3 moderate build/dev-tooling advisories (`glob`, `minimatch`); 0 critical / 0 high.
