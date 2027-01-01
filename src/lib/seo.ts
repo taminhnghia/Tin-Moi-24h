@@ -48,6 +48,7 @@ export function parseSeoLocation(
   category: CategoryId | null;
   searchQuery: string | null;
   specialRoute: 'media_kit' | 'advertiser' | 'original' | 'intelligence' | 'developers' | null;
+  marketCode: 'VN' | 'TH' | 'ID' | null;
 } {
   const params = new URLSearchParams(search || '');
   let articleId: string | null = params.get('article');
@@ -57,7 +58,19 @@ export function parseSeoLocation(
     category = qCat as CategoryId;
   }
 
-  const cleanPath = (pathname || '/').replace(/\/+$/, '') || '/';
+  let cleanPath = (pathname || '/').replace(/\/+$/, '') || '/';
+  let marketCode: 'VN' | 'TH' | 'ID' | null = null;
+  if (cleanPath === '/vi' || cleanPath.startsWith('/vi/')) {
+    marketCode = 'VN';
+    cleanPath = cleanPath.slice(3) || '/';
+  } else if (cleanPath === '/th' || cleanPath.startsWith('/th/')) {
+    marketCode = 'TH';
+    cleanPath = cleanPath.slice(3) || '/';
+  } else if (cleanPath === '/id' || cleanPath.startsWith('/id/')) {
+    marketCode = 'ID';
+    cleanPath = cleanPath.slice(3) || '/';
+  }
+
   let specialRoute: 'media_kit' | 'advertiser' | 'original' | 'intelligence' | 'developers' | null = null;
   if (cleanPath === '/media-kit') specialRoute = 'media_kit';
   else if (cleanPath === '/advertiser') specialRoute = 'advertiser';
@@ -91,7 +104,7 @@ export function parseSeoLocation(
   }
 
   const searchQuery = params.get('q');
-  return { articleId, category, searchQuery, specialRoute };
+  return { articleId, category, searchQuery, specialRoute, marketCode };
 }
 
 /**
@@ -244,13 +257,46 @@ export function applyDynamicSeo(params: {
   lang: Lang;
   searchQuery: string;
   visibleArticles: NewsArticle[];
+  marketCode?: 'VN' | 'TH' | 'ID';
 }): void {
   if (typeof document === 'undefined') return;
 
-  const { article, category, lang, searchQuery, visibleArticles } = params;
+  const { article, category, lang, searchQuery, visibleArticles, marketCode = 'VN' } = params;
   const origin = getCanonicalOrigin();
-  document.documentElement.lang = lang === 'en' ? 'en' : 'vi';
   applyConfiguredGscMeta();
+
+  // 0. Regional market landing pages (/th, /id) — pure language, never clobber html[lang] back to vi
+  if (!article && (marketCode === 'TH' || marketCode === 'ID')) {
+    const regionalMeta =
+      marketCode === 'TH'
+        ? {
+            htmlLang: 'th',
+            title: 'VISTA24 ประเทศไทย — ข่าวท้องถิ่นและระดับประเทศ',
+            description: 'กำลังเตรียมแหล่งข่าวท้องถิ่นที่ตรวจสอบแล้วสำหรับประเทศไทย ไม่นำข่าวจากเวียดนามมาแสดงปน',
+            path: '/th',
+          }
+        : {
+            htmlLang: 'id',
+            title: 'VISTA24 Indonesia — Berita Nasional & Daerah',
+            description: 'Sedang menyiapkan sumber berita lokal terverifikasi untuk Indonesia tanpa mencampur berita Vietnam.',
+            path: '/id',
+          };
+    const canonicalUrl = `${origin}${regionalMeta.path}`;
+    document.documentElement.lang = regionalMeta.htmlLang;
+    document.title = regionalMeta.title;
+    upsertCanonical(canonicalUrl);
+    upsertHreflang(regionalMeta.htmlLang, canonicalUrl);
+    upsertMeta('name', 'description', regionalMeta.description);
+    upsertMeta('property', 'og:type', 'website');
+    upsertMeta('property', 'og:url', canonicalUrl);
+    upsertMeta('property', 'og:title', regionalMeta.title);
+    upsertMeta('property', 'og:description', regionalMeta.description);
+    upsertMeta('name', 'twitter:title', regionalMeta.title);
+    upsertMeta('name', 'twitter:description', regionalMeta.description);
+    return;
+  }
+
+  document.documentElement.lang = lang === 'en' ? 'en' : 'vi';
 
   // 1. Article Detail Page SEO + NewsArticle & BreadcrumbList Schema
   if (article) {

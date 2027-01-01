@@ -1,0 +1,216 @@
+export type MarketCode = 'VN' | 'TH' | 'ID';
+export type MarketLanguage = 'vi' | 'th' | 'id';
+
+export interface MarketProvince {
+  id: string;
+  label: string;
+}
+
+export interface MarketConfig {
+  code: MarketCode;
+  flag: string;
+  label: string;
+  shortLabel: string;
+  routePath: '/vi' | '/th' | '/id';
+  language: MarketLanguage;
+  htmlLang: string;
+  status: 'active' | 'preparing';
+  feedReady: boolean;
+  nationalLabel: string;
+  localLabel: string;
+  allProvincesLabel: string;
+  preparingTitle: string;
+  preparingBody: string;
+  preparingMeta: string;
+  switchToVietnamLabel: string;
+  publishedSectionTitle: string;
+  provinces: MarketProvince[];
+}
+
+export const MARKET_STORAGE_KEY = 'vista24_market';
+
+export const MARKET_ORDER: MarketCode[] = ['VN', 'TH', 'ID'];
+
+export const MARKET_CONFIGS: Record<MarketCode, MarketConfig> = {
+  VN: {
+    code: 'VN',
+    flag: '🇻🇳',
+    label: 'Việt Nam',
+    shortLabel: 'VN',
+    routePath: '/vi',
+    language: 'vi',
+    htmlLang: 'vi',
+    status: 'active',
+    feedReady: true,
+    nationalLabel: 'Toàn quốc',
+    localLabel: 'Tỉnh / Thành',
+    allProvincesLabel: 'Tất cả tỉnh/thành',
+    preparingTitle: 'Đang chuẩn bị nguồn tin Việt Nam',
+    preparingBody: 'Hệ thống chỉ hiển thị tin tức từ nguồn báo chí đã xác minh.',
+    preparingMeta: 'Việt Nam · Tiếng Việt',
+    switchToVietnamLabel: 'Xem tin Việt Nam',
+    publishedSectionTitle: 'Bản tin VISTA24 đã xuất bản',
+    provinces: [
+      { id: 'all', label: 'Toàn quốc' },
+      { id: 'hcm', label: 'TP.HCM' },
+      { id: 'hanoi', label: 'Hà Nội' },
+      { id: 'danang', label: 'Đà Nẵng' },
+      { id: 'haiphong', label: 'Hải Phòng' },
+      { id: 'cantho', label: 'Cần Thơ' },
+      { id: 'binhduong', label: 'Bình Dương' },
+      { id: 'dongnai', label: 'Đồng Nai' },
+      { id: 'khanhhoa', label: 'Khánh Hòa' },
+      { id: 'hue', label: 'Huế' },
+      { id: 'nghean', label: 'Nghệ An' },
+    ],
+  },
+  TH: {
+    code: 'TH',
+    flag: '🇹🇭',
+    label: 'ประเทศไทย',
+    shortLabel: 'TH',
+    routePath: '/th',
+    language: 'th',
+    htmlLang: 'th',
+    status: 'preparing',
+    feedReady: false,
+    nationalLabel: 'ทั่วประเทศ',
+    localLabel: 'จังหวัด',
+    allProvincesLabel: 'ทุกจังหวัด',
+    preparingTitle: 'กำลังเตรียมแหล่งข่าวท้องถิ่นที่ตรวจสอบแล้วสำหรับประเทศไทย',
+    preparingBody:
+      'VISTA24 จะเปิดใช้งานข่าวระดับประเทศและระดับจังหวัดของประเทศไทยหลังจากยืนยันสิทธิ์การใช้แหล่งข่าวท้องถิ่นแล้ว เราไม่นำข่าวจากเวียดนามมาแสดงปนและไม่สร้างข่าวจำลอง',
+    preparingMeta: 'สถานะ: กำลังเตรียมความพร้อม · ภาษาไทย (TH)',
+    switchToVietnamLabel: 'ไปที่ฉบับเวียดนาม (Việt Nam)',
+    publishedSectionTitle: 'ฉบับบรรณาธิการ VISTA24 ประเทศไทย',
+    provinces: [
+      { id: 'all', label: 'ทั่วประเทศ' },
+      { id: 'bangkok', label: 'กรุงเทพมหานคร' },
+      { id: 'chiangmai', label: 'เชียงใหม่' },
+      { id: 'phuket', label: 'ภูเก็ต' },
+      { id: 'chonburi', label: 'ชลบุรี' },
+      { id: 'khonkaen', label: 'ขอนแก่น' },
+      { id: 'songkhla', label: 'สงขลา' },
+      { id: 'nakhonratchasima', label: 'นครราชสีมา' },
+    ],
+  },
+  ID: {
+    code: 'ID',
+    flag: '🇮🇩',
+    label: 'Indonesia',
+    shortLabel: 'ID',
+    routePath: '/id',
+    language: 'id',
+    htmlLang: 'id',
+    status: 'preparing',
+    feedReady: false,
+    nationalLabel: 'Nasional',
+    localLabel: 'Provinsi',
+    allProvincesLabel: 'Semua provinsi',
+    preparingTitle: 'Sedang menyiapkan sumber berita lokal terverifikasi untuk Indonesia',
+    preparingBody:
+      'VISTA24 akan mengaktifkan berita nasional dan daerah Indonesia setelah verifikasi hak penggunaan sumber lokal selesai. Kami tidak mencampur berita Vietnam dan tidak menampilkan berita buatan.',
+    preparingMeta: 'Status: Dalam persiapan · Bahasa Indonesia (ID)',
+    switchToVietnamLabel: 'Buka edisi Vietnam (Việt Nam)',
+    publishedSectionTitle: 'Edisi Redaksi VISTA24 Indonesia',
+    provinces: [
+      { id: 'all', label: 'Nasional' },
+      { id: 'jakarta', label: 'Jakarta' },
+      { id: 'surabaya', label: 'Surabaya' },
+      { id: 'bandung', label: 'Bandung' },
+      { id: 'medan', label: 'Medan' },
+      { id: 'bali', label: 'Bali' },
+      { id: 'yogyakarta', label: 'Yogyakarta' },
+      { id: 'makassar', label: 'Makassar' },
+    ],
+  },
+};
+
+export function parseMarketFromPath(pathname: string): MarketCode | null {
+  const clean = String(pathname || '/').trim().toLowerCase();
+  if (clean === '/vi' || clean.startsWith('/vi/')) return 'VN';
+  if (clean === '/th' || clean.startsWith('/th/')) return 'TH';
+  if (clean === '/id' || clean.startsWith('/id/')) return 'ID';
+  return null;
+}
+
+export function buildMarketPath(code: MarketCode): '/vi' | '/th' | '/id' {
+  return MARKET_CONFIGS[code].routePath;
+}
+
+export function isMarketCode(raw: unknown): raw is MarketCode {
+  return raw === 'VN' || raw === 'TH' || raw === 'ID';
+}
+
+export function readSavedMarketPreference(): MarketCode | null {
+  try {
+    const val = localStorage.getItem(MARKET_STORAGE_KEY);
+    if (val === 'VN' || val === 'TH' || val === 'ID') return val;
+  } catch {
+    // ignore storage failures
+  }
+  return null;
+}
+
+export function saveMarketPreference(code: MarketCode): void {
+  try {
+    localStorage.setItem(MARKET_STORAGE_KEY, code);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export function detectMarketFromBrowserLocale(
+  languages?: readonly string[],
+  timeZone?: string,
+): MarketCode {
+  const tz = String(timeZone || '').toLowerCase();
+  if (tz.includes('bangkok')) return 'TH';
+  if (tz.includes('jakarta') || tz.includes('makassar') || tz.includes('jayapura') || tz.includes('pontianak')) {
+    return 'ID';
+  }
+  if (tz.includes('ho_chi_minh') || tz.includes('saigon') || tz.includes('hanoi')) return 'VN';
+
+  const list = Array.isArray(languages) ? languages : [];
+  for (const l of list) {
+    const lower = String(l || '').toLowerCase();
+    if (lower.startsWith('th')) return 'TH';
+    if (lower.startsWith('id')) return 'ID';
+    if (lower.startsWith('vi')) return 'VN';
+  }
+  return 'VN';
+}
+
+/**
+ * Resolves initial market on first render:
+ * 1. Explicit URL market prefix (/vi, /th, /id) ALWAYS wins (never override direct link).
+ * 2. Manual saved preference wins on neutral paths (/).
+ * 3. Direct article/feature links (/tin/..., /original, ...) stay on saved market or VN (no forced redirect).
+ * 4. First-time visit to "/" auto-detects from browser timezone/language.
+ */
+export function resolveInitialMarket(
+  pathname: string,
+  options?: {
+    saved?: MarketCode | null;
+    languages?: readonly string[];
+    timeZone?: string;
+  },
+): MarketCode {
+  const fromPath = parseMarketFromPath(pathname);
+  if (fromPath) return fromPath;
+
+  const saved = options?.saved !== undefined ? options.saved : readSavedMarketPreference();
+  if (saved) return saved;
+
+  const clean = String(pathname || '/').replace(/\/+$/, '') || '/';
+  if (clean !== '/') {
+    // Direct link without market prefix — stay on VN default, never force redirect.
+    return 'VN';
+  }
+
+  return detectMarketFromBrowserLocale(
+    options?.languages ?? (typeof navigator !== 'undefined' ? navigator.languages || [navigator.language] : []),
+    options?.timeZone ??
+      (typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : ''),
+  );
+}

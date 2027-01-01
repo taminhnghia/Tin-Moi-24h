@@ -1674,6 +1674,59 @@ describe('VISTA24 Native Editorial Engine API Flow', () => {
       headers: { Authorization: 'Bearer valid-admin' },
     });
   });
+
+  it('exposes read-only /api/vista/geo-hint, editorial persistence status, and /vi /th /id SEO metadata', async () => {
+    const geoDefault = await fetch(`${baseUrl}/api/vista/geo-hint`);
+    assert.equal(geoDefault.status, 200);
+    const geoDefaultJson = (await geoDefault.json()) as { suggestedCountry: string; source: string };
+    assert.equal(geoDefaultJson.suggestedCountry, 'VN');
+
+    const geoTh = await fetch(`${baseUrl}/api/vista/geo-hint`, {
+      headers: { 'Accept-Language': 'th-TH,th;q=0.9' },
+    });
+    assert.equal(geoTh.status, 200);
+    const geoThJson = (await geoTh.json()) as { suggestedCountry: string; source: string };
+    assert.equal(geoThJson.suggestedCountry, 'TH');
+    assert.equal(geoThJson.source, 'accept_language');
+
+    const geoId = await fetch(`${baseUrl}/api/vista/geo-hint`, {
+      headers: { 'x-vercel-ip-country': 'ID', 'Accept-Language': 'vi-VN' },
+    });
+    assert.equal(geoId.status, 200);
+    const geoIdJson = (await geoId.json()) as { suggestedCountry: string; source: string };
+    assert.equal(geoIdJson.suggestedCountry, 'ID');
+    assert.equal(geoIdJson.source, 'edge_geo');
+
+    const metaRes = await fetch(`${baseUrl}/api/content-studio/meta`);
+    assert.equal(metaRes.status, 200);
+    const metaJson = (await metaRes.json()) as {
+      persistence?: { mode: string; durable: boolean; itemCount: number };
+    };
+    assert.ok(metaJson.persistence);
+    assert.ok(['redis_rest', 'in_memory_only'].includes(metaJson.persistence.mode));
+    assert.equal(typeof metaJson.persistence.durable, 'boolean');
+    assert.equal(typeof metaJson.persistence.itemCount, 'number');
+
+    const viSeo = await fetch(`${baseUrl}/api/seo/meta?path=/vi`);
+    assert.equal(viSeo.status, 200);
+    const viSeoJson = (await viSeo.json()) as { httpStatus: number; canonicalUrl: string };
+    assert.equal(viSeoJson.httpStatus, 200);
+    assert.equal(viSeoJson.canonicalUrl, 'https://vista24.asia/vi');
+
+    const thSeo = await fetch(`${baseUrl}/api/seo/meta?path=/th`);
+    assert.equal(thSeo.status, 200);
+    const thSeoJson = (await thSeo.json()) as { httpStatus: number; title: string; canonicalUrl: string };
+    assert.equal(thSeoJson.httpStatus, 200);
+    assert.ok(thSeoJson.title.includes('ประเทศไทย'));
+    assert.equal(thSeoJson.canonicalUrl, 'https://vista24.asia/th');
+
+    const idSeo = await fetch(`${baseUrl}/api/seo/meta?path=/id`);
+    assert.equal(idSeo.status, 200);
+    const idSeoJson = (await idSeo.json()) as { httpStatus: number; title: string; canonicalUrl: string };
+    assert.equal(idSeoJson.httpStatus, 200);
+    assert.ok(idSeoJson.title.includes('Indonesia'));
+    assert.equal(idSeoJson.canonicalUrl, 'https://vista24.asia/id');
+  });
 });
 
 

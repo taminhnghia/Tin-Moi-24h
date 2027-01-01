@@ -1708,4 +1708,99 @@ test('VISTA24 Native Editorial Engine enforces grounded drafting, QC blockers, m
   assert.equal(repub.ok, false);
 });
 
+test('Multi-country routing (/vi, /th, /id), first-visit detection, manual override, and durable studio persistence', async () => {
+  const {
+    parseMarketFromPath,
+    detectMarketFromBrowserLocale,
+    resolveInitialMarket,
+    MARKET_CONFIGS,
+  } = await import('../src/lib/market.js');
+  const { parseSeoLocation } = await import('../src/lib/seo.js');
+  const {
+    getEditorialPersistenceStatus,
+    hydrateOriginalContentFromDurableStore,
+  } = await import('../server/vistaContentStudio.js');
+
+  // 1. Explicit URL market prefixes always win (no forced redirect on direct links)
+  assert.equal(parseMarketFromPath('/vi'), 'VN');
+  assert.equal(parseMarketFromPath('/th'), 'TH');
+  assert.equal(parseMarketFromPath('/id/chuyen-muc/kinh-doanh'), 'ID');
+  assert.equal(parseMarketFromPath('/original'), null);
+  assert.equal(resolveInitialMarket('/th', { saved: 'VN', timeZone: 'Asia/Ho_Chi_Minh' }), 'TH');
+  assert.equal(resolveInitialMarket('/id', { saved: 'VN', languages: ['vi-VN'] }), 'ID');
+  assert.equal(resolveInitialMarket('/tin/sample--1', { saved: null, timeZone: 'Asia/Bangkok' }), 'VN');
+
+  // 2. Manual saved preference wins over browser locale on "/"
+  assert.equal(resolveInitialMarket('/', { saved: 'ID', timeZone: 'Asia/Ho_Chi_Minh', languages: ['vi-VN'] }), 'ID');
+  assert.equal(resolveInitialMarket('/', { saved: 'VN', timeZone: 'Asia/Bangkok', languages: ['th-TH'] }), 'VN');
+
+  // 3. First-visit auto-detection on "/" uses timezone/language
+  assert.equal(detectMarketFromBrowserLocale(['th-TH'], 'Asia/Bangkok'), 'TH');
+  assert.equal(detectMarketFromBrowserLocale(['id-ID'], 'Asia/Jakarta'), 'ID');
+  assert.equal(detectMarketFromBrowserLocale(['vi-VN'], 'Asia/Ho_Chi_Minh'), 'VN');
+  assert.equal(resolveInitialMarket('/', { saved: null, timeZone: 'Asia/Bangkok' }), 'TH');
+
+  // 4. TH/ID honestly marked as preparing with pure language configs & provinces
+  assert.equal(MARKET_CONFIGS.VN.status, 'active');
+  assert.equal(MARKET_CONFIGS.TH.status, 'preparing');
+  assert.equal(MARKET_CONFIGS.ID.status, 'preparing');
+  assert.equal(MARKET_CONFIGS.TH.feedReady, false);
+  assert.equal(MARKET_CONFIGS.ID.feedReady, false);
+  assert.ok(MARKET_CONFIGS.TH.provinces.length >= 5);
+  assert.ok(MARKET_CONFIGS.ID.provinces.length >= 5);
+
+  // 5. parseSeoLocation recognizes /vi, /th, /id cleanly
+  assert.equal(parseSeoLocation('/th', '').marketCode, 'TH');
+  assert.equal(parseSeoLocation('/id', '').marketCode, 'ID');
+  assert.equal(parseSeoLocation('/vi/original', '').specialRoute, 'original');
+  assert.equal(parseSeoLocation('/vi/original', '').marketCode, 'VN');
+
+  // 6. Durable persistence round-trip via mocked Upstash Redis REST
+  const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevTok = process.env.UPSTASH_REDIS_REST_TOKEN;
+  process.env.UPSTASH_REDIS_REST_URL = 'https://mock-redis.local';
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'mock_token_1234567890';
+  const kv = new Map<string, string>();
+  setRedisFetchForTests(async (_url, init) => {
+    const cmd = JSON.parse(String(init?.body || '[]')) as string[];
+    if (cmd[0] === 'SET') {
+      kv.set(cmd[1], cmd[2]);
+      return new Response(JSON.stringify({ result: 'OK' }), { status: 200 });
+    }
+    if (cmd[0] === 'GET') {
+      return new Response(JSON.stringify({ result: kv.get(cmd[1]) ?? null }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ result: null }), { status: 200 });
+  });
+  try {
+    resetOriginalContentForTests();
+    const created = createOriginalContent(
+      {
+        titleVi: 'Bản tin bền vững kiểm thử lưu trữ Redis',
+        countryCode: 'VN',
+        citations: [{ id: 'c1', title: 'VnExpress', publisher: 'VnExpress', url: 'https://vnexpress.net/test-durable', accessedAt: new Date().toISOString() }],
+      },
+      { uid: 'sa-1', name: 'Admin' },
+    );
+    assert.equal(created.ok, true);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(getEditorialPersistenceStatus().mode, 'redis_rest');
+    // Simulate cold start wiping in-memory Map
+    resetOriginalContentForTests();
+    assert.equal(listOriginalContent().length, 0);
+    const hydrated = await hydrateOriginalContentFromDurableStore(true);
+    assert.equal(hydrated, true);
+    assert.equal(listOriginalContent().length, 1);
+    assert.equal(listOriginalContent()[0].titleVi, 'Bản tin bền vững kiểm thử lưu trữ Redis');
+  } finally {
+    setRedisFetchForTests(null);
+    resetOriginalContentForTests();
+    if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+    else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+    if (prevTok === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    else process.env.UPSTASH_REDIS_REST_TOKEN = prevTok;
+  }
+});
+
+
 

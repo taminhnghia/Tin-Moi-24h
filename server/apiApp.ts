@@ -106,7 +106,9 @@ import {
   detectEditorialQcIssues,
   draftNativeEditionFromSources,
   getEditorialCalendar,
+  getEditorialPersistenceStatus,
   getOriginalContentByIdOrSlug,
+  hydrateOriginalContentFromDurableStore,
   listOriginalContent,
   normalizeCountryCode,
   recordOriginalContentView,
@@ -6260,19 +6262,48 @@ Trả về JSON thuần theo mẫu:
     });
   });
 
+  // Read-only geo hint for first-visit country detection (never forces redirect)
+  router.get('/vista/geo-hint', (req, res) => {
+    const rawHeader = String(
+      req.headers['x-vercel-ip-country'] || req.headers['cf-ipcountry'] || '',
+    )
+      .trim()
+      .toUpperCase();
+    let suggestedCountry: 'VN' | 'TH' | 'ID' = 'VN';
+    let source: 'edge_geo' | 'accept_language' | 'default' = 'default';
+    if (rawHeader === 'VN' || rawHeader === 'TH' || rawHeader === 'ID') {
+      suggestedCountry = rawHeader;
+      source = 'edge_geo';
+    } else {
+      const acceptLang = String(req.headers['accept-language'] || '').toLowerCase();
+      if (acceptLang.startsWith('th') || /\bth[-_]th\b/.test(acceptLang)) {
+        suggestedCountry = 'TH';
+        source = 'accept_language';
+      } else if (acceptLang.startsWith('id') || /\bid[-_]id\b/.test(acceptLang)) {
+        suggestedCountry = 'ID';
+        source = 'accept_language';
+      }
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ suggestedCountry, source });
+  });
+
   // Original Content Studio & Native Editorial Engine routes
-  router.get('/content-studio/meta', (_req, res) => {
+  router.get('/content-studio/meta', async (_req, res) => {
+    await hydrateOriginalContentFromDurableStore().catch(() => false);
     return res.json({
       contentTypes: ORIGINAL_CONTENT_TYPES,
       stages: WORKFLOW_STAGES,
       countries: NATIVE_COUNTRIES,
       localSourceRegistry: LOCAL_SOURCE_REGISTRY,
       defaultBylineByCountry: DEFAULT_BYLINE_BY_COUNTRY,
+      persistence: getEditorialPersistenceStatus(),
       autoPublishEnabled: getVistaFeatureFlags().autoPublishEnabled,
     });
   });
 
-  router.get('/content-studio', optionalAuth, (req, res) => {
+  router.get('/content-studio', optionalAuth, async (req, res) => {
+    await hydrateOriginalContentFromDurableStore().catch(() => false);
     const user = getAuthenticatedUser(req);
     const isStaff =
       user &&
@@ -6293,6 +6324,7 @@ Trả về JSON thuần theo mẫu:
     }
     return res.json({
       items,
+      persistence: getEditorialPersistenceStatus(),
       autoPublishEnabled: getVistaFeatureFlags().autoPublishEnabled,
     });
   });
@@ -8039,10 +8071,28 @@ export async function resolveSsrMeta(rawPathname: string, origin = 'https://vist
     noscriptHtml: '',
   };
 
-  if (cleanPath === '/' || cleanPath === '/chinh-sach' || cleanPath === '/policies') {
+  if (cleanPath === '/' || cleanPath === '/vi' || cleanPath === '/chinh-sach' || cleanPath === '/policies') {
     return {
       ...defaultMeta,
       canonicalUrl: `${origin}${cleanPath === '/' ? '/' : cleanPath}`,
+    };
+  }
+
+  if (cleanPath === '/th') {
+    return {
+      ...defaultMeta,
+      title: 'VISTA24 ประเทศไทย — ข่าวท้องถิ่นและระดับประเทศ',
+      description: 'กำลังเตรียมแหล่งข่าวท้องถิ่นที่ตรวจสอบแล้วสำหรับประเทศไทย ไม่นำข่าวจากเวียดนามมาแสดงปน',
+      canonicalUrl: `${origin}/th`,
+    };
+  }
+
+  if (cleanPath === '/id') {
+    return {
+      ...defaultMeta,
+      title: 'VISTA24 Indonesia — Berita Nasional & Daerah',
+      description: 'Sedang menyiapkan sumber berita lokal terverifikasi untuk Indonesia tanpa mencampur berita Vietnam.',
+      canonicalUrl: `${origin}/id`,
     };
   }
 

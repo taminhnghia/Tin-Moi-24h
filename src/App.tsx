@@ -94,6 +94,16 @@ import {
 } from './lib/monetization';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { BrandLogo } from './components/BrandLogo';
+import { CountrySwitcher } from './components/CountrySwitcher';
+import { RegionalMarketView } from './components/RegionalMarketView';
+import {
+  buildMarketPath,
+  MARKET_CONFIGS,
+  parseMarketFromPath,
+  resolveInitialMarket,
+  saveMarketPreference,
+  type MarketCode,
+} from './lib/market';
 import { DailyUtilitiesBar } from './components/DailyUtilitiesBar';
 import { KeywordWatchlistBar } from './components/KeywordWatchlistBar';
 import { buildEventClusters } from './lib/eventClustering';
@@ -343,6 +353,13 @@ type AppView =
   | 'developers';
 
 export default function App() {
+  const [activeMarket, setActiveMarket] = useState<MarketCode>(() => {
+    try {
+      return resolveInitialMarket(window.location.pathname);
+    } catch {
+      return 'VN';
+    }
+  });
   const [lang, setLang] = useState<Lang>(() => {
     try {
       const qLang = new URLSearchParams(window.location.search).get('lang');
@@ -1269,10 +1286,41 @@ export default function App() {
     }
   }, [mergedArticles, offlineVault, pushSeoPath]);
 
-  // Native Browser Back / Forward navigation sync for clean SEO URLs
+  const handleSelectMarket = useCallback(
+    (code: MarketCode) => {
+      saveMarketPreference(code);
+      setActiveMarket(code);
+      setSelectedArticle(null);
+      setReaderZenMode(false);
+      setActiveView('home');
+      setFeedMode('all');
+      setSelectedCategory('all');
+      if (typeof document !== 'undefined') {
+        document.documentElement.lang = MARKET_CONFIGS[code].htmlLang;
+      }
+      pushSeoPath(buildMarketPath(code));
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [pushSeoPath],
+  );
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang =
+        activeMarket === 'VN' ? (lang === 'en' ? 'en' : 'vi') : MARKET_CONFIGS[activeMarket].htmlLang;
+    }
+  }, [activeMarket, lang]);
+
+  // Native Browser Back / Forward navigation sync for clean SEO URLs & market routes
   useEffect(() => {
     const onPopState = () => {
       const parsed = parseSeoLocation(window.location.pathname, window.location.search);
+      const pathMarket = parseMarketFromPath(window.location.pathname);
+      if (pathMarket) {
+        setActiveMarket(pathMarket);
+      }
       if (parsed.articleId) {
         const target = mergedArticles.find((a) => a.id === parsed.articleId) || offlineVault[parsed.articleId] || null;
         setSelectedArticle(target);
@@ -1345,8 +1393,9 @@ export default function App() {
       lang,
       searchQuery,
       visibleArticles: visibleList,
+      marketCode: activeMarket,
     });
-  }, [selectedArticle, selectedCategory, lang, searchQuery, mergedArticles]);
+  }, [selectedArticle, selectedCategory, lang, searchQuery, mergedArticles, activeMarket]);
 
   // Available newspaper sources with counts (starred favorite sources sorted first)
   const sourceStats = useMemo(() => {
@@ -2443,18 +2492,18 @@ export default function App() {
       ========================================================= */}
       {!(selectedArticle && readerZenMode) && (
       <header className="relative z-40 bg-[#F8F6F2]/95 dark:bg-[#0C0B0A]/95 backdrop-blur-md border-b border-stone-200/90 dark:border-stone-800/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-12 md:h-[52px] flex items-center justify-between gap-4 md:gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-12 md:h-[52px] flex items-center justify-between gap-3 md:gap-5">
           {/* Zone 1: Single-line brand mark & wordmark */}
           <a
-            href="/"
-            onClick={(e) => handleSeoHrefClick(e, () => handleSelectCategoryNav('all'))}
+            href={buildMarketPath(activeMarket)}
+            onClick={(e) => handleSeoHrefClick(e, () => handleSelectMarket(activeMarket))}
             className="whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700/40 rounded-lg"
           >
             <BrandLogo />
           </a>
 
           {/* Zone 2: 4 clean single-line text navigation links */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-stone-600 dark:text-stone-300">
+          <nav className="hidden lg:flex items-center gap-5 text-sm font-medium text-stone-600 dark:text-stone-300">
             <button
               type="button"
               onClick={() => {
@@ -2559,8 +2608,14 @@ export default function App() {
             </button>
           </div>
 
-          {/* Zone 3 (Desktop): Single Primary Account / Sign-In Action */}
-          <div className="hidden md:block relative shrink-0">
+          {/* Zone 3 (Desktop): One-tap Country Switcher + Single Primary Account / Sign-In Action */}
+          <div className="hidden md:flex items-center gap-2.5 shrink-0">
+            <CountrySwitcher
+              activeMarket={activeMarket}
+              onSelectMarket={handleSelectMarket}
+              variant="desktop"
+            />
+            <div className="relative shrink-0">
             {userProfile ? (
               <>
                 <button
@@ -2646,8 +2701,15 @@ export default function App() {
                 </span>
               </button>
             )}
+            </div>
           </div>
         </div>
+        {/* Mobile One-Tap Site-Wide Country Switcher: always visible right inside header */}
+        <CountrySwitcher
+          activeMarket={activeMarket}
+          onSelectMarket={handleSelectMarket}
+          variant="mobile"
+        />
       </header>
       )}
 
@@ -2687,8 +2749,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Operational Daily Utilities Strip (Solar/Lunar, Live Weather, Market, Football, Tools, 60s Briefing) */}
-      {!selectedArticle && activeView !== 'cms' && (
+      {/* Operational Daily Utilities Strip (VN market only so TH/ID stay pure) */}
+      {activeMarket === 'VN' && !selectedArticle && activeView !== 'cms' && (
         <DailyUtilitiesBar
           lang={lang}
           briefingCount={Math.min(5, mergedArticles.length)}
@@ -2701,15 +2763,15 @@ export default function App() {
         />
       )}
 
-      {/* Curated Vietnamese Press Main Category Menu — Sticky at top-0 on Home & Article Detail */}
-      {activeView !== 'cms' && !readerZenMode && (
+      {/* Curated Vietnamese Press Main Category Menu — Sticky at top-0 on VN Home & Article Detail */}
+      {(activeMarket === 'VN' || Boolean(selectedArticle)) && activeView !== 'cms' && !readerZenMode && (
         <nav
           aria-label={lang === 'vi' ? 'Chuyên mục tin tức' : 'News categories'}
           className="sticky top-0 z-30 border-b border-stone-200/90 dark:border-stone-800/80 bg-[#FDFCFA]/95 dark:bg-[#141210]/95 backdrop-blur-md shadow-[0_2px_10px_-6px_rgba(20,18,16,0.14)]"
         >
           <div className="max-w-7xl mx-auto px-3 sm:px-6 flex items-center gap-1.5 md:gap-2">
-            {/* Compact brand icon appears only when scrolled past homepage header or on Article Detail */}
-            {(Boolean(selectedArticle) || isNavStuck) && (
+            {/* Compact brand icon appears only when scrolled past the main header */}
+            {isNavStuck && (
               <a
                 href="/"
                 aria-label="VISTA24"
@@ -2744,9 +2806,9 @@ export default function App() {
                 }}
               />
 
-              {/* Home icon sits tightly beside Theo dõi on homepage top, hidden when scrolled or on article detail */}
+              {/* Home icon sits tightly beside Theo dõi when main header is visible; swaps to V24 on scroll */}
               <div className="flex items-center gap-1 shrink-0">
-                {!selectedArticle && !isNavStuck && (
+                {!isNavStuck && (
                   <a
                     href="/"
                     aria-label={lang === 'vi' ? 'Trang chủ' : 'Home'}
@@ -2818,8 +2880,8 @@ export default function App() {
         </nav>
       )}
 
-      {/* Unified Single-Row Search & Action Toolbar (Sources & Watchlist tucked into expandable Bộ lọc drawer) */}
-      {!selectedArticle && activeView !== 'cms' && (
+      {/* Unified Single-Row Search & Action Toolbar (VN market only) */}
+      {activeMarket === 'VN' && !selectedArticle && activeView !== 'cms' && (
         <div className="border-b border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex flex-col md:flex-row md:items-center md:justify-between gap-2">
             {/* Left: Real full-width Search input + Local News + Collapsible Filter Toggle */}
@@ -3621,8 +3683,13 @@ export default function App() {
             onSignIn={() => void handleSignIn()}
             onBackHome={() => {
               setActiveView('home');
-              pushSeoPath('/');
+              pushSeoPath(buildMarketPath(activeMarket));
             }}
+          />
+        ) : activeMarket !== 'VN' && activeView === 'home' ? (
+          <RegionalMarketView
+            market={activeMarket}
+            onSwitchToVietnam={() => handleSelectMarket('VN')}
           />
         ) : activeView === 'cms' ? (
           <AdminCMS

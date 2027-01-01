@@ -1,5 +1,10 @@
 import { isSafeExternalUrl } from '../src/lib/monetization.js';
 import { getVistaFeatureFlags } from './vistaCore.js';
+import {
+  isRedisRestConfigured,
+  loadDurableJson,
+  persistDurableJson,
+} from './vistaPersistence.js';
 
 /* -------------------------------------------------------------------------- */
 /* VISTA24 V4.7 — Original Content Studio & Editorial Workflow Engine         */
@@ -399,6 +404,64 @@ const VALID_STAGES = new Set<string>(WORKFLOW_STAGES);
 
 const items = new Map<string, OriginalContentItem>();
 const MAX_ITEMS = 500;
+const DURABLE_STUDIO_NAMESPACE = 'native_editorial_items_v1';
+const DURABLE_STUDIO_TTL_SEC = 180 * 86400;
+let hydratedFromDurableOnce = false;
+let lastDurableSyncAt: string | null = null;
+let lastDurableSyncOk = false;
+
+export interface EditorialPersistenceStatus {
+  mode: 'redis_rest' | 'in_memory_only';
+  durable: boolean;
+  itemCount: number;
+  lastSyncedAt: string | null;
+  note: string;
+}
+
+export function getEditorialPersistenceStatus(): EditorialPersistenceStatus {
+  const configured = isRedisRestConfigured();
+  return {
+    mode: configured ? 'redis_rest' : 'in_memory_only',
+    durable: configured && lastDurableSyncOk,
+    itemCount: items.size,
+    lastSyncedAt: lastDurableSyncAt,
+    note: configured
+      ? 'Đã cấu hình lưu trữ bền vững qua Upstash Redis REST cho bản tin biên tập.'
+      : 'Chưa cấu hình UPSTASH_REDIS_REST_URL/TOKEN — bản nháp hiện lưu tạm trong bộ nhớ instance.',
+  };
+}
+
+function scheduleDurablePersist(): void {
+  if (!isRedisRestConfigured()) {
+    lastDurableSyncOk = false;
+    return;
+  }
+  const snapshot = Array.from(items.values()).slice(0, MAX_ITEMS);
+  void persistDurableJson(DURABLE_STUDIO_NAMESPACE, snapshot, DURABLE_STUDIO_TTL_SEC)
+    .then((ok) => {
+      lastDurableSyncOk = ok;
+      if (ok) lastDurableSyncAt = new Date().toISOString();
+    })
+    .catch(() => {
+      lastDurableSyncOk = false;
+    });
+}
+
+export async function hydrateOriginalContentFromDurableStore(force = false): Promise<boolean> {
+  if (!isRedisRestConfigured()) return false;
+  if (hydratedFromDurableOnce && !force) return lastDurableSyncOk;
+  hydratedFromDurableOnce = true;
+  const loaded = await loadDurableJson<OriginalContentItem[]>(DURABLE_STUDIO_NAMESPACE);
+  if (!Array.isArray(loaded)) return false;
+  for (const raw of loaded.slice(0, MAX_ITEMS)) {
+    if (raw && typeof raw.id === 'string' && typeof raw.titleVi === 'string') {
+      items.set(raw.id, raw);
+    }
+  }
+  lastDurableSyncOk = true;
+  lastDurableSyncAt = new Date().toISOString();
+  return true;
+}
 
 function slugify(input: string): string {
   return (
@@ -1068,6 +1131,7 @@ export function createOriginalContent(
   };
   item.qcReport = detectEditorialQcIssues(item);
   items.set(id, item);
+  scheduleDurablePersist();
   return { ok: true, item };
 }
 
@@ -1292,6 +1356,7 @@ export function updateOriginalContent(
   }
 
   items.set(id, updated);
+  scheduleDurablePersist();
   return { ok: true, item: updated, qcReport };
 }
 
@@ -1469,9 +1534,14 @@ export function recordOriginalContentView(idOrSlug: string): void {
 }
 
 export function deleteOriginalContent(id: string): boolean {
-  return items.delete(id);
+  const deleted = items.delete(id);
+  if (deleted) scheduleDurablePersist();
+  return deleted;
 }
 
 export function resetOriginalContentForTests(): void {
   items.clear();
+  hydratedFromDurableOnce = false;
+  lastDurableSyncAt = null;
+  lastDurableSyncOk = false;
 }
