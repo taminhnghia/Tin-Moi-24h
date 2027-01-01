@@ -99,6 +99,16 @@ beforeEach(() => {
     if (token === 'valid-admin') return mockAdminUser;
     if (token === 'valid-user') return mockRegularUser;
     if (token === 'valid-user-2') return mockOtherUser;
+    if (token === 'valid-editor-th') {
+      return {
+        ...mockAdminUser,
+        uid: 'editor-th-1',
+        email: 'editor-th@vista24.asia',
+        name: 'TH Editor',
+        role: 'editor',
+        countryScope: 'TH',
+      };
+    }
     return null;
   });
 });
@@ -1500,4 +1510,170 @@ describe('VISTA24 V4.8 Commercial Ecosystem & Hardening', () => {
     }
   });
 });
+
+describe('VISTA24 Native Editorial Engine API Flow', () => {
+  it('supports meta, grounded draft, cross-country blocking, live QC, per-country RBAC, publish -> public read, and retraction', async () => {
+    // 1. Meta exposes VN/TH/ID markets & local source registry
+    const metaRes = await fetch(`${baseUrl}/api/content-studio/meta`);
+    assert.equal(metaRes.status, 200);
+    const meta = (await metaRes.json()) as {
+      countries: { code: string }[];
+      localSourceRegistry: { countryCode: string; outlet: string }[];
+      autoPublishEnabled: boolean;
+    };
+    assert.equal(meta.autoPublishEnabled, false);
+    assert.deepEqual(
+      meta.countries.map((c) => c.code),
+      ['VN', 'TH', 'ID'],
+    );
+    assert.ok(meta.localSourceRegistry.some((s) => s.countryCode === 'VN'));
+    assert.ok(meta.localSourceRegistry.some((s) => s.countryCode === 'TH'));
+    assert.ok(meta.localSourceRegistry.some((s) => s.countryCode === 'ID'));
+
+    // 2. Unauthorized user blocked on draft-from-sources
+    const unauthDraft = await fetch(`${baseUrl}/api/content-studio/draft-from-sources`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-user' },
+      body: JSON.stringify({
+        countryCode: 'VN',
+        sources: [{ outlet: 'VnExpress', title: 'Test', url: 'https://vnexpress.net/a', countryCode: 'VN' }],
+      }),
+    });
+    assert.equal(unauthDraft.status, 403);
+
+    // 3. Cross-country mixing (VN source -> TH edition) blocked with 400
+    const crossRes = await fetch(`${baseUrl}/api/content-studio/draft-from-sources`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({
+        countryCode: 'TH',
+        sources: [
+          {
+            outlet: 'Tuổi Trẻ',
+            title: 'Tin địa phương Việt Nam',
+            url: 'https://tuoitre.vn/tin-dia-phuong-2026',
+            publishedAt: new Date(Date.now() - 3600_000).toISOString(),
+            countryCode: 'VN',
+            rightsStatus: 'verified_rss',
+          },
+        ],
+      }),
+    });
+    assert.equal(crossRes.status, 400);
+
+    // 4. Valid VN source -> draft (never auto-published)
+    const draftRes = await fetch(`${baseUrl}/api/content-studio/draft-from-sources`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({
+        countryCode: 'VN',
+        locality: 'Hà Nội',
+        category: 'kinh-doanh',
+        sources: [
+          {
+            outlet: 'VietnamPlus',
+            title: 'Hà Nội bổ sung tuyến buýt điện mới phục vụ nội đô',
+            url: 'https://vietnamplus.vn/buyt-dien-hanoi-2026',
+            publishedAt: new Date(Date.now() - 3600_000).toISOString(),
+            author: 'PV',
+            excerptWithinRights: 'Thành phố dự kiến vận hành thêm tuyến buýt điện kết nối khu vực trung tâm và khu đô thị mới.',
+            countryCode: 'VN',
+            rightsStatus: 'verified_rss',
+          },
+        ],
+      }),
+    });
+    assert.equal(draftRes.status, 201);
+    const draftJson = (await draftRes.json()) as {
+      item: { id: string; stage: string; byline: string; countryCode: string };
+    };
+    assert.equal(draftJson.item.stage, 'draft');
+    assert.equal(draftJson.item.byline, 'VISTA24 biên tập');
+    assert.equal(draftJson.item.countryCode, 'VN');
+
+    // 5. TH-scoped editor cannot edit VN draft (403)
+    const scopeDenied = await fetch(`${baseUrl}/api/content-studio/${draftJson.item.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-editor-th' },
+      body: JSON.stringify({ titleVi: 'Unauthorized TH edit' }),
+    });
+    assert.equal(scopeDenied.status, 403);
+
+    // 6. Live QC check flags paywalled source blocker
+    const qcRes = await fetch(`${baseUrl}/api/content-studio/qc-check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({
+        countryCode: 'VN',
+        titleVi: 'Kiểm tra paywall',
+        sourceSnapshots: [
+          {
+            outlet: 'Sample Press',
+            url: 'https://example.com/paywalled',
+            countryCode: 'VN',
+            rightsStatus: 'paywalled_blocked',
+          },
+        ],
+      }),
+    });
+    assert.equal(qcRes.status, 200);
+    const qcJson = (await qcRes.json()) as { qcReport: { status: string; blockers: { code: string }[] } };
+    assert.equal(qcJson.qcReport.status, 'blocked');
+    assert.ok(qcJson.qcReport.blockers.some((b) => b.code === 'paywalled_source'));
+
+    // 7. Rewrite originally & approve/publish -> visible on public VN endpoint, absent on TH
+    const pubRes = await fetch(`${baseUrl}/api/content-studio/${draftJson.item.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({
+        titleVi: 'Hà Nội mở rộng mạng lưới buýt điện: Tác động ra sao tới giao thông nội đô?',
+        summaryVi: 'Mạng lưới xe buýt điện mới tại Hà Nội giúp tăng kết nối giữa trung tâm và các khu đô thị vệ tinh.',
+        bodyVi: 'Tổng hợp biên tập riêng của VISTA24 về kế hoạch bổ sung tuyến buýt điện và tác động trực tiếp đến hành khách đi làm hằng ngày.',
+        reviewerName: 'Test Admin',
+        stage: 'published',
+        nativeEdition: {
+          lead: 'Hà Nội chuẩn bị tăng cường tuyến buýt điện kết nối trung tâm với khu đô thị mới.',
+          keyPoints: ['Tập trung tăng kết nối tuyến buýt điện vào nội đô'],
+          context: 'Chuyển đổi giao thông xanh là ưu tiên trong quy hoạch đô thị.',
+          readerImpact: 'Người dân có thêm lựa chọn di chuyển ít phát thải và đúng giờ hơn.',
+          watchNext: 'Theo dõi lịch trình vận hành chính thức và danh sách điểm dừng.',
+          factVsOpinion: {
+            verifiedFacts: ['Theo VietnamPlus: kế hoạch bổ sung tuyến buýt điện tại Hà Nội.'],
+            commentary: ['Kết nối thuận tiện hơn sẽ khuyến khích người dân giảm xe cá nhân.'],
+            projections: [],
+          },
+        },
+        revisionNote: 'Biên tập hoàn tất và duyệt xuất bản',
+      }),
+    });
+    assert.equal(pubRes.status, 200);
+
+    const publicVnRes = await fetch(`${baseUrl}/api/content-studio?publishedOnly=true&countryCode=VN`);
+    assert.equal(publicVnRes.status, 200);
+    const publicVn = (await publicVnRes.json()) as { items: { id: string; byline: string }[] };
+    assert.ok(publicVn.items.some((x) => x.id === draftJson.item.id && x.byline === 'VISTA24 biên tập'));
+
+    const publicThRes = await fetch(`${baseUrl}/api/content-studio?publishedOnly=true&countryCode=TH`);
+    const publicTh = (await publicThRes.json()) as { items: { id: string }[] };
+    assert.equal(publicTh.items.some((x) => x.id === draftJson.item.id), false);
+
+    // 8. Retracting hides from public immediately
+    const retractRes = await fetch(`${baseUrl}/api/content-studio/${draftJson.item.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-admin' },
+      body: JSON.stringify({ retracted: true, retractionReason: 'Test retraction' }),
+    });
+    assert.equal(retractRes.status, 200);
+    const afterRetractRes = await fetch(`${baseUrl}/api/content-studio?publishedOnly=true&countryCode=VN`);
+    const afterRetract = (await afterRetractRes.json()) as { items: { id: string }[] };
+    assert.equal(afterRetract.items.some((x) => x.id === draftJson.item.id), false);
+
+    // Cleanup
+    await fetch(`${baseUrl}/api/content-studio/${draftJson.item.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer valid-admin' },
+    });
+  });
+});
+
 

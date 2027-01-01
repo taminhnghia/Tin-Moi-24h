@@ -28,12 +28,219 @@ export type EditorialWorkflowStage =
   | 'published'
   | 'archived';
 
+export type EditorialCountryCode = 'VN' | 'TH' | 'ID';
+export type EditorialLanguageCode = 'vi' | 'th' | 'id' | 'en';
+export type SourceRightsStatus =
+  | 'verified_rss'
+  | 'licensed'
+  | 'pending_review'
+  | 'paywalled_blocked';
+export type ImageRightsKind =
+  | 'original'
+  | 'licensed'
+  | 'ai_generated'
+  | 'pending_review'
+  | 'none';
+
+export interface NativeCountryConfig {
+  code: EditorialCountryCode;
+  nameNative: string;
+  nameEn: string;
+  defaultLanguage: EditorialLanguageCode;
+  defaultByline: string;
+  status: 'active_primary' | 'registry_ready';
+  feedIngestionEnabled: boolean;
+  note: string;
+}
+
+export interface LocalSourceRegistryEntry {
+  id: string;
+  countryCode: EditorialCountryCode;
+  language: EditorialLanguageCode;
+  outlet: string;
+  domain: string;
+  rightsStatus: SourceRightsStatus;
+  tier: 'official' | 'established' | 'specialist';
+  feedEnabled: boolean;
+}
+
+export interface NativeSourceSnapshot {
+  id: string;
+  outlet: string;
+  title: string;
+  url: string;
+  publishedAt: string;
+  author: string;
+  excerptWithinRights: string;
+  rightsStatus: SourceRightsStatus;
+  countryCode: EditorialCountryCode;
+  retracted?: boolean;
+  correctionNote?: string;
+}
+
+export interface NativeImageRights {
+  url: string;
+  credit: string;
+  rightsKind: ImageRightsKind;
+}
+
+export interface NativeEditionFactSeparation {
+  verifiedFacts: string[];
+  commentary: string[];
+  projections: string[];
+}
+
+export interface NativeEditionStructure {
+  lead: string;
+  keyPoints: string[];
+  context: string;
+  readerImpact: string;
+  watchNext: string;
+  factVsOpinion: NativeEditionFactSeparation;
+}
+
+export interface EditorialQcIssue {
+  code:
+    | 'missing_citation'
+    | 'cross_country_mismatch'
+    | 'paywalled_source'
+    | 'unverified_source_rights'
+    | 'retracted_source'
+    | 'duplicate_content'
+    | 'verbatim_copy'
+    | 'near_copy_warning'
+    | 'invalid_source_date'
+    | 'future_source_date'
+    | 'stale_source'
+    | 'unverified_number'
+    | 'unverified_entity'
+    | 'unverified_image_rights'
+    | 'missing_native_sections'
+    | 'missing_human_reviewer';
+  severity: 'blocker' | 'warning';
+  message: string;
+  evidence?: string;
+}
+
+export interface EditorialQcReport {
+  checkedAt: string;
+  status: 'pass' | 'warn' | 'blocked';
+  maxSourceSimilarity: number;
+  maxInternalSimilarity: number;
+  blockers: EditorialQcIssue[];
+  warnings: EditorialQcIssue[];
+}
+
+export const NATIVE_COUNTRIES: NativeCountryConfig[] = [
+  {
+    code: 'VN',
+    nameNative: 'Việt Nam',
+    nameEn: 'Vietnam',
+    defaultLanguage: 'vi',
+    defaultByline: 'VISTA24 biên tập',
+    status: 'active_primary',
+    feedIngestionEnabled: true,
+    note: 'Thị trường chính đang hoạt động với RSS Việt Nam công khai.',
+  },
+  {
+    code: 'TH',
+    nameNative: 'ประเทศไทย',
+    nameEn: 'Thailand',
+    defaultLanguage: 'th',
+    defaultByline: 'กองบรรณาธิการ VISTA24',
+    status: 'registry_ready',
+    feedIngestionEnabled: false,
+    note: 'Đã tách riêng danh mục nguồn Thái Lan và phân quyền biên tập; chờ bật thu thập RSS đã xác minh.',
+  },
+  {
+    code: 'ID',
+    nameNative: 'Indonesia',
+    nameEn: 'Indonesia',
+    defaultLanguage: 'id',
+    defaultByline: 'Redaksi VISTA24',
+    status: 'registry_ready',
+    feedIngestionEnabled: false,
+    note: 'Đã tách riêng danh mục nguồn Indonesia và phân quyền biên tập; chờ bật thu thập RSS đã xác minh.',
+  },
+];
+
+export const DEFAULT_BYLINE_BY_COUNTRY: Record<EditorialCountryCode, string> = {
+  VN: 'VISTA24 biên tập',
+  TH: 'กองบรรณาธิการ VISTA24',
+  ID: 'Redaksi VISTA24',
+};
+
+export const COUNTRY_DEFAULT_LANGUAGE: Record<EditorialCountryCode, EditorialLanguageCode> = {
+  VN: 'vi',
+  TH: 'th',
+  ID: 'id',
+};
+
+export const LOCAL_SOURCE_REGISTRY: LocalSourceRegistryEntry[] = [
+  { id: 'vn-vnexpress', countryCode: 'VN', language: 'vi', outlet: 'VnExpress', domain: 'vnexpress.net', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
+  { id: 'vn-tuoitre', countryCode: 'VN', language: 'vi', outlet: 'Tuổi Trẻ', domain: 'tuoitre.vn', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
+  { id: 'vn-thanhnien', countryCode: 'VN', language: 'vi', outlet: 'Thanh Niên', domain: 'thanhnien.vn', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
+  { id: 'vn-dantri', countryCode: 'VN', language: 'vi', outlet: 'Dân Trí', domain: 'dantri.com.vn', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
+  { id: 'vn-laodong', countryCode: 'VN', language: 'vi', outlet: 'Lao Động', domain: 'laodong.vn', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
+  { id: 'vn-vietnamplus', countryCode: 'VN', language: 'vi', outlet: 'VietnamPlus', domain: 'vietnamplus.vn', rightsStatus: 'verified_rss', tier: 'official', feedEnabled: true },
+  { id: 'vn-sbv', countryCode: 'VN', language: 'vi', outlet: 'Ngân hàng Nhà nước VN', domain: 'sbv.gov.vn', rightsStatus: 'verified_rss', tier: 'official', feedEnabled: false },
+  { id: 'th-thaipbsworld', countryCode: 'TH', language: 'th', outlet: 'Thai PBS World', domain: 'world.thaipbs.or.th', rightsStatus: 'pending_review', tier: 'official', feedEnabled: false },
+  { id: 'th-bangkokpost', countryCode: 'TH', language: 'en', outlet: 'Bangkok Post', domain: 'bangkokpost.com', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
+  { id: 'th-nationthailand', countryCode: 'TH', language: 'en', outlet: 'Nation Thailand', domain: 'nationthailand.com', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
+  { id: 'th-matichon', countryCode: 'TH', language: 'th', outlet: 'Matichon', domain: 'matichon.co.th', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
+  { id: 'id-antara', countryCode: 'ID', language: 'id', outlet: 'ANTARA News', domain: 'antaranews.com', rightsStatus: 'pending_review', tier: 'official', feedEnabled: false },
+  { id: 'id-kompas', countryCode: 'ID', language: 'id', outlet: 'Kompas', domain: 'kompas.com', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
+  { id: 'id-tempo', countryCode: 'ID', language: 'id', outlet: 'Tempo', domain: 'tempo.co', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
+  { id: 'id-jakartapost', countryCode: 'ID', language: 'en', outlet: 'The Jakarta Post', domain: 'thejakartapost.com', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
+];
+
+export const VALID_COUNTRY_CODES = new Set<EditorialCountryCode>(['VN', 'TH', 'ID']);
+export const VALID_LANGUAGE_CODES = new Set<EditorialLanguageCode>(['vi', 'th', 'id', 'en']);
+export const VALID_RIGHTS_STATUSES = new Set<SourceRightsStatus>([
+  'verified_rss',
+  'licensed',
+  'pending_review',
+  'paywalled_blocked',
+]);
+export const VALID_IMAGE_RIGHTS = new Set<ImageRightsKind>([
+  'original',
+  'licensed',
+  'ai_generated',
+  'pending_review',
+  'none',
+]);
+
+export function normalizeCountryCode(raw: unknown): EditorialCountryCode {
+  const upper = String(raw || 'VN').trim().toUpperCase();
+  if (upper === 'TH' || upper === 'ID') return upper;
+  return 'VN';
+}
+
+export function canActorAccessCountry(
+  actor: { role?: string; countryScope?: 'ALL' | EditorialCountryCode | EditorialCountryCode[] } | null | undefined,
+  countryCode: EditorialCountryCode,
+): boolean {
+  if (!actor) return false;
+  if (actor.role === 'super_admin' || actor.role === 'administrator') return true;
+  const scope = actor.countryScope;
+  // Backward-compatible: legacy staff accounts without explicit countryScope default to VN-only
+  // when accessing non-VN desks? Wait: allow 'ALL' only when explicitly granted or VN default.
+  if (!scope) return countryCode === 'VN';
+  if (scope === 'ALL') return true;
+  if (Array.isArray(scope)) return scope.includes(countryCode);
+  return scope === countryCode;
+}
+
 export interface ContentCitation {
   id: string;
   title: string;
   publisher: string;
   url: string;
   accessedAt: string;
+  publishedAt?: string;
+  author?: string;
+  countryCode?: EditorialCountryCode;
+  rightsStatus?: SourceRightsStatus;
 }
 
 export interface ContentRevision {
@@ -42,6 +249,8 @@ export interface ContentRevision {
   note: string;
   stage: EditorialWorkflowStage;
   titleVi: string;
+  summaryVi?: string;
+  correctionNotice?: string;
   updatedAt: string;
 }
 
@@ -87,6 +296,15 @@ export interface OriginalContentItem {
   aiRiskLevel?: 'low' | 'medium' | 'high';
   aiRiskNote?: string;
   requiresHumanApproval?: boolean;
+  // V6.0.0-rc.5 Native Editorial Engine Extensions
+  countryCode?: EditorialCountryCode;
+  language?: EditorialLanguageCode;
+  locality?: string;
+  byline?: string;
+  nativeEdition?: NativeEditionStructure;
+  sourceSnapshots?: NativeSourceSnapshot[];
+  imageRights?: NativeImageRights;
+  qcReport?: EditorialQcReport;
   createdAt: string;
   updatedAt: string;
 }
@@ -203,31 +421,498 @@ function sanitizeCitations(raw: unknown): ContentCitation[] {
       const obj = c as Partial<ContentCitation>;
       const url = String(obj.url || '').trim();
       if (!url || !isSafeExternalUrl(url)) return null;
+      const rightsStatus: SourceRightsStatus | undefined =
+        obj.rightsStatus && VALID_RIGHTS_STATUSES.has(obj.rightsStatus)
+          ? obj.rightsStatus
+          : undefined;
+      const countryCode: EditorialCountryCode | undefined =
+        obj.countryCode && VALID_COUNTRY_CODES.has(obj.countryCode)
+          ? obj.countryCode
+          : undefined;
       return {
         id: String(obj.id || `cit-${idx + 1}`).slice(0, 40),
         title: String(obj.title || obj.publisher || url).trim().slice(0, 160),
         publisher: String(obj.publisher || 'Nguồn tham chiếu').trim().slice(0, 80),
         url: url.slice(0, 500),
         accessedAt: String(obj.accessedAt || new Date().toISOString()).slice(0, 32),
+        ...(obj.publishedAt ? { publishedAt: String(obj.publishedAt).trim().slice(0, 40) } : {}),
+        ...(obj.author ? { author: String(obj.author).trim().slice(0, 100) } : {}),
+        ...(countryCode ? { countryCode } : {}),
+        ...(rightsStatus ? { rightsStatus } : {}),
       };
     })
     .filter((c): c is ContentCitation => c !== null);
+}
+
+function sanitizeSourceSnapshots(
+  raw: unknown,
+  fallbackCountry: EditorialCountryCode,
+): NativeSourceSnapshot[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 12)
+    .map((s, idx): NativeSourceSnapshot | null => {
+      const obj = s as Partial<NativeSourceSnapshot>;
+      const url = String(obj.url || '').trim();
+      if (!url || !isSafeExternalUrl(url)) return null;
+      const rightsStatus: SourceRightsStatus =
+        obj.rightsStatus && VALID_RIGHTS_STATUSES.has(obj.rightsStatus)
+          ? obj.rightsStatus
+          : 'pending_review';
+      const countryCode: EditorialCountryCode =
+        obj.countryCode && VALID_COUNTRY_CODES.has(obj.countryCode)
+          ? obj.countryCode
+          : fallbackCountry;
+      let host = 'Nguồn tham chiếu';
+      try {
+        host = new URL(url).hostname.replace(/^www\./, '');
+      } catch {
+        host = 'Nguồn tham chiếu';
+      }
+      return {
+        id: String(obj.id || `src-${idx + 1}`).slice(0, 48),
+        outlet: String(obj.outlet || host).trim().slice(0, 80),
+        title: String(obj.title || '').trim().slice(0, 220),
+        url: url.slice(0, 500),
+        publishedAt: String(obj.publishedAt || '').trim().slice(0, 40),
+        author: String(obj.author || '').trim().slice(0, 100),
+        excerptWithinRights: String(obj.excerptWithinRights || '').trim().slice(0, 1200),
+        rightsStatus,
+        countryCode,
+        retracted: Boolean(obj.retracted),
+        ...(obj.correctionNote ? { correctionNote: String(obj.correctionNote).trim().slice(0, 300) } : {}),
+      };
+    })
+    .filter((s): s is NativeSourceSnapshot => s !== null);
+}
+
+function sanitizeNativeEdition(raw: unknown): NativeEditionStructure | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Partial<NativeEditionStructure>;
+  const fv = obj.factVsOpinion || { verifiedFacts: [], commentary: [], projections: [] };
+  const cleanArr = (arr: unknown, maxLen: number, maxItemLen: number): string[] =>
+    Array.isArray(arr)
+      ? arr
+          .map((x) => String(x || '').trim().slice(0, maxItemLen))
+          .filter(Boolean)
+          .slice(0, maxLen)
+      : [];
+  return {
+    lead: String(obj.lead || '').trim().slice(0, 600),
+    keyPoints: cleanArr(obj.keyPoints, 8, 280),
+    context: String(obj.context || '').trim().slice(0, 2500),
+    readerImpact: String(obj.readerImpact || '').trim().slice(0, 1500),
+    watchNext: String(obj.watchNext || '').trim().slice(0, 1200),
+    factVsOpinion: {
+      verifiedFacts: cleanArr(fv.verifiedFacts, 12, 320),
+      commentary: cleanArr(fv.commentary, 8, 320),
+      projections: cleanArr(fv.projections, 8, 320),
+    },
+  };
+}
+
+function sanitizeImageRights(raw: unknown, fallbackOgUrl: string): NativeImageRights {
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Partial<NativeImageRights>;
+    const rawUrl = String(obj.url || fallbackOgUrl || '').trim();
+    const safeUrl = rawUrl && isSafeExternalUrl(rawUrl) ? rawUrl.slice(0, 500) : '';
+    const rightsKind: ImageRightsKind =
+      obj.rightsKind && VALID_IMAGE_RIGHTS.has(obj.rightsKind)
+        ? obj.rightsKind
+        : safeUrl
+          ? 'pending_review'
+          : 'none';
+    return {
+      url: safeUrl,
+      credit: String(obj.credit || '').trim().slice(0, 160),
+      rightsKind,
+    };
+  }
+  return {
+    url: fallbackOgUrl,
+    credit: '',
+    rightsKind: fallbackOgUrl ? 'licensed' : 'none',
+  };
+}
+
+function tokenizeNormalized(text: string): string[] {
+  return normalizeRiskText(text)
+    .replace(/[^a-z0-9\s\u0E00-\u0E7F]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+}
+
+function buildShingles(tokens: string[], k = 3): Set<string> {
+  const set = new Set<string>();
+  if (tokens.length < k) {
+    for (const t of tokens) set.add(t);
+    return set;
+  }
+  for (let i = 0; i <= tokens.length - k; i += 1) {
+    set.add(tokens.slice(i, i + k).join(' '));
+  }
+  return set;
+}
+
+function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersect = 0;
+  for (const item of a) {
+    if (b.has(item)) intersect += 1;
+  }
+  const union = a.size + b.size - intersect;
+  return union > 0 ? intersect / union : 0;
+}
+
+function extractNumbersForCheck(text: string): string[] {
+  const cleaned = String(text || '').replace(/\bQ[1-4]\b/gi, ' ');
+  const matches = cleaned.match(/\b\d{1,3}(?:[.,]\d{3})*(?:[.,]\d+)?\s*%?|\b\d+(?:[.,]\d+)?%/g) || [];
+  const normalized = new Set<string>();
+  for (const m of matches) {
+    const compact = m.replace(/\s+/g, '');
+    // Ignore isolated single digits 0-9 (e.g., list numbering) unless percentage
+    if (!compact.includes('%') && /^\d$/.test(compact)) continue;
+    // Ignore years 1990-2035 unless explicitly compared elsewhere
+    if (/^(19|20)\d{2}$/.test(compact)) continue;
+    normalized.add(compact);
+  }
+  return Array.from(normalized);
+}
+
+function extractProperEntities(text: string): string[] {
+  // Match multi-word capitalized sequences (proper names / orgs) inside prose, ignoring sentence starts
+  const results = new Set<string>();
+  const re = /(?:[^\.\!\?\n]\s+)([A-ZÀÁẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬĐÈÉẺẼẸÊẾỀỂỄỆÌÍỈĨỊÒÓỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÙÚỦŨỤƯỨỪỬỮỰỲÝỶỸỴ][a-zàáảãạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ]+(?:\s+[A-ZÀÁẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬĐÈÉẺẼẸÊẾỀỂỄỆÌÍỈĨỊÒÓỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÙÚỦŨỤƯỨỪỬỮỰỲÝỶỸỴ][a-zàáảãạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ]+)+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const entity = m[1].trim();
+    const norm = normalizeRiskText(entity);
+    if (entity.length >= 5 && norm !== 'vista24' && !norm.startsWith('ban tin')) {
+      results.add(entity);
+    }
+  }
+  return Array.from(results).slice(0, 12);
+}
+
+export function detectEditorialQcIssues(
+  candidate: Partial<OriginalContentItem> & {
+    id?: string;
+    titleVi?: string;
+    summaryVi?: string;
+    bodyVi?: string;
+    countryCode?: EditorialCountryCode;
+    originKind?: OriginalContentItem['originKind'];
+    citations?: ContentCitation[];
+    sourceSnapshots?: NativeSourceSnapshot[];
+    nativeEdition?: NativeEditionStructure;
+    imageRights?: NativeImageRights;
+    reviewerName?: string;
+    aiRiskLevel?: 'low' | 'medium' | 'high';
+    requiresHumanApproval?: boolean;
+  },
+  existingItems: OriginalContentItem[] = Array.from(items.values()),
+): EditorialQcReport {
+  const blockers: EditorialQcIssue[] = [];
+  const warnings: EditorialQcIssue[] = [];
+  const countryCode = normalizeCountryCode(candidate.countryCode);
+  const citations = candidate.citations || [];
+  const snapshots = candidate.sourceSnapshots || [];
+  const draftText = [
+    candidate.titleVi || '',
+    candidate.summaryVi || '',
+    candidate.bodyVi || '',
+    candidate.nativeEdition?.lead || '',
+    ...(candidate.nativeEdition?.keyPoints || []),
+    candidate.nativeEdition?.context || '',
+    candidate.nativeEdition?.readerImpact || '',
+    candidate.nativeEdition?.watchNext || '',
+    ...(candidate.nativeEdition?.factVsOpinion?.verifiedFacts || []),
+  ]
+    .join(' ')
+    .trim();
+
+  // 1. Citation presence check
+  if (candidate.originKind !== 'sponsored' && citations.length === 0 && snapshots.length === 0) {
+    blockers.push({
+      code: 'missing_citation',
+      severity: 'blocker',
+      message: 'Cần ít nhất 1 nguồn/trích dẫn đã kiểm chứng trước khi xuất bản.',
+    });
+  }
+
+  // 2. Source rights, cross-country isolation, retraction & dates
+  const nowMs = Date.now();
+  const maxFutureMs = nowMs + 24 * 60 * 60 * 1000;
+  const staleThresholdMs = nowMs - 30 * 24 * 60 * 60 * 1000;
+  let maxSourceSimilarity = 0;
+
+  const draftShingles = buildShingles(tokenizeNormalized(`${candidate.summaryVi || ''} ${candidate.bodyVi || ''} ${candidate.nativeEdition?.lead || ''}`), 3);
+
+  for (const snap of snapshots) {
+    if (snap.countryCode && snap.countryCode !== countryCode) {
+      blockers.push({
+        code: 'cross_country_mismatch',
+        severity: 'blocker',
+        message: `Nguồn "${snap.outlet}" thuộc thị trường ${snap.countryCode}, không được gắn làm tin địa phương cho ${countryCode}.`,
+        evidence: `${snap.countryCode} -> ${countryCode}`,
+      });
+    }
+    if (snap.rightsStatus === 'paywalled_blocked') {
+      blockers.push({
+        code: 'paywalled_source',
+        severity: 'blocker',
+        message: `Nguồn "${snap.outlet}" đang nằm sau tường phí (paywall) — bị chặn khai thác nội dung.`,
+        evidence: snap.url,
+      });
+    } else if (snap.rightsStatus === 'pending_review') {
+      blockers.push({
+        code: 'unverified_source_rights',
+        severity: 'blocker',
+        message: `Nguồn "${snap.outlet}" chưa xác minh quyền sử dụng — giữ ở bản nháp chờ rà soát.`,
+        evidence: snap.url,
+      });
+    }
+    if (snap.retracted) {
+      blockers.push({
+        code: 'retracted_source',
+        severity: 'blocker',
+        message: `Nguồn "${snap.outlet}" đã bị rút bài hoặc đính chính nghiêm trọng.`,
+        evidence: snap.correctionNote || snap.title,
+      });
+    }
+    if (snap.publishedAt) {
+      const parsed = Date.parse(snap.publishedAt);
+      if (Number.isNaN(parsed)) {
+        blockers.push({
+          code: 'invalid_source_date',
+          severity: 'blocker',
+          message: `Ngày xuất bản của nguồn "${snap.outlet}" không hợp lệ (${snap.publishedAt}).`,
+        });
+      } else if (parsed > maxFutureMs) {
+        blockers.push({
+          code: 'future_source_date',
+          severity: 'blocker',
+          message: `Ngày xuất bản của nguồn "${snap.outlet}" ở tương lai (${snap.publishedAt}).`,
+        });
+      } else if (parsed < staleThresholdMs) {
+        warnings.push({
+          code: 'stale_source',
+          severity: 'warning',
+          message: `Nguồn "${snap.outlet}" đã cũ hơn 30 ngày (${snap.publishedAt}).`,
+        });
+      }
+    }
+
+    if (snap.excerptWithinRights) {
+      const srcShingles = buildShingles(tokenizeNormalized(`${snap.title} ${snap.excerptWithinRights}`), 3);
+      const sim = jaccardSimilarity(draftShingles, srcShingles);
+      if (sim > maxSourceSimilarity) maxSourceSimilarity = sim;
+    }
+  }
+
+  // Also enforce country match on citations when tagged
+  for (const cit of citations) {
+    if (cit.countryCode && cit.countryCode !== countryCode) {
+      blockers.push({
+        code: 'cross_country_mismatch',
+        severity: 'blocker',
+        message: `Trích dẫn "${cit.publisher}" thuộc ${cit.countryCode}, không khớp quốc gia bản tin ${countryCode}.`,
+      });
+    }
+    if (cit.rightsStatus === 'paywalled_blocked') {
+      blockers.push({
+        code: 'paywalled_source',
+        severity: 'blocker',
+        message: `Trích dẫn "${cit.publisher}" nằm sau tường phí (paywall).`,
+      });
+    }
+  }
+
+  // 3. Verbatim copy / plagiarism detection against source excerpt
+  if (maxSourceSimilarity >= 0.72) {
+    blockers.push({
+      code: 'verbatim_copy',
+      severity: 'blocker',
+      message: `Mức trùng lặp với văn bản nguồn quá cao (${Math.round(maxSourceSimilarity * 100)}%). Cần biên tập lại theo giọng văn VISTA24.`,
+      evidence: `${Math.round(maxSourceSimilarity * 100)}%`,
+    });
+  } else if (maxSourceSimilarity >= 0.45) {
+    warnings.push({
+      code: 'near_copy_warning',
+      severity: 'warning',
+      message: `Nội dung còn tương đồng khá cao với nguồn (${Math.round(maxSourceSimilarity * 100)}%). Nên diễn giải và bổ sung bối cảnh riêng.`,
+      evidence: `${Math.round(maxSourceSimilarity * 100)}%`,
+    });
+  }
+
+  // 4. Duplicate check against existing Content Studio items
+  const candidateTitleNorm = normalizeRiskText(candidate.titleVi || '');
+  const candidateTitleTokens = buildShingles(tokenizeNormalized(candidate.titleVi || ''), 2);
+  const candidateUrls = new Set([
+    ...snapshots.map((s) => s.url.toLowerCase()),
+    ...citations.map((c) => c.url.toLowerCase()),
+  ]);
+  let maxInternalSimilarity = 0;
+  for (const other of existingItems) {
+    if (candidate.id && other.id === candidate.id) continue;
+    if (other.stage === 'archived' || other.retracted) continue;
+    // Never let a newer draft block an already-published article from being edited/corrected
+    if (
+      candidate.stage === 'published' &&
+      other.stage !== 'published' &&
+      other.stage !== 'approved' &&
+      other.stage !== 'scheduled'
+    ) {
+      continue;
+    }
+    const otherTitleNorm = normalizeRiskText(other.titleVi);
+    if (candidateTitleNorm && otherTitleNorm === candidateTitleNorm) {
+      maxInternalSimilarity = 1;
+      blockers.push({
+        code: 'duplicate_content',
+        severity: 'blocker',
+        message: `Trùng tiêu đề với bản tin đã có: "${other.titleVi}".`,
+        evidence: other.id,
+      });
+      break;
+    }
+    const otherTitleTokens = buildShingles(tokenizeNormalized(other.titleVi), 2);
+    const titleSim = jaccardSimilarity(candidateTitleTokens, otherTitleTokens);
+    if (titleSim > maxInternalSimilarity) maxInternalSimilarity = titleSim;
+    const sharedUrl = [
+      ...(other.sourceSnapshots || []).map((s) => s.url.toLowerCase()),
+      ...(other.citations || []).map((c) => c.url.toLowerCase()),
+    ].find((u) => candidateUrls.has(u));
+    if (titleSim >= 0.72 || (sharedUrl && titleSim >= 0.4)) {
+      blockers.push({
+        code: 'duplicate_content',
+        severity: 'blocker',
+        message: `Phát hiện bản tin trùng lặp nguồn/nội dung với "${other.titleVi}".`,
+        evidence: sharedUrl || other.id,
+      });
+      break;
+    }
+  }
+
+  // 5. Numeric & proper-entity grounding check against source snapshots (when snapshots exist)
+  if (snapshots.length > 0) {
+    const sourceCorpus = snapshots
+      .map((s) => `${s.title} ${s.excerptWithinRights} ${s.outlet} ${s.author} ${s.publishedAt}`)
+      .join(' ');
+    const sourceCorpusLower = normalizeRiskText(sourceCorpus);
+    const sourceNumbers = new Set(extractNumbersForCheck(sourceCorpus));
+    const draftNumbers = extractNumbersForCheck(
+      [
+        candidate.titleVi || '',
+        candidate.summaryVi || '',
+        candidate.nativeEdition?.lead || '',
+        ...(candidate.nativeEdition?.factVsOpinion?.verifiedFacts || []),
+      ].join(' '),
+    );
+    const unverifiedNums = draftNumbers.filter((n) => !sourceNumbers.has(n));
+    if (unverifiedNums.length > 0) {
+      warnings.push({
+        code: 'unverified_number',
+        severity: 'warning',
+        message: `Số liệu chưa thấy khớp trong dữ liệu nguồn: ${unverifiedNums.slice(0, 5).join(', ')}. Cần biên tập viên đối chiếu trước khi duyệt.`,
+        evidence: unverifiedNums.slice(0, 5).join(', '),
+      });
+    }
+
+    const draftEntities = extractProperEntities(
+      `${candidate.summaryVi || ''} ${candidate.nativeEdition?.lead || ''} ${candidate.bodyVi || ''}`,
+    );
+    const unverifiedEntities = draftEntities.filter(
+      (e) => !sourceCorpusLower.includes(normalizeRiskText(e)),
+    );
+    if (unverifiedEntities.length > 0) {
+      warnings.push({
+        code: 'unverified_entity',
+        severity: 'warning',
+        message: `Tên riêng/đơn vị chưa xuất hiện trong nguồn: ${unverifiedEntities.slice(0, 4).join(', ')}.`,
+        evidence: unverifiedEntities.slice(0, 4).join(', '),
+      });
+    }
+  }
+
+  // 6. Image rights check (never copy unverified press images)
+  if (candidate.imageRights?.url && candidate.imageRights.rightsKind === 'pending_review') {
+    blockers.push({
+      code: 'unverified_image_rights',
+      severity: 'blocker',
+      message: 'Ảnh minh họa chưa xác minh bản quyền. Chỉ dùng ảnh gốc, ảnh có phép hoặc ảnh minh họa AI đã gắn nhãn.',
+      evidence: candidate.imageRights.url,
+    });
+  }
+
+  // 7. Native edition completeness reminder
+  if (candidate.nativeEdition) {
+    const ne = candidate.nativeEdition;
+    if (!ne.lead || ne.keyPoints.length === 0 || !ne.readerImpact) {
+      warnings.push({
+        code: 'missing_native_sections',
+        severity: 'warning',
+        message: 'Bản tin VISTA24 nên có đủ mở đầu, các điểm đáng chú ý và tác động đến người dân.',
+      });
+    }
+  }
+
+  // 8. High-risk / sensitive topic human reviewer check
+  if (
+    (candidate.aiRiskLevel === 'high' || candidate.requiresHumanApproval) &&
+    !String(candidate.reviewerName || '').trim()
+  ) {
+    warnings.push({
+      code: 'missing_human_reviewer',
+      severity: 'warning',
+      message: 'Chủ đề nhạy cảm hoặc có hỗ trợ AI bắt buộc phải có biên tập viên duyệt xác nhận.',
+    });
+  }
+
+  // Silence unused var warning for draftText if needed
+  void draftText;
+
+  const status: EditorialQcReport['status'] =
+    blockers.length > 0 ? 'blocked' : warnings.length > 0 ? 'warn' : 'pass';
+
+  return {
+    checkedAt: new Date().toISOString(),
+    status,
+    maxSourceSimilarity: Number(maxSourceSimilarity.toFixed(3)),
+    maxInternalSimilarity: Number(maxInternalSimilarity.toFixed(3)),
+    blockers,
+    warnings,
+  };
 }
 
 export function listOriginalContent(opts?: {
   publishedOnly?: boolean;
   stage?: string;
   contentType?: string;
+  countryCode?: string;
+  language?: string;
 }): OriginalContentItem[] {
   let list = Array.from(items.values());
   if (opts?.publishedOnly) {
-    list = list.filter((it) => it.stage === 'published');
+    list = list.filter((it) => it.stage === 'published' && !it.retracted);
   }
   if (opts?.stage && VALID_STAGES.has(opts.stage)) {
     list = list.filter((it) => it.stage === opts.stage);
   }
   if (opts?.contentType && VALID_TYPES.has(opts.contentType)) {
     list = list.filter((it) => it.contentType === opts.contentType);
+  }
+  if (opts?.countryCode) {
+    const cc = String(opts.countryCode).trim().toUpperCase();
+    if (cc === 'VN' || cc === 'TH' || cc === 'ID') {
+      list = list.filter((it) => (it.countryCode || 'VN') === cc);
+    }
+  }
+  if (opts?.language) {
+    const lg = String(opts.language).trim().toLowerCase();
+    if (lg === 'vi' || lg === 'th' || lg === 'id' || lg === 'en') {
+      list = list.filter((it) => (it.language || COUNTRY_DEFAULT_LANGUAGE[it.countryCode || 'VN']) === lg);
+    }
   }
   return list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
@@ -275,14 +960,25 @@ export function createOriginalContent(
         ? 'aggregated_synthesis'
         : 'original';
 
+  const countryCode = normalizeCountryCode(input.countryCode);
+  const language: EditorialLanguageCode =
+    input.language && VALID_LANGUAGE_CODES.has(input.language)
+      ? input.language
+      : COUNTRY_DEFAULT_LANGUAGE[countryCode];
+  const locality = String(input.locality || '').trim().slice(0, 100);
+  const byline =
+    String(input.byline || '').trim().slice(0, 100) || DEFAULT_BYLINE_BY_COUNTRY[countryCode];
   const citations = sanitizeCitations(input.citations);
+  const sourceSnapshots = sanitizeSourceSnapshots(input.sourceSnapshots, countryCode);
+  const nativeEdition = sanitizeNativeEdition(input.nativeEdition);
+  const imageRights = sanitizeImageRights(input.imageRights, ogImageUrl);
   const risk = assessEditorialAiRisk({
     titleVi,
     summaryVi: input.summaryVi,
     category: input.category,
     aiAssisted: Boolean(input.aiAssisted),
     originKind,
-    citationsCount: citations.length,
+    citationsCount: citations.length + sourceSnapshots.length,
   });
 
   const item: OriginalContentItem = {
@@ -299,7 +995,7 @@ export function createOriginalContent(
     bodyEn: String(input.bodyEn || '').trim().slice(0, 40000),
     category: String(input.category || 'kinh-doanh').trim().slice(0, 40),
     authorId: actor.uid,
-    authorName: String(input.authorName || actor.name || 'Biên tập viên VISTA24').trim().slice(0, 100),
+    authorName: String(input.authorName || actor.name || byline).trim().slice(0, 100),
     reviewerName: String(input.reviewerName || '').trim().slice(0, 100),
     citations,
     aiAssisted: Boolean(input.aiAssisted),
@@ -317,7 +1013,7 @@ export function createOriginalContent(
       : '',
     seoTitle: String(input.seoTitle || titleVi).trim().slice(0, 120),
     seoDescription: String(input.seoDescription || input.summaryVi || '').trim().slice(0, 200),
-    ogImageUrl,
+    ogImageUrl: imageRights.url || ogImageUrl,
     scheduledAt: input.scheduledAt ? String(input.scheduledAt).slice(0, 32) : null,
     publishedAt: stage === 'published' ? now : null,
     correctionNotice: String(input.correctionNotice || '').trim().slice(0, 400),
@@ -328,6 +1024,7 @@ export function createOriginalContent(
         note: 'Khởi tạo bản thảo trong Content Studio',
         stage,
         titleVi,
+        summaryVi: String(input.summaryVi || '').trim().slice(0, 300),
         updatedAt: now,
       },
     ],
@@ -341,7 +1038,7 @@ export function createOriginalContent(
       : [
           { label: 'Đã đối chiếu nguồn gốc (tối thiểu 1 URL uy tín)', checked: false },
           { label: 'Không sao chép nguyên văn bài viết bên thứ ba', checked: false },
-          { label: 'Phân biệt rõ dữ kiện thực tế và nhận định AI', checked: false },
+          { label: 'Phân biệt rõ dữ kiện thực tế, nhận định và dự báo', checked: false },
         ],
     sourceCredibilityNote: String(input.sourceCredibilityNote || '').trim().slice(0, 300),
     sponsorName: originKind === 'sponsored' ? String(input.sponsorName || '').trim().slice(0, 120) : '',
@@ -359,9 +1056,17 @@ export function createOriginalContent(
     aiRiskLevel: risk.aiRiskLevel,
     aiRiskNote: risk.aiRiskNote,
     requiresHumanApproval: risk.requiresHumanApproval,
+    countryCode,
+    language,
+    locality,
+    byline,
+    ...(nativeEdition ? { nativeEdition } : {}),
+    sourceSnapshots,
+    imageRights,
     createdAt: now,
     updatedAt: now,
   };
+  item.qcReport = detectEditorialQcIssues(item);
   items.set(id, item);
   return { ok: true, item };
 }
@@ -369,10 +1074,26 @@ export function createOriginalContent(
 export function updateOriginalContent(
   id: string,
   patch: Partial<OriginalContentItem> & { revisionNote?: string },
-  actor: { uid: string; name: string; role: string },
-): { ok: boolean; error?: string; item?: OriginalContentItem } {
+  actor: {
+    uid: string;
+    name: string;
+    role: string;
+    countryScope?: 'ALL' | EditorialCountryCode | EditorialCountryCode[];
+  },
+): { ok: boolean; error?: string; item?: OriginalContentItem; qcReport?: EditorialQcReport } {
   const existing = items.get(id);
   if (!existing) return { ok: false, error: 'Không tìm thấy bài viết Content Studio.' };
+
+  const existingCountry = existing.countryCode || 'VN';
+  if (!canActorAccessCountry(actor, existingCountry)) {
+    return { ok: false, error: `Bạn không có quyền biên tập thị trường ${existingCountry}.` };
+  }
+
+  const nextCountry =
+    patch.countryCode !== undefined ? normalizeCountryCode(patch.countryCode) : existingCountry;
+  if (!canActorAccessCountry(actor, nextCountry)) {
+    return { ok: false, error: `Bạn không có quyền chuyển bài sang thị trường ${nextCountry}.` };
+  }
 
   const canApproveOrPublish =
     actor.role === 'editor' ||
@@ -388,9 +1109,6 @@ export function updateOriginalContent(
     ) {
       return { ok: false, error: 'Cần quyền Biên tập viên hoặc Quản trị viên để duyệt/xuất bản.' };
     }
-    if (patch.stage === 'published' && existing.citations.length === 0 && (!patch.citations || patch.citations.length === 0) && existing.originKind !== 'sponsored') {
-      return { ok: false, error: 'Cần ít nhất 1 nguồn/trích dẫn đã kiểm chứng trước khi xuất bản.' };
-    }
     nextStage = patch.stage;
   }
 
@@ -398,7 +1116,46 @@ export function updateOriginalContent(
   const nextTitleVi = patch.titleVi !== undefined ? String(patch.titleVi).trim().slice(0, 220) : existing.titleVi;
   const nextOg = patch.ogImageUrl !== undefined ? String(patch.ogImageUrl).trim() : existing.ogImageUrl;
   const nextCitations = patch.citations !== undefined ? sanitizeCitations(patch.citations) : existing.citations;
+  const nextSourceSnapshots =
+    patch.sourceSnapshots !== undefined
+      ? sanitizeSourceSnapshots(patch.sourceSnapshots, nextCountry)
+      : existing.sourceSnapshots || [];
+  const nextNativeEdition =
+    patch.nativeEdition !== undefined
+      ? sanitizeNativeEdition(patch.nativeEdition)
+      : existing.nativeEdition;
+  const nextImageRights =
+    patch.imageRights !== undefined
+      ? sanitizeImageRights(patch.imageRights, nextOg)
+      : existing.imageRights || sanitizeImageRights(undefined, nextOg);
   const nextAiAssisted = patch.aiAssisted !== undefined ? Boolean(patch.aiAssisted) : existing.aiAssisted;
+  const nextOriginKind: OriginalContentItem['originKind'] =
+    patch.originKind === 'original' ||
+    patch.originKind === 'aggregated_synthesis' ||
+    patch.originKind === 'sponsored'
+      ? patch.originKind
+      : existing.originKind;
+
+  const risk = assessEditorialAiRisk({
+    titleVi: nextTitleVi.length >= 4 ? nextTitleVi : existing.titleVi,
+    summaryVi: patch.summaryVi !== undefined ? String(patch.summaryVi) : existing.summaryVi,
+    category: patch.category !== undefined ? String(patch.category) : existing.category,
+    aiAssisted: nextAiAssisted,
+    originKind: nextOriginKind,
+    citationsCount: nextCitations.length + nextSourceSnapshots.length,
+  });
+
+  const resolvedReviewer =
+    patch.reviewerName !== undefined
+      ? String(patch.reviewerName).trim().slice(0, 100)
+      : nextStage === 'approved' || nextStage === 'published'
+        ? actor.name
+        : existing.reviewerName;
+
+  const nextLanguage: EditorialLanguageCode =
+    patch.language && VALID_LANGUAGE_CODES.has(patch.language)
+      ? patch.language
+      : existing.language || COUNTRY_DEFAULT_LANGUAGE[nextCountry];
 
   const updated: OriginalContentItem = {
     ...existing,
@@ -407,12 +1164,7 @@ export function updateOriginalContent(
       patch.contentType && VALID_TYPES.has(patch.contentType)
         ? patch.contentType
         : existing.contentType,
-    originKind:
-      patch.originKind === 'original' ||
-      patch.originKind === 'aggregated_synthesis' ||
-      patch.originKind === 'sponsored'
-        ? patch.originKind
-        : existing.originKind,
+    originKind: nextOriginKind,
     stage: nextStage,
     titleVi: nextTitleVi.length >= 4 ? nextTitleVi : existing.titleVi,
     titleEn: patch.titleEn !== undefined ? String(patch.titleEn).trim().slice(0, 220) : existing.titleEn,
@@ -421,12 +1173,7 @@ export function updateOriginalContent(
     bodyVi: patch.bodyVi !== undefined ? String(patch.bodyVi).trim().slice(0, 40000) : existing.bodyVi,
     bodyEn: patch.bodyEn !== undefined ? String(patch.bodyEn).trim().slice(0, 40000) : existing.bodyEn,
     category: patch.category !== undefined ? String(patch.category).trim().slice(0, 40) : existing.category,
-    reviewerName:
-      patch.reviewerName !== undefined
-        ? String(patch.reviewerName).trim().slice(0, 100)
-        : nextStage === 'approved' || nextStage === 'published'
-          ? actor.name
-          : existing.reviewerName,
+    reviewerName: resolvedReviewer,
     citations: nextCitations,
     aiAssisted: nextAiAssisted,
     aiDisclosureVi: nextAiAssisted
@@ -448,7 +1195,9 @@ export function updateOriginalContent(
       patch.seoDescription !== undefined
         ? String(patch.seoDescription).trim().slice(0, 200)
         : existing.seoDescription,
-    ogImageUrl: nextOg && isSafeExternalUrl(nextOg) ? nextOg.slice(0, 500) : nextOg === '' ? '' : existing.ogImageUrl,
+    ogImageUrl:
+      nextImageRights.url ||
+      (nextOg && isSafeExternalUrl(nextOg) ? nextOg.slice(0, 500) : nextOg === '' ? '' : existing.ogImageUrl),
     scheduledAt: patch.scheduledAt !== undefined ? (patch.scheduledAt ? String(patch.scheduledAt).slice(0, 32) : null) : existing.scheduledAt,
     publishedAt:
       nextStage === 'published'
@@ -465,6 +1214,9 @@ export function updateOriginalContent(
         note: String(patch.revisionNote || `Cập nhật trạng thái: ${nextStage}`).slice(0, 160),
         stage: nextStage,
         titleVi: nextTitleVi.length >= 4 ? nextTitleVi : existing.titleVi,
+        summaryVi:
+          (patch.summaryVi !== undefined ? String(patch.summaryVi).trim() : existing.summaryVi).slice(0, 300),
+        ...(patch.correctionNotice ? { correctionNotice: String(patch.correctionNotice).trim().slice(0, 200) } : {}),
         updatedAt: now,
       },
       ...existing.revisions,
@@ -494,23 +1246,202 @@ export function updateOriginalContent(
     retracted: patch.retracted !== undefined ? Boolean(patch.retracted) : existing.retracted,
     retractionReason:
       patch.retractionReason !== undefined ? String(patch.retractionReason).trim().slice(0, 300) : existing.retractionReason,
-    ...assessEditorialAiRisk({
-      titleVi: nextTitleVi.length >= 4 ? nextTitleVi : existing.titleVi,
-      summaryVi: patch.summaryVi !== undefined ? String(patch.summaryVi) : existing.summaryVi,
-      category: patch.category !== undefined ? String(patch.category) : existing.category,
-      aiAssisted: nextAiAssisted,
-      originKind:
-        patch.originKind === 'original' ||
-        patch.originKind === 'aggregated_synthesis' ||
-        patch.originKind === 'sponsored'
-          ? patch.originKind
-          : existing.originKind,
-      citationsCount: nextCitations.length,
-    }),
+    ...risk,
+    countryCode: nextCountry,
+    language: nextLanguage,
+    locality: patch.locality !== undefined ? String(patch.locality).trim().slice(0, 100) : existing.locality || '',
+    byline:
+      patch.byline !== undefined
+        ? String(patch.byline).trim().slice(0, 100) || DEFAULT_BYLINE_BY_COUNTRY[nextCountry]
+        : existing.byline || DEFAULT_BYLINE_BY_COUNTRY[nextCountry],
+    ...(nextNativeEdition ? { nativeEdition: nextNativeEdition } : {}),
+    sourceSnapshots: nextSourceSnapshots,
+    imageRights: nextImageRights,
     updatedAt: now,
   };
+
+  const qcReport = detectEditorialQcIssues(updated);
+  updated.qcReport = qcReport;
+
+  // Fail closed when transitioning to published with any QC blocker or retracted status.
+  // Never block issuing a correction notice or retracting an already-published piece.
+  const isExplicitPublish = patch.stage === 'published' && patch.retracted !== true;
+  const isTransitioningToPublish = nextStage === 'published' && existing.stage !== 'published';
+  if (isExplicitPublish && updated.retracted) {
+    return {
+      ok: false,
+      error: 'Bài viết đã bị thu hồi (retracted), không thể xuất bản lại.',
+      qcReport,
+    };
+  }
+  if (isTransitioningToPublish) {
+    if (qcReport.blockers.length > 0) {
+      return {
+        ok: false,
+        error: qcReport.blockers[0].message,
+        qcReport,
+      };
+    }
+    if (updated.aiRiskLevel === 'high' && !updated.reviewerName.trim()) {
+      return {
+        ok: false,
+        error: 'Chủ đề nhạy cảm/rủi ro cao cần biên tập viên xác nhận trước khi xuất bản.',
+        qcReport,
+      };
+    }
+  }
+
   items.set(id, updated);
-  return { ok: true, item: updated };
+  return { ok: true, item: updated, qcReport };
+}
+
+export interface DraftFromSourcesInput {
+  countryCode?: EditorialCountryCode;
+  language?: EditorialLanguageCode;
+  locality?: string;
+  category?: string;
+  contentType?: OriginalContentType;
+  headlineOverride?: string;
+  sources: Partial<NativeSourceSnapshot>[];
+}
+
+/**
+ * Deterministic, strictly grounded draft generator.
+ * - Reuses verified source facts (never invents numbers, dates, quotes, or claims).
+ * - Rejects cross-country mixing (never translates VN news into TH/ID local news).
+ * - Always creates stage: 'draft' — never auto-publishes.
+ */
+export function draftNativeEditionFromSources(
+  input: DraftFromSourcesInput,
+  actor: {
+    uid: string;
+    name: string;
+    role: string;
+    countryScope?: 'ALL' | EditorialCountryCode | EditorialCountryCode[];
+  },
+): { ok: boolean; error?: string; item?: OriginalContentItem; qcReport?: EditorialQcReport } {
+  const countryCode = normalizeCountryCode(input.countryCode);
+  if (!canActorAccessCountry(actor, countryCode)) {
+    return { ok: false, error: `Bạn không có quyền khởi tạo bản tin cho thị trường ${countryCode}.` };
+  }
+  const snapshots = sanitizeSourceSnapshots(input.sources, countryCode);
+  if (snapshots.length === 0) {
+    return { ok: false, error: 'Cần ít nhất 1 nguồn hợp lệ (URL https/http) để tạo bản nháp.' };
+  }
+
+  // Block cross-country source mixing immediately
+  const mismatch = snapshots.find((s) => s.countryCode !== countryCode);
+  if (mismatch) {
+    return {
+      ok: false,
+      error: `Không được dùng nguồn thuộc ${mismatch.countryCode} ("${mismatch.outlet}") để biên tập thành tin địa phương cho ${countryCode}.`,
+    };
+  }
+
+  const language: EditorialLanguageCode =
+    input.language && VALID_LANGUAGE_CODES.has(input.language)
+      ? input.language
+      : COUNTRY_DEFAULT_LANGUAGE[countryCode];
+  const byline = DEFAULT_BYLINE_BY_COUNTRY[countryCode];
+  const primary = snapshots[0];
+  const outlets = Array.from(new Set(snapshots.map((s) => s.outlet))).join(', ');
+  const locality = String(input.locality || '').trim().slice(0, 100);
+
+  const verifiedFacts = snapshots.map((s) => {
+    const datePart = s.publishedAt ? ` (${s.publishedAt.slice(0, 10)})` : '';
+    const factText = s.title || s.excerptWithinRights.slice(0, 180);
+    return `Theo ${s.outlet}${datePart}: ${factText}`.slice(0, 320);
+  });
+
+  const lead =
+    countryCode === 'TH'
+      ? `สรุปข้อมูลจาก ${outlets}${locality ? ` (${locality})` : ''}: ${primary.title}. รอการตรวจสอบและเรียบเรียงเพิ่มเติมโดยกองบรรณาธิการ VISTA24.`
+      : countryCode === 'ID'
+        ? `Ringkasan fakta dari ${outlets}${locality ? ` (${locality})` : ''}: ${primary.title}. Menunggu verifikasi dan penyuntingan akhir oleh Redaksi VISTA24.`
+        : `Ghi nhận từ ${outlets}${locality ? ` tại ${locality}` : ''}: ${primary.title}. Đây là bản nháp tổng hợp dữ kiện gốc, cần biên tập viên VISTA24 diễn giải lại và kiểm chứng trước khi xuất bản.`;
+
+  const keyPoints = verifiedFacts.slice(0, 5);
+  const contextNote =
+    countryCode === 'VN'
+      ? `[Chờ biên tập] Bổ sung bối cảnh sự kiện từ ${outlets} và đối chiếu thêm nguồn chính thống trước khi duyệt.`
+      : countryCode === 'TH'
+        ? `[Draft] Add verified local Thailand context from ${outlets}.`
+        : `[Draf] Tambahkan konteks lokal Indonesia yang terverifikasi dari ${outlets}.`;
+  const readerImpactNote =
+    countryCode === 'VN'
+      ? `[Chờ biên tập] Nêu rõ tác động trực tiếp đến người dân/doanh nghiệp${locality ? ` tại ${locality}` : ''} dựa trên dữ kiện đã xác minh.`
+      : countryCode === 'TH'
+        ? `[Draft] Describe direct impact on local readers${locality ? ` in ${locality}` : ''}.`
+        : `[Draf] Jelaskan dampak langsung bagi masyarakat${locality ? ` di ${locality}` : ''}.`;
+  const watchNextNote =
+    countryCode === 'VN'
+      ? '[Chờ biên tập] Theo dõi thông báo tiếp theo từ cơ quan chức năng hoặc nguồn báo gốc.'
+      : countryCode === 'TH'
+        ? '[Draft] Monitor official follow-up announcements.'
+        : '[Draf] Pantau perkembangan resmi berikutnya.';
+
+  const draftTitle =
+    String(input.headlineOverride || '').trim().slice(0, 220) ||
+    `[Bản nháp] ${primary.title}`.slice(0, 220);
+
+  const citations: ContentCitation[] = snapshots.map((s, idx) => ({
+    id: `cit-${idx + 1}`,
+    title: s.title || s.outlet,
+    publisher: s.outlet,
+    url: s.url,
+    accessedAt: new Date().toISOString(),
+    publishedAt: s.publishedAt || undefined,
+    author: s.author || undefined,
+    countryCode: s.countryCode,
+    rightsStatus: s.rightsStatus,
+  }));
+
+  const bodyLines = [
+    lead,
+    '',
+    'Điểm đáng chú ý (dữ kiện từ nguồn):',
+    ...keyPoints.map((p) => `- ${p}`),
+    '',
+    `Bối cảnh: ${contextNote}`,
+    `Tác động: ${readerImpactNote}`,
+    `Cần theo dõi: ${watchNextNote}`,
+  ];
+
+  const created = createOriginalContent(
+    {
+      titleVi: draftTitle,
+      summaryVi: lead.slice(0, 600),
+      bodyVi: bodyLines.join('\n'),
+      contentType: input.contentType || 'daily_briefing',
+      originKind: 'aggregated_synthesis',
+      stage: 'draft', // NEVER auto-publish!
+      category: input.category || 'thoi-su',
+      authorName: byline,
+      byline,
+      countryCode,
+      language,
+      locality,
+      aiAssisted: false,
+      citations,
+      sourceSnapshots: snapshots,
+      nativeEdition: {
+        lead,
+        keyPoints,
+        context: contextNote,
+        readerImpact: readerImpactNote,
+        watchNext: watchNextNote,
+        factVsOpinion: {
+          verifiedFacts,
+          commentary: [],
+          projections: [],
+        },
+      },
+      imageRights: { url: '', credit: '', rightsKind: 'none' },
+    },
+    actor,
+  );
+  if (!created.ok || !created.item) return created;
+  return { ok: true, item: created.item, qcReport: created.item.qcReport };
 }
 
 export function getEditorialCalendar(): {

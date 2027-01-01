@@ -135,7 +135,16 @@ import {
   SUPPORTED_LANGUAGES,
 } from '../server/vistaMasterData.js';
 import { ROLE_RANK } from '../server/vistaAuth.js';
-import { assessEditorialAiRisk } from '../server/vistaContentStudio.js';
+import {
+  assessEditorialAiRisk,
+  canActorAccessCountry,
+  createOriginalContent,
+  detectEditorialQcIssues,
+  draftNativeEditionFromSources,
+  listOriginalContent,
+  resetOriginalContentForTests,
+  updateOriginalContent,
+} from '../server/vistaContentStudio.js';
 import { getSocialChannelStatuses } from '../server/vistaAutomation.js';
 import {
   createRefundRequest,
@@ -1531,4 +1540,172 @@ test('Smart News Map V3.3: event-vs-newsroom geo, sovereignty, 12 filters, spati
   assert.equal(svc.retryPrimary('liberty').provider, 'maplibre_openfreemap');
   assert.equal(svc.getSnapshot().style, 'liberty');
 });
+
+test('VISTA24 Native Editorial Engine enforces grounded drafting, QC blockers, multi-country isolation, and per-country RBAC', () => {
+  resetOriginalContentForTests();
+  const vnEditor = { uid: 'ed-vn', name: 'Biên tập viên VN', role: 'editor', countryScope: 'VN' as const };
+  const thEditor = { uid: 'ed-th', name: 'Editor TH', role: 'editor', countryScope: 'TH' as const };
+  const superAdmin = { uid: 'sa-1', name: 'Super Admin', role: 'super_admin', countryScope: 'ALL' as const };
+
+  // 1. Per-country RBAC helper
+  assert.equal(canActorAccessCountry(vnEditor, 'VN'), true);
+  assert.equal(canActorAccessCountry(vnEditor, 'TH'), false);
+  assert.equal(canActorAccessCountry(thEditor, 'TH'), true);
+  assert.equal(canActorAccessCountry(thEditor, 'VN'), false);
+  assert.equal(canActorAccessCountry(superAdmin, 'ID'), true);
+
+  // 2. Cross-country mixing (VN source -> TH local edition) is strictly blocked
+  const cross = draftNativeEditionFromSources(
+    {
+      countryCode: 'TH',
+      sources: [
+        {
+          outlet: 'VnExpress',
+          title: 'TP.HCM mở rộng tuyến metro mới',
+          url: 'https://vnexpress.net/metro-hcm-2026',
+          publishedAt: '2026-05-01T08:00:00Z',
+          countryCode: 'VN',
+          rightsStatus: 'verified_rss',
+        },
+      ],
+    },
+    superAdmin,
+  );
+  assert.equal(cross.ok, false);
+  assert.match(String(cross.error), /VN|TH/);
+
+  // 3. Valid VN grounded draft stays 'draft' with VISTA24 biên tập byline
+  const draft = draftNativeEditionFromSources(
+    {
+      countryCode: 'VN',
+      locality: 'TP. Hồ Chí Minh',
+      category: 'kinh-doanh',
+      sources: [
+        {
+          outlet: 'Tuổi Trẻ',
+          title: 'TP.HCM triển khai gói hỗ trợ vận tải công cộng 150 tỷ đồng',
+          url: 'https://tuoitre.vn/goi-ho-tro-van-tai-2026',
+          publishedAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+          author: 'Minh Anh',
+          excerptWithinRights: 'Sở Giao thông cho biết gói hỗ trợ 150 tỷ đồng giúp giữ ổn định giá vé xe buýt.',
+          countryCode: 'VN',
+          rightsStatus: 'verified_rss',
+        },
+      ],
+    },
+    vnEditor,
+  );
+  assert.equal(draft.ok, true);
+  assert.ok(draft.item);
+  assert.equal(draft.item.stage, 'draft');
+  assert.equal(draft.item.byline, 'VISTA24 biên tập');
+  assert.equal(draft.item.countryCode, 'VN');
+  assert.equal(draft.item.language, 'vi');
+
+  // 4. QC catches unverified number, verbatim copy, paywalled source, retracted source, future date, and unverified image
+  const qcIssues = detectEditorialQcIssues({
+    countryCode: 'VN',
+    titleVi: 'TP.HCM giữ ổn định giá vé với gói hỗ trợ mới',
+    summaryVi: 'Sở Giao thông cho biết gói hỗ trợ 150 tỷ đồng giúp giữ ổn định giá vé xe buýt.',
+    bodyVi: 'Sở Giao thông cho biết gói hỗ trợ 150 tỷ đồng giúp giữ ổn định giá vé xe buýt. Con số khác 999 tỷ đồng chưa có trong nguồn.',
+    nativeEdition: {
+      lead: 'Bản tin ghi nhận mức 999 tỷ đồng cần đối chiếu.',
+      keyPoints: ['Mức hỗ trợ 150 tỷ đồng'],
+      context: '',
+      readerImpact: 'Giúp người đi xe buýt giảm chi phí.',
+      watchNext: 'Theo dõi hướng dẫn chi tiết.',
+      factVsOpinion: { verifiedFacts: ['Hỗ trợ 150 tỷ đồng'], commentary: [], projections: [] },
+    },
+    sourceSnapshots: [
+      {
+        id: 's1',
+        outlet: 'Tuổi Trẻ',
+        title: 'TP.HCM triển khai gói hỗ trợ vận tải công cộng',
+        url: 'https://tuoitre.vn/paywall-check',
+        publishedAt: new Date(Date.now() + 5 * 86400_000).toISOString(),
+        author: 'Minh Anh',
+        excerptWithinRights: 'Sở Giao thông cho biết gói hỗ trợ 150 tỷ đồng giúp giữ ổn định giá vé xe buýt.',
+        rightsStatus: 'paywalled_blocked',
+        countryCode: 'VN',
+        retracted: true,
+      },
+    ],
+    imageRights: {
+      url: 'https://example.com/press-photo.jpg',
+      credit: '',
+      rightsKind: 'pending_review',
+    },
+  });
+  const blockerCodes = new Set(qcIssues.blockers.map((b) => b.code));
+  const warningCodes = new Set(qcIssues.warnings.map((w) => w.code));
+  assert.equal(blockerCodes.has('paywalled_source'), true);
+  assert.equal(blockerCodes.has('retracted_source'), true);
+  assert.equal(blockerCodes.has('future_source_date'), true);
+  assert.equal(blockerCodes.has('unverified_image_rights'), true);
+  assert.equal(warningCodes.has('unverified_number'), true);
+
+  // 5. Publishing original rewritten edition succeeds; TH editor cannot edit VN piece
+  const thDenied = updateOriginalContent(draft.item.id, { titleVi: 'Try edit VN' }, thEditor);
+  assert.equal(thDenied.ok, false);
+
+  const pub = updateOriginalContent(
+    draft.item.id,
+    {
+      titleVi: 'TP.HCM tung gói ổn định giá vé xe buýt: Người đi làm hưởng lợi gì?',
+      summaryVi: 'Chính sách trợ giá mới tại TP.HCM tập trung giữ chi phí đi lại ổn định cho hành khách nội đô.',
+      bodyVi: 'Phân tích riêng của VISTA24 tổng hợp từ nguồn công khai cho thấy tác động chính đến chi phí đi lại hằng ngày của người dân TP.HCM.',
+      nativeEdition: {
+        lead: 'Chính sách trợ giá mới tại TP.HCM hướng tới mục tiêu giữ chi phí đi lại ổn định.',
+        keyPoints: ['Nguồn lực hỗ trợ 150 tỷ đồng cho mạng lưới xe buýt công cộng'],
+        context: 'Áp lực chi phí nhiên liệu ảnh hưởng trực tiếp tới vận tải hành khách.',
+        readerImpact: 'Hành khách đi xe buýt thường xuyên giữ được mức vé hiện hành.',
+        watchNext: 'Theo dõi lộ trình phân bổ ngân sách của cơ quan chức năng.',
+        factVsOpinion: {
+          verifiedFacts: ['Theo Tuổi Trẻ: gói hỗ trợ vận tải công cộng 150 tỷ đồng.'],
+          commentary: ['Đây là bước đệm cần thiết khi chi phí vận hành biến động.'],
+          projections: [],
+        },
+      },
+      reviewerName: 'Biên tập viên VN',
+      stage: 'published',
+      revisionNote: 'Hoàn tất biên tập bản tin riêng và duyệt xuất bản',
+    },
+    vnEditor,
+  );
+  assert.equal(pub.ok, true);
+  assert.equal(pub.item?.stage, 'published');
+  assert.ok((pub.item?.revisions.length || 0) >= 2);
+  assert.equal(listOriginalContent({ publishedOnly: true, countryCode: 'VN' }).length, 1);
+  assert.equal(listOriginalContent({ publishedOnly: true, countryCode: 'TH' }).length, 0);
+
+  // 6. Duplicate headline is blocked on a second piece
+  const dup = createOriginalContent(
+    {
+      titleVi: 'TP.HCM tung gói ổn định giá vé xe buýt: Người đi làm hưởng lợi gì?',
+      countryCode: 'VN',
+      citations: [{ id: 'c1', title: 'Other', publisher: 'Lao Động', url: 'https://laodong.vn/a', accessedAt: new Date().toISOString() }],
+    },
+    vnEditor,
+  );
+  assert.equal(dup.item?.qcReport?.blockers.some((b) => b.code === 'duplicate_content'), true);
+
+  // 7. Correction notice + Retraction hides item from public & blocks re-publish
+  const corrected = updateOriginalContent(
+    draft.item.id,
+    { correctionNotice: 'Cập nhật lại thời điểm áp dụng theo thông báo chính thức.', revisionNote: 'Đính chính' },
+    vnEditor,
+  );
+  assert.equal(corrected.item?.correctionNotice, 'Cập nhật lại thời điểm áp dụng theo thông báo chính thức.');
+
+  const retracted = updateOriginalContent(
+    draft.item.id,
+    { retracted: true, retractionReason: 'Nguồn gốc điều chỉnh toàn bộ số liệu.' },
+    vnEditor,
+  );
+  assert.equal(retracted.ok, true);
+  assert.equal(listOriginalContent({ publishedOnly: true, countryCode: 'VN' }).length, 0);
+  const repub = updateOriginalContent(draft.item.id, { stage: 'published' }, vnEditor);
+  assert.equal(repub.ok, false);
+});
+
 

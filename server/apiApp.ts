@@ -95,13 +95,20 @@ import {
   runRetentionCleanup,
 } from './vistaPersistence.js';
 import {
+  DEFAULT_BYLINE_BY_COUNTRY,
+  LOCAL_SOURCE_REGISTRY,
+  NATIVE_COUNTRIES,
   ORIGINAL_CONTENT_TYPES,
   WORKFLOW_STAGES,
+  canActorAccessCountry,
   createOriginalContent,
   deleteOriginalContent,
+  detectEditorialQcIssues,
+  draftNativeEditionFromSources,
   getEditorialCalendar,
   getOriginalContentByIdOrSlug,
   listOriginalContent,
+  normalizeCountryCode,
   recordOriginalContentView,
   updateOriginalContent,
 } from './vistaContentStudio.js';
@@ -6253,11 +6260,14 @@ Trả về JSON thuần theo mẫu:
     });
   });
 
-  // Original Content Studio & Editorial Workflow routes
+  // Original Content Studio & Native Editorial Engine routes
   router.get('/content-studio/meta', (_req, res) => {
     return res.json({
       contentTypes: ORIGINAL_CONTENT_TYPES,
       stages: WORKFLOW_STAGES,
+      countries: NATIVE_COUNTRIES,
+      localSourceRegistry: LOCAL_SOURCE_REGISTRY,
+      defaultBylineByCountry: DEFAULT_BYLINE_BY_COUNTRY,
       autoPublishEnabled: getVistaFeatureFlags().autoPublishEnabled,
     });
   });
@@ -6266,17 +6276,94 @@ Trả về JSON thuần theo mẫu:
     const user = getAuthenticatedUser(req);
     const isStaff =
       user &&
-      ['contributor', 'editor', 'administrator', 'super_admin'].includes(user.role);
+      ['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin'].includes(user.role);
     const publishedOnly = !isStaff || req.query.publishedOnly === 'true';
+    const requestedCountry = typeof req.query.countryCode === 'string' ? req.query.countryCode : undefined;
+    const requestedLanguage = typeof req.query.language === 'string' ? req.query.language : undefined;
+
+    let items = listOriginalContent({
+      publishedOnly,
+      stage: typeof req.query.stage === 'string' ? req.query.stage : undefined,
+      contentType: typeof req.query.contentType === 'string' ? req.query.contentType : undefined,
+      countryCode: requestedCountry,
+      language: requestedLanguage,
+    });
+    if (!publishedOnly && user) {
+      items = items.filter((it) => canActorAccessCountry(user, it.countryCode || 'VN'));
+    }
     return res.json({
-      items: listOriginalContent({
-        publishedOnly,
-        stage: typeof req.query.stage === 'string' ? req.query.stage : undefined,
-        contentType: typeof req.query.contentType === 'string' ? req.query.contentType : undefined,
-      }),
+      items,
       autoPublishEnabled: getVistaFeatureFlags().autoPublishEnabled,
     });
   });
+
+  router.post(
+    '/content-studio/qc-check',
+    requireRole(['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin']),
+    (req, res) => {
+      const user = getAuthenticatedUser(req);
+      const body = req.body || {};
+      const countryCode = normalizeCountryCode(body.countryCode);
+      if (!canActorAccessCountry(user, countryCode)) {
+        return res.status(403).json({ error: `Bạn không có quyền kiểm tra QC thị trường ${countryCode}.` });
+      }
+      const qcReport = detectEditorialQcIssues({
+        id: typeof body.id === 'string' ? body.id : undefined,
+        titleVi: typeof body.titleVi === 'string' ? body.titleVi : '',
+        summaryVi: typeof body.summaryVi === 'string' ? body.summaryVi : '',
+        bodyVi: typeof body.bodyVi === 'string' ? body.bodyVi : '',
+        countryCode,
+        originKind: body.originKind,
+        citations: Array.isArray(body.citations) ? body.citations : [],
+        sourceSnapshots: Array.isArray(body.sourceSnapshots) ? body.sourceSnapshots : [],
+        nativeEdition: body.nativeEdition,
+        imageRights: body.imageRights,
+        reviewerName: typeof body.reviewerName === 'string' ? body.reviewerName : '',
+        aiRiskLevel: body.aiRiskLevel,
+        requiresHumanApproval: Boolean(body.requiresHumanApproval),
+      });
+      return res.json({ ok: true, qcReport });
+    },
+  );
+
+  router.post(
+    '/content-studio/draft-from-sources',
+    requireRole(['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin']),
+    (req, res) => {
+      const user = getAuthenticatedUser(req);
+      const result = draftNativeEditionFromSources(req.body || {}, {
+        uid: user?.uid || 'staff',
+        name: user?.name || user?.email || 'Biên tập viên',
+        role: user?.role || 'contributor',
+        countryScope: user?.countryScope,
+      });
+      if (!result.ok) {
+        const isScopeDenied = String(result.error || '').includes('không có quyền');
+        appendServerAuditLog({
+          event: 'content_studio.draft_from_sources',
+          outcome: 'denied',
+          actorUid: user?.uid || null,
+          actorRole: user?.role || 'contributor',
+          route: '/api/content-studio/draft-from-sources',
+          method: 'POST',
+          ip: getClientIpFromHeaders(req.headers),
+          detail: String(result.error || 'Blocked').slice(0, 160),
+        });
+        return res.status(isScopeDenied ? 403 : 400).json({ error: result.error });
+      }
+      appendServerAuditLog({
+        event: 'content_studio.draft_from_sources',
+        outcome: 'allowed',
+        actorUid: user?.uid || null,
+        actorRole: user?.role || 'contributor',
+        route: '/api/content-studio/draft-from-sources',
+        method: 'POST',
+        ip: getClientIpFromHeaders(req.headers),
+        detail: `Drafted ${result.item?.countryCode || 'VN'} edition from ${result.item?.sourceSnapshots?.length || 0} source(s)`,
+      });
+      return res.status(201).json({ ok: true, item: result.item, qcReport: result.qcReport });
+    },
+  );
 
   router.get('/content-studio/:idOrSlug', optionalAuth, (req, res) => {
     const item = getOriginalContentByIdOrSlug(String(req.params.idOrSlug || ''));
@@ -6284,18 +6371,25 @@ Trả về JSON thuần theo mẫu:
     const user = getAuthenticatedUser(req);
     const isStaff =
       user &&
-      ['contributor', 'editor', 'administrator', 'super_admin'].includes(user.role);
-    if (item.stage !== 'published' && !isStaff) {
+      ['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin'].includes(user.role);
+    if ((item.stage !== 'published' || item.retracted) && !isStaff) {
       return res.status(404).json({ error: 'Bài viết chưa xuất bản.' });
+    }
+    if (isStaff && item.stage !== 'published' && !canActorAccessCountry(user, item.countryCode || 'VN')) {
+      return res.status(403).json({ error: 'Bạn không có quyền truy cập bản nháp quốc gia này.' });
     }
     return res.json({ item });
   });
 
   router.post(
     '/content-studio',
-    requireRole(['contributor', 'editor', 'administrator', 'super_admin']),
+    requireRole(['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin']),
     (req, res) => {
       const user = getAuthenticatedUser(req);
+      const targetCountry = normalizeCountryCode(req.body?.countryCode);
+      if (!canActorAccessCountry(user, targetCountry)) {
+        return res.status(403).json({ error: `Bạn không có quyền tạo bản tin thị trường ${targetCountry}.` });
+      }
       const result = createOriginalContent(req.body || {}, {
         uid: user?.uid || 'staff',
         name: user?.name || user?.email || 'Biên tập viên',
@@ -6309,31 +6403,69 @@ Trả về JSON thuần theo mẫu:
         route: '/api/content-studio',
         method: 'POST',
         ip: getClientIpFromHeaders(req.headers),
-        detail: `Created ${result.item?.contentType}: ${result.item?.titleVi.slice(0, 80)}`,
+        detail: `Created ${result.item?.countryCode || 'VN'} ${result.item?.contentType}: ${result.item?.titleVi.slice(0, 80)}`,
       });
-      return res.status(201).json({ ok: true, item: result.item });
+      return res.status(201).json({ ok: true, item: result.item, qcReport: result.item?.qcReport });
     },
   );
 
   router.put(
     '/content-studio/:id',
-    requireRole(['contributor', 'editor', 'administrator', 'super_admin']),
+    requireRole(['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin']),
     (req, res) => {
       const user = getAuthenticatedUser(req);
       const result = updateOriginalContent(String(req.params.id || ''), req.body || {}, {
         uid: user?.uid || 'staff',
         name: user?.name || user?.email || 'Biên tập viên',
         role: user?.role || 'contributor',
+        countryScope: user?.countryScope,
       });
-      if (!result.ok) return res.status(400).json({ error: result.error });
-      return res.json({ ok: true, item: result.item });
+      if (!result.ok) {
+        const isScopeDenied = String(result.error || '').includes('không có quyền');
+        appendServerAuditLog({
+          event: 'content_studio.update',
+          outcome: 'denied',
+          actorUid: user?.uid || null,
+          actorRole: user?.role || 'contributor',
+          route: `/api/content-studio/${String(req.params.id || '').slice(0, 40)}`,
+          method: 'PUT',
+          ip: getClientIpFromHeaders(req.headers),
+          detail: String(result.error || 'Update denied').slice(0, 160),
+        });
+        return res
+          .status(isScopeDenied ? 403 : 400)
+          .json({ error: result.error, ...(result.qcReport ? { qcReport: result.qcReport } : {}) });
+      }
+      appendServerAuditLog({
+        event:
+          req.body?.stage === 'published'
+            ? 'content_studio.publish'
+            : req.body?.retracted
+              ? 'content_studio.retract'
+              : req.body?.correctionNotice
+                ? 'content_studio.correction'
+                : 'content_studio.update',
+        outcome: 'allowed',
+        actorUid: user?.uid || null,
+        actorRole: user?.role || 'contributor',
+        route: `/api/content-studio/${String(req.params.id || '').slice(0, 40)}`,
+        method: 'PUT',
+        ip: getClientIpFromHeaders(req.headers),
+        detail: `Stage=${result.item?.stage} country=${result.item?.countryCode || 'VN'} rev=${result.item?.revisions[0]?.version || 1}`,
+      });
+      return res.json({ ok: true, item: result.item, qcReport: result.qcReport });
     },
   );
 
   router.delete(
     '/content-studio/:id',
-    requireRole(['editor', 'administrator', 'super_admin']),
+    requireRole(['editor', 'editor_in_chief', 'administrator', 'super_admin']),
     (req, res) => {
+      const user = getAuthenticatedUser(req);
+      const existing = getOriginalContentByIdOrSlug(String(req.params.id || ''));
+      if (existing && !canActorAccessCountry(user, existing.countryCode || 'VN')) {
+        return res.status(403).json({ error: 'Bạn không có quyền xóa bản tin thị trường khác.' });
+      }
       const ok = deleteOriginalContent(String(req.params.id || ''));
       return res.status(ok ? 200 : 404).json({ ok });
     },

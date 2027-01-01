@@ -70,6 +70,7 @@ export interface VerifiedVistaUser {
   role: VistaRole;
   workspaceId: string | null;
   workspaceRole: 'member' | 'admin' | null;
+  countryScope?: 'ALL' | 'VN' | 'TH' | 'ID' | ('VN' | 'TH' | 'ID')[];
   authTime: number;
   issuedAt: number;
   expiresAt: number;
@@ -294,10 +295,22 @@ function base64UrlDecode(segment: string): Buffer {
   return Buffer.from(padded, 'base64');
 }
 
+function parseCountryScope(raw: unknown): VerifiedVistaUser['countryScope'] {
+  if (raw === 'ALL' || raw === 'VN' || raw === 'TH' || raw === 'ID') return raw;
+  if (Array.isArray(raw)) {
+    const valid = raw.filter(
+      (c): c is 'VN' | 'TH' | 'ID' => c === 'VN' || c === 'TH' || c === 'ID',
+    );
+    if (valid.length > 0) return Array.from(new Set(valid));
+  }
+  return undefined;
+}
+
 function resolveUserRole(payload: Record<string, unknown>): {
   role: VistaRole;
   workspaceId: string | null;
   workspaceRole: 'member' | 'admin' | null;
+  countryScope?: VerifiedVistaUser['countryScope'];
 } {
   const email = typeof payload.email === 'string' ? payload.email.toLowerCase().trim() : '';
   const emailVerified = payload.email_verified === true;
@@ -307,13 +320,17 @@ function resolveUserRole(payload: Record<string, unknown>): {
     payload.workspaceRole === 'admin' || payload.workspaceRole === 'member'
       ? payload.workspaceRole
       : null;
+  const claimCountryScope = emailVerified ? parseCountryScope(payload.countryScope) : undefined;
 
   if (emailVerified && email && BOOTSTRAP_SUPER_ADMINS.has(email)) {
-    return { role: 'super_admin', workspaceId, workspaceRole: wsRole };
+    return { role: 'super_admin', workspaceId, workspaceRole: wsRole, countryScope: 'ALL' };
   }
 
   if (emailVerified && claimRole in ROLE_RANK && claimRole !== 'guest') {
-    return { role: claimRole as VistaRole, workspaceId, workspaceRole: wsRole };
+    const role = claimRole as VistaRole;
+    const countryScope =
+      role === 'super_admin' || role === 'administrator' ? 'ALL' : claimCountryScope;
+    return { role, workspaceId, workspaceRole: wsRole, countryScope };
   }
 
   return { role: 'user', workspaceId, workspaceRole: wsRole };
@@ -429,7 +446,7 @@ export async function verifyFirebaseIdToken(token: string): Promise<VerifiedVist
     return null;
   }
 
-  const { role, workspaceId, workspaceRole } = resolveUserRole(payload);
+  const { role, workspaceId, workspaceRole, countryScope } = resolveUserRole(payload);
   return {
     uid: sub,
     email: typeof payload.email === 'string' ? payload.email : null,
@@ -438,6 +455,7 @@ export async function verifyFirebaseIdToken(token: string): Promise<VerifiedVist
     role,
     workspaceId,
     workspaceRole,
+    ...(countryScope ? { countryScope } : {}),
     authTime,
     issuedAt: iat,
     expiresAt: exp,
