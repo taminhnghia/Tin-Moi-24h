@@ -1,4 +1,7 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { isSafeExternalUrl } from '../src/lib/monetization.js';
+import { runAiGatewayJson } from './vistaAiGateway.js';
 import { getVistaFeatureFlags } from './vistaCore.js';
 import {
   isRedisRestConfigured,
@@ -145,7 +148,7 @@ export const NATIVE_COUNTRIES: NativeCountryConfig[] = [
     defaultByline: 'VISTA24 biên tập',
     status: 'active_primary',
     feedIngestionEnabled: true,
-    note: 'Thị trường chính đang hoạt động với RSS Việt Nam công khai.',
+    note: 'Thị trường chính đang hoạt động với RSS Việt Nam đã xác minh (toàn quốc & địa phương).',
   },
   {
     code: 'TH',
@@ -153,9 +156,9 @@ export const NATIVE_COUNTRIES: NativeCountryConfig[] = [
     nameEn: 'Thailand',
     defaultLanguage: 'th',
     defaultByline: 'กองบรรณาธิการ VISTA24',
-    status: 'registry_ready',
-    feedIngestionEnabled: false,
-    note: 'Đã tách riêng danh mục nguồn Thái Lan và phân quyền biên tập; chờ bật thu thập RSS đã xác minh.',
+    status: 'active_primary',
+    feedIngestionEnabled: true,
+    note: 'Đã kích hoạt nguồn RSS tiếng Thái đã kiểm chứng HTTP 200 (toàn quốc & Chiang Mai News địa phương). Tách biệt hoàn toàn khỏi nguồn VN.',
   },
   {
     code: 'ID',
@@ -163,9 +166,9 @@ export const NATIVE_COUNTRIES: NativeCountryConfig[] = [
     nameEn: 'Indonesia',
     defaultLanguage: 'id',
     defaultByline: 'Redaksi VISTA24',
-    status: 'registry_ready',
-    feedIngestionEnabled: false,
-    note: 'Đã tách riêng danh mục nguồn Indonesia và phân quyền biên tập; chờ bật thu thập RSS đã xác minh.',
+    status: 'active_primary',
+    feedIngestionEnabled: true,
+    note: 'Đã kích hoạt nguồn RSS Bahasa Indonesia đã kiểm chứng HTTP 200 (ANTARA toàn quốc/5 tỉnh, Tempo, CNN Indonesia). Tách biệt hoàn toàn khỏi nguồn VN.',
   },
 ];
 
@@ -189,13 +192,18 @@ export const LOCAL_SOURCE_REGISTRY: LocalSourceRegistryEntry[] = [
   { id: 'vn-laodong', countryCode: 'VN', language: 'vi', outlet: 'Lao Động', domain: 'laodong.vn', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
   { id: 'vn-vietnamplus', countryCode: 'VN', language: 'vi', outlet: 'VietnamPlus', domain: 'vietnamplus.vn', rightsStatus: 'verified_rss', tier: 'official', feedEnabled: true },
   { id: 'vn-sbv', countryCode: 'VN', language: 'vi', outlet: 'Ngân hàng Nhà nước VN', domain: 'sbv.gov.vn', rightsStatus: 'verified_rss', tier: 'official', feedEnabled: false },
+  { id: 'th-matichon', countryCode: 'TH', language: 'th', outlet: 'Matichon', domain: 'matichon.co.th', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
+  { id: 'th-khaosod', countryCode: 'TH', language: 'th', outlet: 'Khaosod', domain: 'khaosod.co.th', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
+  { id: 'th-prachachat', countryCode: 'TH', language: 'th', outlet: 'Prachachat', domain: 'prachachat.net', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
+  { id: 'th-thestandard', countryCode: 'TH', language: 'th', outlet: 'The Standard', domain: 'thestandard.co', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
+  { id: 'th-chiangmainews', countryCode: 'TH', language: 'th', outlet: 'Chiang Mai News', domain: 'chiangmainews.co.th', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
   { id: 'th-thaipbsworld', countryCode: 'TH', language: 'th', outlet: 'Thai PBS World', domain: 'world.thaipbs.or.th', rightsStatus: 'pending_review', tier: 'official', feedEnabled: false },
   { id: 'th-bangkokpost', countryCode: 'TH', language: 'en', outlet: 'Bangkok Post', domain: 'bangkokpost.com', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
-  { id: 'th-nationthailand', countryCode: 'TH', language: 'en', outlet: 'Nation Thailand', domain: 'nationthailand.com', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
-  { id: 'th-matichon', countryCode: 'TH', language: 'th', outlet: 'Matichon', domain: 'matichon.co.th', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
-  { id: 'id-antara', countryCode: 'ID', language: 'id', outlet: 'ANTARA News', domain: 'antaranews.com', rightsStatus: 'pending_review', tier: 'official', feedEnabled: false },
+  { id: 'id-antara', countryCode: 'ID', language: 'id', outlet: 'ANTARA News', domain: 'antaranews.com', rightsStatus: 'verified_rss', tier: 'official', feedEnabled: true },
+  { id: 'id-antara-local', countryCode: 'ID', language: 'id', outlet: 'ANTARA Regional (Jakarta/Jatim/Bali/Jabar/Sumut)', domain: 'antaranews.com', rightsStatus: 'verified_rss', tier: 'official', feedEnabled: true },
+  { id: 'id-tempo', countryCode: 'ID', language: 'id', outlet: 'Tempo', domain: 'tempo.co', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
+  { id: 'id-cnnindonesia', countryCode: 'ID', language: 'id', outlet: 'CNN Indonesia', domain: 'cnnindonesia.com', rightsStatus: 'verified_rss', tier: 'established', feedEnabled: true },
   { id: 'id-kompas', countryCode: 'ID', language: 'id', outlet: 'Kompas', domain: 'kompas.com', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
-  { id: 'id-tempo', countryCode: 'ID', language: 'id', outlet: 'Tempo', domain: 'tempo.co', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
   { id: 'id-jakartapost', countryCode: 'ID', language: 'en', outlet: 'The Jakarta Post', domain: 'thejakartapost.com', rightsStatus: 'pending_review', tier: 'established', feedEnabled: false },
 ];
 
@@ -409,58 +417,243 @@ const DURABLE_STUDIO_TTL_SEC = 180 * 86400;
 let hydratedFromDurableOnce = false;
 let lastDurableSyncAt: string | null = null;
 let lastDurableSyncOk = false;
+let lastDurableSyncError: string | null = null;
+let customStorePathForTests: string | null | undefined = undefined;
 
 export interface EditorialPersistenceStatus {
-  mode: 'redis_rest' | 'in_memory_only';
+  mode: 'redis_rest' | 'local_file_store' | 'in_memory_only';
   durable: boolean;
+  durableAcrossRestarts: boolean;
+  durableAcrossInstances: boolean;
   itemCount: number;
   lastSyncedAt: string | null;
+  lastError: string | null;
   note: string;
 }
 
+export interface EditorialPersistAck {
+  mode: EditorialPersistenceStatus['mode'];
+  persisted: boolean;
+  durableAcrossRestarts: boolean;
+  durableAcrossInstances: boolean;
+  error?: string;
+}
+
+export function setEditorialStorePathForTests(filePath: string | null | undefined): void {
+  customStorePathForTests = filePath;
+}
+
+function isServerlessRuntime(): boolean {
+  return Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+}
+
+function getLocalStorePath(): string | null {
+  if (customStorePathForTests === null) return null;
+  if (typeof customStorePathForTests === 'string' && customStorePathForTests.trim()) {
+    return path.resolve(customStorePathForTests);
+  }
+  if (isServerlessRuntime()) return null;
+  // Keep automated node --test runs isolated from live curated editions unless explicitly overridden
+  if (process.env.VISTA_EDITORIAL_STORE_PATH) {
+    return path.resolve(process.env.VISTA_EDITORIAL_STORE_PATH);
+  }
+  if (process.execArgv.includes('--test') || process.env.NODE_TEST_CONTEXT) {
+    return null;
+  }
+  return path.join(process.cwd(), '.vista-data', 'native-editorial.json');
+}
+
 export function getEditorialPersistenceStatus(): EditorialPersistenceStatus {
-  const configured = isRedisRestConfigured();
+  const redisConfigured = isRedisRestConfigured();
+  const localPath = getLocalStorePath();
+  if (redisConfigured) {
+    return {
+      mode: 'redis_rest',
+      durable: lastDurableSyncOk,
+      durableAcrossRestarts: lastDurableSyncOk,
+      durableAcrossInstances: lastDurableSyncOk,
+      itemCount: items.size,
+      lastSyncedAt: lastDurableSyncAt,
+      lastError: lastDurableSyncError,
+      note: lastDurableSyncOk
+        ? 'Đã xác nhận lưu bền vững đa instance qua Upstash Redis REST.'
+        : 'Đã cấu hình Redis REST nhưng chưa có ghi/đọc xác nhận thành công.',
+    };
+  }
+  if (localPath) {
+    return {
+      mode: 'local_file_store',
+      durable: lastDurableSyncOk,
+      durableAcrossRestarts: lastDurableSyncOk,
+      durableAcrossInstances: false,
+      itemCount: items.size,
+      lastSyncedAt: lastDurableSyncAt,
+      lastError: lastDurableSyncError,
+      note:
+        'Lưu bền vững qua tệp JSON ghi nguyên tử (tmp+rename) trên máy chủ đơn instance. Để đồng bộ đa instance trên Vercel serverless cần UPSTASH_REDIS_REST_URL/TOKEN hoặc FIREBASE_CLIENT_EMAIL/PRIVATE_KEY.',
+    };
+  }
   return {
-    mode: configured ? 'redis_rest' : 'in_memory_only',
-    durable: configured && lastDurableSyncOk,
+    mode: 'in_memory_only',
+    durable: false,
+    durableAcrossRestarts: false,
+    durableAcrossInstances: false,
     itemCount: items.size,
     lastSyncedAt: lastDurableSyncAt,
-    note: configured
-      ? 'Đã cấu hình lưu trữ bền vững qua Upstash Redis REST cho bản tin biên tập.'
-      : 'Chưa cấu hình UPSTASH_REDIS_REST_URL/TOKEN — bản nháp hiện lưu tạm trong bộ nhớ instance.',
+    lastError: lastDurableSyncError,
+    note: 'Chưa cấu hình kho lưu trữ bền vững (UPSTASH_REDIS_REST_URL/TOKEN hoặc tệp máy chủ) — dữ liệu RAM sẽ mất khi khởi động lại.',
+  };
+}
+
+/**
+ * Awaited durable write with explicit acknowledgement.
+ * Never claims persistence succeeded when Redis rejects or RAM-only mode is active.
+ */
+export async function persistOriginalContentDurable(): Promise<EditorialPersistAck> {
+  const snapshot = Array.from(items.values()).slice(0, MAX_ITEMS);
+
+  if (isRedisRestConfigured()) {
+    try {
+      const ok = await persistDurableJson(
+        DURABLE_STUDIO_NAMESPACE,
+        snapshot,
+        DURABLE_STUDIO_TTL_SEC,
+      );
+      lastDurableSyncOk = ok;
+      lastDurableSyncError = ok ? null : 'redis_write_unconfirmed';
+      if (ok) lastDurableSyncAt = new Date().toISOString();
+      return {
+        mode: 'redis_rest',
+        persisted: ok,
+        durableAcrossRestarts: ok,
+        durableAcrossInstances: ok,
+        ...(ok ? {} : { error: 'Redis REST did not acknowledge write (OK)' }),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.slice(0, 120) : 'redis_write_error';
+      lastDurableSyncOk = false;
+      lastDurableSyncError = msg;
+      return {
+        mode: 'redis_rest',
+        persisted: false,
+        durableAcrossRestarts: false,
+        durableAcrossInstances: false,
+        error: msg,
+      };
+    }
+  }
+
+  const localPath = getLocalStorePath();
+  if (localPath) {
+    try {
+      const dir = path.dirname(localPath);
+      await fs.mkdir(dir, { recursive: true });
+      const tmpPath = `${localPath}.${process.pid}.${Date.now()}.tmp`;
+      const payload = JSON.stringify(
+        { schemaVersion: 1, savedAt: new Date().toISOString(), items: snapshot },
+        null,
+        2,
+      );
+      await fs.writeFile(tmpPath, payload, 'utf8');
+      await fs.rename(tmpPath, localPath);
+      lastDurableSyncOk = true;
+      lastDurableSyncError = null;
+      lastDurableSyncAt = new Date().toISOString();
+      return {
+        mode: 'local_file_store',
+        persisted: true,
+        durableAcrossRestarts: true,
+        durableAcrossInstances: false,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.slice(0, 120) : 'local_write_error';
+      lastDurableSyncOk = false;
+      lastDurableSyncError = msg;
+      return {
+        mode: 'local_file_store',
+        persisted: false,
+        durableAcrossRestarts: false,
+        durableAcrossInstances: false,
+        error: msg,
+      };
+    }
+  }
+
+  lastDurableSyncOk = false;
+  lastDurableSyncError = 'no_durable_store_configured';
+  return {
+    mode: 'in_memory_only',
+    persisted: false,
+    durableAcrossRestarts: false,
+    durableAcrossInstances: false,
+    error: 'No durable store configured on this runtime.',
   };
 }
 
 function scheduleDurablePersist(): void {
-  if (!isRedisRestConfigured()) {
+  void persistOriginalContentDurable().catch(() => {
     lastDurableSyncOk = false;
-    return;
-  }
-  const snapshot = Array.from(items.values()).slice(0, MAX_ITEMS);
-  void persistDurableJson(DURABLE_STUDIO_NAMESPACE, snapshot, DURABLE_STUDIO_TTL_SEC)
-    .then((ok) => {
-      lastDurableSyncOk = ok;
-      if (ok) lastDurableSyncAt = new Date().toISOString();
-    })
-    .catch(() => {
-      lastDurableSyncOk = false;
-    });
+  });
 }
 
 export async function hydrateOriginalContentFromDurableStore(force = false): Promise<boolean> {
-  if (!isRedisRestConfigured()) return false;
   if (hydratedFromDurableOnce && !force) return lastDurableSyncOk;
   hydratedFromDurableOnce = true;
-  const loaded = await loadDurableJson<OriginalContentItem[]>(DURABLE_STUDIO_NAMESPACE);
-  if (!Array.isArray(loaded)) return false;
-  for (const raw of loaded.slice(0, MAX_ITEMS)) {
-    if (raw && typeof raw.id === 'string' && typeof raw.titleVi === 'string') {
-      items.set(raw.id, raw);
+
+  if (isRedisRestConfigured()) {
+    const loaded = await loadDurableJson<OriginalContentItem[]>(DURABLE_STUDIO_NAMESPACE);
+    if (!Array.isArray(loaded)) {
+      lastDurableSyncOk = false;
+      return false;
+    }
+    if (force) items.clear();
+    for (const raw of loaded.slice(0, MAX_ITEMS)) {
+      if (raw && typeof raw.id === 'string' && typeof raw.titleVi === 'string') {
+        items.set(raw.id, raw);
+      }
+    }
+    lastDurableSyncOk = true;
+    lastDurableSyncError = null;
+    lastDurableSyncAt = new Date().toISOString();
+    return true;
+  }
+
+  const localPath = getLocalStorePath();
+  if (localPath) {
+    try {
+      const rawText = await fs.readFile(localPath, 'utf8');
+      const parsed = JSON.parse(rawText) as
+        | OriginalContentItem[]
+        | { items?: OriginalContentItem[]; savedAt?: string };
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : null;
+      if (!list) return false;
+      if (force) items.clear();
+      for (const raw of list.slice(0, MAX_ITEMS)) {
+        if (raw && typeof raw.id === 'string' && typeof raw.titleVi === 'string') {
+          items.set(raw.id, raw);
+        }
+      }
+      lastDurableSyncOk = true;
+      lastDurableSyncError = null;
+      lastDurableSyncAt =
+        !Array.isArray(parsed) && typeof parsed?.savedAt === 'string'
+          ? parsed.savedAt
+          : new Date().toISOString();
+      return true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT') {
+        lastDurableSyncOk = false;
+        lastDurableSyncError = null;
+        return false;
+      }
+      lastDurableSyncOk = false;
+      lastDurableSyncError = err instanceof Error ? err.message.slice(0, 120) : 'local_read_error';
+      return false;
     }
   }
-  lastDurableSyncOk = true;
-  lastDurableSyncAt = new Date().toISOString();
-  return true;
+
+  return false;
 }
 
 function slugify(input: string): string {
@@ -612,7 +805,16 @@ function buildShingles(tokens: string[], k = 3): Set<string> {
     return set;
   }
   for (let i = 0; i <= tokens.length - k; i += 1) {
-    set.add(tokens.slice(i, i + k).join(' '));
+    const gram = tokens.slice(i, i + k).join(' ');
+    set.add(gram);
+  }
+  // Thai has no spaces between words — add character 4-grams for accurate overlap/duplicate detection
+  for (const t of tokens) {
+    if (/[\u0E00-\u0E7F]{4,}/.test(t)) {
+      for (let i = 0; i <= t.length - 4; i += 1) {
+        set.add(t.slice(i, i + 4));
+      }
+    }
   }
   return set;
 }
@@ -1327,6 +1529,34 @@ export function updateOriginalContent(
   const qcReport = detectEditorialQcIssues(updated);
   updated.qcReport = qcReport;
 
+  // Enforce controlled revisions for already-published articles:
+  // core content edits must either carry a correction notice or return to editorial_review.
+  const coreContentChanged =
+    (patch.titleVi !== undefined && nextTitleVi !== existing.titleVi) ||
+    (patch.summaryVi !== undefined && String(patch.summaryVi).trim() !== existing.summaryVi) ||
+    (patch.bodyVi !== undefined && String(patch.bodyVi).trim() !== existing.bodyVi) ||
+    (patch.nativeEdition !== undefined &&
+      JSON.stringify(nextNativeEdition) !== JSON.stringify(existing.nativeEdition));
+  const hasCorrectionNotice =
+    patch.correctionNotice !== undefined && String(patch.correctionNotice).trim().length >= 8;
+  const returningToReview =
+    nextStage === 'editorial_review' || nextStage === 'draft' || nextStage === 'fact_check';
+
+  if (
+    existing.stage === 'published' &&
+    patch.retracted !== true &&
+    coreContentChanged &&
+    !hasCorrectionNotice &&
+    !returningToReview
+  ) {
+    return {
+      ok: false,
+      error:
+        'Bài đã xuất bản không được sửa nội dung âm thầm. Hãy thêm thông báo đính chính (tối thiểu 8 ký tự) hoặc chuyển trạng thái về editorial_review để duyệt lại.',
+      qcReport,
+    };
+  }
+
   // Fail closed when transitioning to published with any QC blocker or retracted status.
   // Never block issuing a correction notice or retracting an already-published piece.
   const isExplicitPublish = patch.stage === 'published' && patch.retracted !== true;
@@ -1509,6 +1739,218 @@ export function draftNativeEditionFromSources(
   return { ok: true, item: created.item, qcReport: created.item.qcReport };
 }
 
+export interface AiDraftResponsePayload {
+  headline: string;
+  lead: string;
+  keyPoints: string[];
+  context: string;
+  readerImpact: string;
+  watchNext: string;
+  verifiedFacts: string[];
+  commentary: string[];
+  projections: string[];
+  bodyParagraphs: string[];
+}
+
+const AI_DISCLOSURE_BY_COUNTRY: Record<EditorialCountryCode, string> = {
+  VN: 'Bản tin do VISTA24 biên tập với sự hỗ trợ rút dữ kiện từ AI, bắt buộc rà soát và duyệt thủ công trước khi xuất bản.',
+  TH: 'เรียบเรียงโดยกองบรรณาธิการ VISTA24 โดยมี AI ช่วยสกัดข้อเท็จจริงจากแหล่งข่าวที่ยืนยันแล้ว และต้องผ่านการตรวจทานก่อนเผยแพร่',
+  ID: 'Disusun oleh Redaksi VISTA24 dengan bantuan AI untuk merangkum fakta dari sumber terverifikasi dan wajib melalui peninjauan editor sebelum diterbitkan.',
+};
+
+/**
+ * Real server-side AI native editorial drafter via unified Gemini gateway (`store: false`).
+ * - Strictly grounded in verified same-country source snapshots.
+ * - Never fabricates missing provider responses (fails honestly with NO_PROVIDER).
+ * - Always creates `stage: 'draft'` — never auto-publishes.
+ */
+export async function draftNativeEditionWithAi(
+  input: DraftFromSourcesInput,
+  actor: {
+    uid: string;
+    name: string;
+    role: string;
+    countryScope?: 'ALL' | EditorialCountryCode | EditorialCountryCode[];
+  },
+): Promise<{
+  ok: boolean;
+  error?: string;
+  errorCode?: string;
+  status?: number;
+  engine?: string;
+  provider?: string;
+  item?: OriginalContentItem;
+  qcReport?: EditorialQcReport;
+  persistence?: EditorialPersistAck;
+}> {
+  const countryCode = normalizeCountryCode(input.countryCode);
+  if (!canActorAccessCountry(actor, countryCode)) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Bạn không có quyền khởi tạo bản tin AI cho thị trường ${countryCode}.`,
+    };
+  }
+  const snapshots = sanitizeSourceSnapshots(input.sources, countryCode);
+  if (snapshots.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Cần ít nhất 1 nguồn hợp lệ (URL https/http) để tạo bản nháp AI.',
+    };
+  }
+  const mismatch = snapshots.find((s) => s.countryCode !== countryCode);
+  if (mismatch) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Không được dùng nguồn thuộc ${mismatch.countryCode} ("${mismatch.outlet}") để biên tập thành tin ${countryCode}.`,
+    };
+  }
+  const blockedSource = snapshots.find(
+    (s) => s.rightsStatus === 'paywalled_blocked' || s.rightsStatus === 'pending_review',
+  );
+  if (blockedSource) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Nguồn "${blockedSource.outlet}" chưa xác minh quyền sử dụng (${blockedSource.rightsStatus}), không thể đưa vào AI biên tập.`,
+    };
+  }
+
+  const language: EditorialLanguageCode = COUNTRY_DEFAULT_LANGUAGE[countryCode];
+  const byline = DEFAULT_BYLINE_BY_COUNTRY[countryCode];
+  const locality = String(input.locality || '').trim().slice(0, 100);
+  const langInstruction =
+    countryCode === 'TH'
+      ? 'Write ALL JSON string values strictly in natural, fluent Thai (ภาษาไทย). Zero Vietnamese, zero English filler.'
+      : countryCode === 'ID'
+        ? 'Write ALL JSON string values strictly in natural, journalistic Bahasa Indonesia. Zero Vietnamese, zero English filler.'
+        : 'Write ALL JSON string values strictly in natural, journalistic Vietnamese (Tiếng Việt). Zero English filler.';
+
+  const systemInstruction = [
+    `You are the senior desk editor for ${byline} (${countryCode}).`,
+    langInstruction,
+    'TASK: Synthesize ONLY verified facts from the provided source snapshots into an independent, original news briefing.',
+    'STRICT RULES:',
+    '1. NEVER copy sentences verbatim or merely swap synonyms — restructure and rewrite cleanly with original journalistic framing.',
+    '2. NEVER invent numbers, percentages, dates, quotes, officials, or unstated claims. If a detail is not in the sources, omit it.',
+    '3. Separate verified facts from editorial context/commentary and projections.',
+    '4. Attribute facts naturally to the outlet names provided.',
+    '5. Return STRICT JSON only with keys: headline (string, <= 120 chars), lead (string, 1-2 sentences), keyPoints (array of 3-5 concise strings), context (string, 2-3 sentences), readerImpact (string, 2 sentences), watchNext (string, 1-2 sentences), verifiedFacts (array of 2-5 strings citing outlet name), commentary (array of 0-2 strings), projections (array of 0-2 strings), bodyParagraphs (array of 2-3 short original paragraphs).',
+  ].join('\n');
+
+  const sourcePacket = snapshots
+    .map(
+      (s, i) =>
+        `Source ${i + 1}:\n- Outlet: ${s.outlet}\n- Date: ${s.publishedAt || 'unspecified'}\n- Author: ${s.author || 'unspecified'}\n- URL: ${s.url}\n- Headline: ${s.title}\n- Excerpt: ${s.excerptWithinRights}`,
+    )
+    .join('\n\n');
+
+  const aiRes = await runAiGatewayJson<AiDraftResponsePayload>({
+    route: '/api/content-studio/ai-draft',
+    userId: actor.uid,
+    systemInstruction,
+    untrustedLabel: 'VERIFIED_RSS_SOURCES',
+    untrustedData: `Country: ${countryCode}\nLocality: ${locality || 'National'}\n\n${sourcePacket}`,
+    modelTier: 'standard',
+    maxInputChars: 8000,
+    maxOutputChars: 10000,
+    cacheTtlMs: 5 * 60 * 1000,
+    timeoutMs: 22000,
+  });
+
+  if (!aiRes.ok || !aiRes.data || !aiRes.data.headline || !aiRes.data.lead) {
+    return {
+      ok: false,
+      status: aiRes.errorCode === 'NO_PROVIDER' ? 503 : aiRes.errorCode === 'QUOTA_EXCEEDED' ? 429 : 502,
+      errorCode: aiRes.errorCode || 'PROVIDER_ERROR',
+      error:
+        aiRes.errorMessage ||
+        'Không thể tạo bản nháp AI lúc này. Kiểm tra cấu hình GEMINI_API_KEY phía máy chủ.',
+    };
+  }
+
+  const d = aiRes.data;
+  const cleanStr = (v: unknown, max: number) => String(v || '').trim().slice(0, max);
+  const cleanList = (v: unknown, maxItems: number, maxLen: number) =>
+    Array.isArray(v)
+      ? v.map((x) => cleanStr(x, maxLen)).filter(Boolean).slice(0, maxItems)
+      : [];
+
+  const headline = cleanStr(input.headlineOverride || d.headline, 220);
+  const lead = cleanStr(d.lead, 600);
+  const keyPoints = cleanList(d.keyPoints, 6, 280);
+  const context = cleanStr(d.context, 2500);
+  const readerImpact = cleanStr(d.readerImpact, 1500);
+  const watchNext = cleanStr(d.watchNext, 1200);
+  const verifiedFacts = cleanList(d.verifiedFacts, 10, 320);
+  const commentary = cleanList(d.commentary, 6, 320);
+  const projections = cleanList(d.projections, 6, 320);
+  const bodyParagraphs = cleanList(d.bodyParagraphs, 6, 1200);
+
+  const citations: ContentCitation[] = snapshots.map((s, idx) => ({
+    id: `cit-${idx + 1}`,
+    title: s.title || s.outlet,
+    publisher: s.outlet,
+    url: s.url,
+    accessedAt: new Date().toISOString(),
+    publishedAt: s.publishedAt || undefined,
+    author: s.author || undefined,
+    countryCode: s.countryCode,
+    rightsStatus: s.rightsStatus,
+  }));
+
+  const bodyVi = (
+    bodyParagraphs.length > 0 ? bodyParagraphs : [lead, context, readerImpact, watchNext]
+  )
+    .filter(Boolean)
+    .join('\n\n');
+
+  const created = createOriginalContent(
+    {
+      titleVi: headline,
+      summaryVi: lead,
+      bodyVi,
+      contentType: input.contentType || 'daily_briefing',
+      originKind: 'aggregated_synthesis',
+      stage: 'draft', // NEVER auto-publish!
+      category: input.category || 'thoi-su',
+      authorName: byline,
+      byline,
+      countryCode,
+      language,
+      locality,
+      aiAssisted: true,
+      aiDisclosureVi: AI_DISCLOSURE_BY_COUNTRY[countryCode],
+      aiDisclosureEn:
+        'Edited by VISTA24 with AI fact-extraction assistance from verified sources; mandatory editorial review before publication.',
+      citations,
+      sourceSnapshots: snapshots,
+      nativeEdition: {
+        lead,
+        keyPoints,
+        context,
+        readerImpact,
+        watchNext,
+        factVsOpinion: { verifiedFacts, commentary, projections },
+      },
+      imageRights: { url: '', credit: '', rightsKind: 'none' },
+    },
+    actor,
+  );
+  if (!created.ok || !created.item) return created;
+  const persistence = await persistOriginalContentDurable();
+  return {
+    ok: true,
+    engine: aiRes.engine,
+    provider: aiRes.provider,
+    item: created.item,
+    qcReport: created.item.qcReport,
+    persistence,
+  };
+}
+
 export function getEditorialCalendar(): {
   scheduled: OriginalContentItem[];
   pendingReview: OriginalContentItem[];
@@ -1544,4 +1986,5 @@ export function resetOriginalContentForTests(): void {
   hydratedFromDurableOnce = false;
   lastDurableSyncAt = null;
   lastDurableSyncOk = false;
+  lastDurableSyncError = null;
 }

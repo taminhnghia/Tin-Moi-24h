@@ -2492,7 +2492,7 @@ export default function App() {
       ========================================================= */}
       {!(selectedArticle && readerZenMode) && (
       <header className="relative z-40 bg-[#F8F6F2]/95 dark:bg-[#0C0B0A]/95 backdrop-blur-md border-b border-stone-200/90 dark:border-stone-800/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-12 md:h-[52px] flex items-center justify-between gap-3 md:gap-5">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-12 md:h-[52px] flex items-center justify-between gap-2 md:gap-4">
           {/* Zone 1: Single-line brand mark & wordmark */}
           <a
             href={buildMarketPath(activeMarket)}
@@ -2564,19 +2564,23 @@ export default function App() {
             )}
           </nav>
 
-          {/* Zone 3: Mobile Bilingual & Flashcards Hub (replaces Account on Mobile) */}
-          <div className="md:hidden inline-flex items-center gap-1 shrink-0">
+          {/* Zone 3 (Mobile): Inline compact CountrySwitcher + Bilingual/Flashcards/Theme */}
+          <div className="md:hidden inline-flex items-center gap-1.5 shrink-0">
+            <CountrySwitcher
+              activeMarket={activeMarket}
+              onSelectMarket={handleSelectMarket}
+              variant="mobile"
+            />
             <button
               type="button"
               onClick={() => setShowFlashcardsModal(true)}
               aria-label="Flashcards"
-              className="inline-flex items-center gap-1 h-8 px-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-[11px] font-medium text-stone-800 dark:text-stone-100 active:scale-95 transition-transform whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-0.5 h-7 min-w-7 px-1.5 rounded-md border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-[10.5px] font-medium text-stone-800 dark:text-stone-100 active:scale-95 transition-transform whitespace-nowrap"
               title="Flashcards EN"
             >
               <BookOpen className="w-3.5 h-3.5 text-red-700 dark:text-red-400 shrink-0" />
-              <span className="hidden min-[400px]:inline">Flashcards</span>
               {vocabCards.length > 0 && (
-                <span className="font-mono text-[10px] font-bold text-red-700 dark:text-red-400">
+                <span className="font-mono text-[9.5px] font-bold text-red-700 dark:text-red-400">
                   {vocabCards.length}
                 </span>
               )}
@@ -2585,10 +2589,10 @@ export default function App() {
             <button
               type="button"
               onClick={toggleLang}
-              className="inline-flex items-center gap-1 h-8 px-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-[11px] font-semibold text-stone-800 dark:text-stone-100 active:scale-95 transition-transform whitespace-nowrap"
+              className="inline-flex items-center gap-0.5 h-7 px-1.5 rounded-md border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-[10.5px] font-semibold text-stone-800 dark:text-stone-100 active:scale-95 transition-transform whitespace-nowrap"
               title="Switch VI / EN"
             >
-              <Languages className="w-3.5 h-3.5 text-red-700 dark:text-red-400 shrink-0" />
+              <Languages className="w-3 h-3 text-red-700 dark:text-red-400 shrink-0" />
               <span>{lang === 'vi' ? 'VI' : 'EN'}</span>
             </button>
 
@@ -2596,7 +2600,7 @@ export default function App() {
               type="button"
               onClick={cycleTheme}
               aria-label="Theme"
-              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 active:scale-95 transition-transform shrink-0"
+              className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 active:scale-95 transition-transform shrink-0"
             >
               {themePref === 'auto' ? (
                 <Monitor className="w-3.5 h-3.5" />
@@ -2704,12 +2708,6 @@ export default function App() {
             </div>
           </div>
         </div>
-        {/* Mobile One-Tap Site-Wide Country Switcher: always visible right inside header */}
-        <CountrySwitcher
-          activeMarket={activeMarket}
-          onSelectMarket={handleSelectMarket}
-          variant="mobile"
-        />
       </header>
       )}
 
@@ -3745,7 +3743,7 @@ export default function App() {
           />
         ) : activeView === 'foryou' ? (
           /* Smart AI Recommendations Full Page */
-          <section className="max-w-6xl mx-auto px-4 sm:px-6 py-8 pb-24 md:pb-12">
+          <section className="max-w-6xl mx-auto px-4 sm:px-6 py-8 pb-6 md:pb-12">
             <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-stone-200 dark:border-stone-800">
               <div>
                 <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-stone-950 dark:text-stone-50">
@@ -3838,7 +3836,7 @@ export default function App() {
           /* =========================================================
              FRONT PAGE: COMPACT 3-TIER EDITORIAL BROADSHEET + SIDEBAR
           ========================================================= */
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-4 pb-24 md:pb-10 space-y-4 sm:space-y-5">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-4 pb-5 md:pb-8 space-y-4 sm:space-y-5">
             {/* Top Leaderboard Ad Slot (production/direct only) */}
             <AdSenseSlot
               config={adSenseConfig}
@@ -4796,39 +4794,45 @@ export default function App() {
         </Suspense>
       </main>
 
-      {/* Mobile Responsive & Footer Banner Ad Placements (hidden on CMS & Zen mode) */}
-      {!(selectedArticle && readerZenMode) && activeView !== 'cms' && (
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-4 space-y-3">
-          <div className="md:hidden">
+      {/* Mobile Responsive & Footer Banner Ad Placements (hidden on CMS, Zen mode, or when no ad/preview active) */}
+      {!(selectedArticle && readerZenMode) &&
+        activeView !== 'cms' &&
+        (showAdminAdPreview ||
+          (monetizationPublic.globalEnabled && adSenseConfig.enabled) ||
+          monetizationPublic.activeCampaigns.some(
+            (c) => c.placementId === 'mobile_responsive' || c.placementId === 'footer_banner',
+          )) && (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 has-[aside]:pb-4 space-y-3">
+            <div className="md:hidden">
+              <AdSenseSlot
+                config={adSenseConfig}
+                placement="mobile_responsive"
+                category={selectedCategory !== 'all' ? selectedCategory : undefined}
+                globalEnabled={monetizationPublic.globalEnabled}
+                disabledCategories={monetizationPublic.disabledCategories}
+                disabledDevices={monetizationPublic.disabledDevices}
+                directCampaign={
+                  monetizationPublic.activeCampaigns.find((c) => c.placementId === 'mobile_responsive') || null
+                }
+                previewInAdmin={showAdminAdPreview}
+                lang={lang}
+              />
+            </div>
             <AdSenseSlot
               config={adSenseConfig}
-              placement="mobile_responsive"
+              placement="footer_banner"
               category={selectedCategory !== 'all' ? selectedCategory : undefined}
               globalEnabled={monetizationPublic.globalEnabled}
               disabledCategories={monetizationPublic.disabledCategories}
               disabledDevices={monetizationPublic.disabledDevices}
               directCampaign={
-                monetizationPublic.activeCampaigns.find((c) => c.placementId === 'mobile_responsive') || null
+                monetizationPublic.activeCampaigns.find((c) => c.placementId === 'footer_banner') || null
               }
               previewInAdmin={showAdminAdPreview}
               lang={lang}
             />
           </div>
-          <AdSenseSlot
-            config={adSenseConfig}
-            placement="footer_banner"
-            category={selectedCategory !== 'all' ? selectedCategory : undefined}
-            globalEnabled={monetizationPublic.globalEnabled}
-            disabledCategories={monetizationPublic.disabledCategories}
-            disabledDevices={monetizationPublic.disabledDevices}
-            directCampaign={
-              monetizationPublic.activeCampaigns.find((c) => c.placementId === 'footer_banner') || null
-            }
-            previewInAdmin={showAdminAdPreview}
-            lang={lang}
-          />
-        </div>
-      )}
+        )}
 
       {/* Quiet Editorial Footer (Desktop — hidden during Zen Focus Reading Mode) */}
       {!(selectedArticle && readerZenMode) && (

@@ -12,3 +12,4 @@ mobile/android/
 mobile/ios/
 mobile/dist-android/
 mobile/dist-ios/
+.vista-data/

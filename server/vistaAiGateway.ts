@@ -342,7 +342,6 @@ export async function runAiGatewayJson<T>(
             input: safeInput,
             generation_config: {
               thinking_level: req.modelTier === 'reasoning' ? 'low' : 'minimal',
-              temperature,
             },
             response_format: { type: 'text', mime_type: 'application/json' },
             store: false,

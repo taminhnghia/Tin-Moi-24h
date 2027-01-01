@@ -4,24 +4,31 @@ import {
   BookOpenCheck,
   CheckCircle2,
   Clock,
-  Columns2,
-  Eye,
+  Database,
+  ExternalLink,
   FilePlus2,
   Globe2,
   History,
   Image as ImageIcon,
+  Layers,
   Link2,
   Loader2,
+  Monitor,
   Newspaper,
+  RefreshCw,
   Save,
+  SearchCheck,
+  Send,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import type { Lang, UserProfile } from '../types';
 import { CATEGORIES } from '../types';
 import { auth } from '../lib/firebase';
+import { MARKET_CONFIGS } from '../lib/market';
 
 export type OriginalContentType =
   | 'daily_briefing'
@@ -114,25 +121,48 @@ interface QcReport {
   warnings: QcIssue[];
 }
 
-interface CountryMeta {
-  code: EditorialCountryCode;
-  nameNative: string;
-  nameEn: string;
-  defaultLanguage: EditorialLanguageCode;
-  defaultByline: string;
-  status: 'active_primary' | 'registry_ready';
-  feedIngestionEnabled: boolean;
-  note: string;
+interface PersistenceInfo {
+  mode: 'redis_rest' | 'local_file_store' | 'in_memory_only';
+  durable?: boolean;
+  persisted?: boolean;
+  durableAcrossRestarts?: boolean;
+  durableAcrossInstances?: boolean;
+  itemCount?: number;
+  lastSyncedAt?: string | null;
+  note?: string;
+  error?: string;
 }
 
-interface LiveRssCandidate {
-  id: string;
-  titleVi: string;
-  summaryVi?: string;
-  sourceName: string;
-  sourceUrl: string;
-  publishedAt?: string;
-  category?: string;
+interface RegionalFeedCluster {
+  clusterId: string;
+  countryCode: EditorialCountryCode;
+  language: EditorialLanguageCode;
+  scope: 'national' | 'local';
+  locality: string;
+  headline: string;
+  latestPublishedAt: string;
+  sourceCount: number;
+  outlets: string[];
+  articles: {
+    id: string;
+    outlet: string;
+    title: string;
+    url: string;
+    publishedAt: string;
+    author: string;
+    excerptWithinRights: string;
+    rightsStatus: SourceRightsStatus;
+    countryCode: EditorialCountryCode;
+    scope: 'national' | 'local';
+    locality: string;
+    category: string;
+  }[];
+}
+
+interface DuplicateCheckResult {
+  hasDuplicate: boolean;
+  studioMatches: { id: string; title: string; stage: string; similarity: number; sharedUrl: string | null }[];
+  clusterMatches: { clusterId: string; headline: string; outlets: string[]; locality: string; similarity: number }[];
 }
 
 interface StudioItem {
@@ -169,9 +199,6 @@ interface StudioItem {
   sourceSnapshots?: SourceSnapshot[];
   imageRights?: { url: string; credit: string; rightsKind: ImageRightsKind };
   qcReport?: QcReport;
-  aiRiskLevel?: 'low' | 'medium' | 'high';
-  aiRiskNote?: string;
-  requiresHumanApproval?: boolean;
   revisions: {
     version: number;
     actor: string;
@@ -190,10 +217,10 @@ const CONTENT_TYPES: { id: OriginalContentType; vi: string; en: string }[] = [
   { id: 'business_analysis', vi: 'Phân tích kinh doanh', en: 'Business Analysis' },
   { id: 'industry_report', vi: 'Báo cáo ngành', en: 'Industry Report' },
   { id: 'technology_insight', vi: 'Góc nhìn công nghệ', en: 'Technology Insights' },
-  { id: 'educational_explainer', vi: 'Giải thích chuyên sâu', en: 'Educational Explainers' },
-  { id: 'data_story', vi: 'Câu chuyện dữ liệu', en: 'Data Stories' },
+  { id: 'educational_explainer', vi: 'Giải thích chuyên sâu', en: 'Educational Explainer' },
+  { id: 'data_story', vi: 'Câu chuyện dữ liệu', en: 'Data Story' },
   { id: 'weekly_review', vi: 'Tổng kết tuần', en: 'Weekly Review' },
-  { id: 'research_article', vi: 'Bài nghiên cứu', en: 'Research Articles' },
+  { id: 'research_article', vi: 'Bài nghiên cứu', en: 'Research Article' },
   { id: 'sponsored_content', vi: 'Nội dung tài trợ', en: 'Sponsored Content' },
 ];
 
@@ -201,7 +228,7 @@ const STAGES: { id: EditorialWorkflowStage; vi: string; en: string }[] = [
   { id: 'research', vi: 'Nghiên cứu', en: 'Research' },
   { id: 'draft', vi: 'Bản thảo', en: 'Draft' },
   { id: 'fact_check', vi: 'Kiểm chứng', en: 'Fact Check' },
-  { id: 'editorial_review', vi: 'Biên tập duyệt', en: 'Editorial Review' },
+  { id: 'editorial_review', vi: 'Chờ duyệt', en: 'Editorial Review' },
   { id: 'approved', vi: 'Đã duyệt', en: 'Approved' },
   { id: 'scheduled', vi: 'Lên lịch', en: 'Scheduled' },
   { id: 'published', vi: 'Đã xuất bản', en: 'Published' },
@@ -234,24 +261,30 @@ interface ContentStudioViewProps {
 export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user }) => {
   const isVi = lang === 'vi';
   const [items, setItems] = useState<StudioItem[]>([]);
-  const [countries, setCountries] = useState<CountryMeta[]>([]);
   const [countryFilter, setCountryFilter] = useState<'ALL' | EditorialCountryCode>('ALL');
+  const [persistence, setPersistence] = useState<PersistenceInfo | null>(null);
+  const [autoPublishEnabled, setAutoPublishEnabled] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [aiDrafting, setAiDrafting] = useState(false);
   const [checkingQc, setCheckingQc] = useState(false);
-  const [autoPublishEnabled, setAutoPublishEnabled] = useState(false);
+  const [checkingDup, setCheckingDup] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'edit' | 'compare' | 'seo'>('edit');
+  const [rightTab, setRightTab] = useState<'editor' | 'preview_desktop' | 'preview_mobile'>('editor');
   const [activeRevisions, setActiveRevisions] = useState<StudioItem['revisions']>([]);
   const [qcReport, setQcReport] = useState<QcReport | null>(null);
+  const [dupResult, setDupResult] = useState<DuplicateCheckResult | null>(null);
 
-  // RSS importer state
-  const [showRssPicker, setShowRssPicker] = useState(false);
-  const [rssLoading, setRssLoading] = useState(false);
-  const [rssCandidates, setRssCandidates] = useState<LiveRssCandidate[]>([]);
-  const [selectedRssIds, setSelectedRssIds] = useState<string[]>([]);
+  // Left pane: Verified regional RSS clusters & attached sources
+  const [leftTab, setLeftTab] = useState<'sources' | 'feeds' | 'queue'>('sources');
+  const [feedScope, setFeedScope] = useState<'all' | 'national' | 'local'>('all');
+  const [feedLoading, setFeedLoading] = useState(false);
+  const [clusters, setClusters] = useState<RegionalFeedCluster[]>([]);
+  const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
 
   // Core metadata
   const [countryCode, setCountryCode] = useState<EditorialCountryCode>('VN');
@@ -259,17 +292,15 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
   const [locality, setLocality] = useState('');
   const [byline, setByline] = useState(DEFAULT_BYLINE.VN);
   const [titleVi, setTitleVi] = useState('');
-  const [titleEn, setTitleEn] = useState('');
   const [summaryVi, setSummaryVi] = useState('');
   const [bodyVi, setBodyVi] = useState('');
-  const [bodyEn, setBodyEn] = useState('');
   const [contentType, setContentType] = useState<OriginalContentType>('daily_briefing');
   const [originKind, setOriginKind] = useState<'original' | 'aggregated_synthesis' | 'sponsored'>('aggregated_synthesis');
   const [stage, setStage] = useState<EditorialWorkflowStage>('draft');
   const [category, setCategory] = useState('thoi-su');
   const [aiAssisted, setAiAssisted] = useState(false);
 
-  // Structured VISTA24 Native Edition fields
+  // Native edition structure
   const [lead, setLead] = useState('');
   const [keyPointsText, setKeyPointsText] = useState('');
   const [context, setContext] = useState('');
@@ -288,21 +319,15 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
   const [newSrcTitle, setNewSrcTitle] = useState('');
   const [newSrcExcerpt, setNewSrcExcerpt] = useState('');
   const [newSrcRights, setNewSrcRights] = useState<SourceRightsStatus>('verified_rss');
-  const [newSrcCountry, setNewSrcCountry] = useState<EditorialCountryCode>('VN');
   const [citations, setCitations] = useState<Citation[]>([]);
 
   const [imageUrl, setImageUrl] = useState('');
   const [imageCredit, setImageCredit] = useState('');
   const [imageRightsKind, setImageRightsKind] = useState<ImageRightsKind>('none');
-
-  // SEO / Corrections / Retraction
-  const [seoTitle, setSeoTitle] = useState('');
-  const [seoDescription, setSeoDescription] = useState('');
-  const [scheduledAt, setScheduledAt] = useState('');
+  const [reviewerName, setReviewerName] = useState('');
   const [correctionNotice, setCorrectionNotice] = useState('');
   const [retracted, setRetracted] = useState(false);
   const [retractionReason, setRetractionReason] = useState('');
-  const [reviewerName, setReviewerName] = useState('');
 
   const authHeaders = async () => {
     const token = await auth.currentUser?.getIdToken().catch(() => '');
@@ -324,15 +349,20 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
       ]);
       if (metaRes.ok) {
         const metaJson = (await metaRes.json()) as {
-          countries?: CountryMeta[];
+          persistence?: PersistenceInfo;
           autoPublishEnabled?: boolean;
         };
-        if (Array.isArray(metaJson.countries)) setCountries(metaJson.countries);
+        if (metaJson.persistence) setPersistence(metaJson.persistence);
         setAutoPublishEnabled(Boolean(metaJson.autoPublishEnabled));
       }
       if (!itemsRes.ok) throw new Error(`HTTP ${itemsRes.status}`);
-      const json = (await itemsRes.json()) as { items: StudioItem[]; autoPublishEnabled: boolean };
+      const json = (await itemsRes.json()) as {
+        items: StudioItem[];
+        persistence?: PersistenceInfo;
+        autoPublishEnabled: boolean;
+      };
       setItems(Array.isArray(json.items) ? json.items : []);
+      if (json.persistence) setPersistence(json.persistence);
       setAutoPublishEnabled(Boolean(json.autoPublishEnabled));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load Content Studio');
@@ -341,26 +371,46 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
     }
   };
 
+  const loadRegionalClusters = async (
+    targetCountry: EditorialCountryCode = countryCode,
+    scope: 'all' | 'national' | 'local' = feedScope,
+    force = false,
+  ) => {
+    setFeedLoading(true);
+    setError('');
+    try {
+      const headers = await authHeaders();
+      const res = await fetch(
+        `/api/content-studio/regional-feeds?countryCode=${targetCountry}&scope=${scope}${force ? '&force=1' : ''}`,
+        { headers },
+      );
+      const json = (await res.json()) as { clusters?: RegionalFeedCluster[]; error?: string };
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      setClusters(Array.isArray(json.clusters) ? json.clusters : []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không tải được RSS khu vực.');
+    } finally {
+      setFeedLoading(false);
+    }
+  };
+
   useEffect(() => {
     void loadMetaAndItems(countryFilter);
   }, [countryFilter]);
 
-  const activeCountryMeta = useMemo(
-    () => countries.find((c) => c.code === countryCode),
-    [countries, countryCode],
-  );
+  const provinceOptions = useMemo(() => {
+    return MARKET_CONFIGS[countryCode]?.provinces || [];
+  }, [countryCode]);
 
-  const resetForm = () => {
+  const resetForm = (nextCountry: EditorialCountryCode = countryCode) => {
     setEditingId(null);
-    setCountryCode('VN');
-    setLanguage('vi');
+    setCountryCode(nextCountry);
+    setLanguage(DEFAULT_LANG[nextCountry]);
     setLocality('');
-    setByline(DEFAULT_BYLINE.VN);
+    setByline(DEFAULT_BYLINE[nextCountry]);
     setTitleVi('');
-    setTitleEn('');
     setSummaryVi('');
     setBodyVi('');
-    setBodyEn('');
     setContentType('daily_briefing');
     setOriginKind('aggregated_synthesis');
     setStage('draft');
@@ -379,31 +429,26 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
     setImageUrl('');
     setImageCredit('');
     setImageRightsKind('none');
-    setSeoTitle('');
-    setSeoDescription('');
-    setScheduledAt('');
+    setReviewerName('');
     setCorrectionNotice('');
     setRetracted(false);
     setRetractionReason('');
-    setReviewerName('');
     setActiveRevisions([]);
     setQcReport(null);
-    setViewMode('edit');
+    setDupResult(null);
+    setRightTab('editor');
   };
 
   const startEdit = (item: StudioItem) => {
     const cc = item.countryCode || 'VN';
     setEditingId(item.id);
     setCountryCode(cc);
-    setNewSrcCountry(cc);
     setLanguage(item.language || DEFAULT_LANG[cc]);
     setLocality(item.locality || '');
     setByline(item.byline || DEFAULT_BYLINE[cc]);
     setTitleVi(item.titleVi);
-    setTitleEn(item.titleEn || '');
     setSummaryVi(item.summaryVi || '');
     setBodyVi(item.bodyVi || '');
-    setBodyEn(item.bodyEn || '');
     setContentType(item.contentType);
     setOriginKind(item.originKind);
     setStage(item.stage);
@@ -422,26 +467,27 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
     setImageUrl(item.imageRights?.url || item.ogImageUrl || '');
     setImageCredit(item.imageRights?.credit || '');
     setImageRightsKind(item.imageRights?.rightsKind || (item.ogImageUrl ? 'licensed' : 'none'));
-    setSeoTitle(item.seoTitle || '');
-    setSeoDescription(item.seoDescription || '');
-    setScheduledAt(item.scheduledAt || '');
+    setReviewerName(item.reviewerName || '');
     setCorrectionNotice(item.correctionNotice || '');
     setRetracted(Boolean(item.retracted));
     setRetractionReason(item.retractionReason || '');
-    setReviewerName(item.reviewerName || '');
     setActiveRevisions(item.revisions || []);
     setQcReport(item.qcReport || null);
-    setViewMode('edit');
+    setDupResult(null);
+    setRightTab('editor');
+    setLeftTab('sources');
   };
 
   const handleCountryChange = (next: EditorialCountryCode) => {
     setCountryCode(next);
-    setNewSrcCountry(next);
     setLanguage(DEFAULT_LANG[next]);
     if (!editingId) setByline(DEFAULT_BYLINE[next]);
+    setClusters([]);
+    setSelectedClusterId(null);
+    if (leftTab === 'feeds') void loadRegionalClusters(next, feedScope, false);
   };
 
-  const buildPayload = () => {
+  const buildPayload = (stageOverride?: EditorialWorkflowStage) => {
     const nativeEdition: NativeEdition = {
       lead: lead.trim(),
       keyPoints: splitLines(keyPointsText),
@@ -475,13 +521,11 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
       locality,
       byline: byline.trim() || DEFAULT_BYLINE[countryCode],
       titleVi,
-      titleEn,
       summaryVi: summaryVi || lead,
       bodyVi,
-      bodyEn,
       contentType,
       originKind,
-      stage,
+      stage: stageOverride || stage,
       category,
       authorName: byline.trim() || DEFAULT_BYLINE[countryCode],
       reviewerName: reviewerName.trim(),
@@ -495,20 +539,45 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
         rightsKind: imageUrl.trim() ? imageRightsKind : 'none',
       },
       ogImageUrl: imageUrl.trim(),
-      seoTitle: seoTitle || titleVi,
-      seoDescription: seoDescription || summaryVi || lead,
-      scheduledAt: scheduledAt || null,
       correctionNotice,
       retracted,
       retractionReason,
-      revisionNote: editingId ? `Cập nhật bởi ${user.displayName}` : 'Khởi tạo bản tin VISTA24',
+      revisionNote:
+        stageOverride === 'published'
+          ? `Duyệt & xuất bản bởi ${user.displayName}`
+          : editingId
+            ? `Cập nhật bởi ${user.displayName}`
+            : 'Khởi tạo bản tin VISTA24',
     };
+  };
+
+  const attachClusterSources = (cluster: RegionalFeedCluster) => {
+    setSelectedClusterId(cluster.clusterId);
+    const attached: SourceSnapshot[] = cluster.articles.slice(0, 6).map((a, idx) => ({
+      id: `src-${idx + 1}-${a.id}`,
+      outlet: a.outlet,
+      title: a.title,
+      url: a.url,
+      publishedAt: a.publishedAt,
+      author: a.author,
+      excerptWithinRights: a.excerptWithinRights,
+      rightsStatus: a.rightsStatus,
+      countryCode: a.countryCode,
+      retracted: false,
+    }));
+    setSourceSnapshots(attached);
+    setLocality(cluster.locality);
+    setCategory(cluster.articles[0]?.category || 'thoi-su');
+    setLeftTab('sources');
+    setNotice(
+      `Đã gắn ${attached.length} nguồn từ cụm sự kiện ${cluster.countryCode} (${cluster.outlets.join(', ')}).`,
+    );
   };
 
   const addSourceSnapshot = () => {
     const cleanUrl = newSrcUrl.trim();
     if (!/^https?:\/\//i.test(cleanUrl)) {
-      setError(isVi ? 'URL nguồn phải bắt đầu bằng https:// hoặc http://.' : 'Source URL must start with https:// or http://.');
+      setError('URL nguồn phải bắt đầu bằng https:// hoặc http://.');
       return;
     }
     let host = 'nguồn-báo';
@@ -517,19 +586,21 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
     } catch {
       host = 'nguồn-báo';
     }
-    const snap: SourceSnapshot = {
-      id: `src-${Date.now().toString(36)}`,
-      outlet: newSrcOutlet.trim() || host,
-      author: newSrcAuthor.trim(),
-      publishedAt: newSrcDate.trim(),
-      url: cleanUrl,
-      title: newSrcTitle.trim() || newSrcOutlet.trim() || host,
-      excerptWithinRights: newSrcExcerpt.trim(),
-      rightsStatus: newSrcRights,
-      countryCode: newSrcCountry,
-      retracted: false,
-    };
-    setSourceSnapshots((prev) => [...prev, snap]);
+    setSourceSnapshots((prev) => [
+      ...prev,
+      {
+        id: `src-${Date.now().toString(36)}`,
+        outlet: newSrcOutlet.trim() || host,
+        author: newSrcAuthor.trim(),
+        publishedAt: newSrcDate.trim(),
+        url: cleanUrl,
+        title: newSrcTitle.trim() || newSrcOutlet.trim() || host,
+        excerptWithinRights: newSrcExcerpt.trim(),
+        rightsStatus: newSrcRights,
+        countryCode,
+        retracted: false,
+      },
+    ]);
     setNewSrcOutlet('');
     setNewSrcAuthor('');
     setNewSrcDate('');
@@ -537,6 +608,80 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
     setNewSrcTitle('');
     setNewSrcExcerpt('');
     setError('');
+  };
+
+  const handleGenerateAiDraft = async () => {
+    if (sourceSnapshots.length === 0) {
+      setError('Hãy gắn ít nhất 1 nguồn hợp lệ ở khung bên trái trước khi tạo bản nháp AI.');
+      return;
+    }
+    setAiDrafting(true);
+    setError('');
+    setNotice('');
+    try {
+      const headers = await authHeaders();
+      const res = await fetch('/api/content-studio/ai-draft', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          countryCode,
+          language,
+          locality,
+          category,
+          contentType,
+          sources: sourceSnapshots,
+        }),
+      });
+      const json = (await res.json()) as {
+        item?: StudioItem;
+        qcReport?: QcReport;
+        engine?: string;
+        persistence?: PersistenceInfo;
+        error?: string;
+      };
+      if (json.persistence) setPersistence(json.persistence);
+      if (!res.ok || !json.item) throw new Error(json.error || `HTTP ${res.status}`);
+      startEdit(json.item);
+      setQcReport(json.qcReport || json.item.qcReport || null);
+      setNotice(
+        `Đã tạo bản nháp AI (${json.engine || 'gemini'}) bằng ngôn ngữ ${countryCode} — trạng thái draft (chưa xuất bản). Lưu bền vững: ${json.persistence?.persisted ? `OK (${json.persistence.mode})` : 'CHƯA XÁC NHẬN'}.`,
+      );
+      await loadMetaAndItems(countryFilter);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Tạo bản nháp AI thất bại.');
+    } finally {
+      setAiDrafting(false);
+    }
+  };
+
+  const handleCheckDuplicates = async () => {
+    setCheckingDup(true);
+    setError('');
+    try {
+      const headers = await authHeaders();
+      const res = await fetch('/api/content-studio/check-duplicates', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          id: editingId || undefined,
+          countryCode,
+          title: titleVi || sourceSnapshots[0]?.title || '',
+          urls: sourceSnapshots.map((s) => s.url),
+        }),
+      });
+      const json = (await res.json()) as DuplicateCheckResult & { error?: string };
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      setDupResult(json);
+      setNotice(
+        json.hasDuplicate
+          ? 'Phát hiện khả năng trùng lặp trong kho biên tập!'
+          : `Không phát hiện trùng nội bộ (${json.clusterMatches.length} cụm RSS liên quan cùng sự kiện).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Kiểm trùng thất bại.');
+    } finally {
+      setCheckingDup(false);
+    }
   };
 
   const runLiveQcCheck = async () => {
@@ -554,97 +699,25 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
       setQcReport(json.qcReport);
       setNotice(
         json.qcReport.status === 'blocked'
-          ? isVi
-            ? `QC phát hiện ${json.qcReport.blockers.length} lỗi chặn xuất bản.`
-            : `QC found ${json.qcReport.blockers.length} publish blocker(s).`
+          ? `QC phát hiện ${json.qcReport.blockers.length} lỗi chặn xuất bản.`
           : json.qcReport.status === 'warn'
-            ? isVi
-              ? `QC hoàn tất với ${json.qcReport.warnings.length} cảnh báo cần rà soát.`
-              : `QC completed with ${json.qcReport.warnings.length} warning(s).`
-            : isVi
-              ? 'QC đạt chuẩn, sẵn sàng trình duyệt/xuất bản.'
-              : 'QC passed and ready for editorial approval.',
+            ? `QC có ${json.qcReport.warnings.length} cảnh báo cần rà soát.`
+            : 'QC đạt chuẩn — sẵn sàng trình duyệt/xuất bản.',
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'QC check failed');
+      setError(err instanceof Error ? err.message : 'Kiểm nguồn thất bại.');
     } finally {
       setCheckingQc(false);
     }
   };
 
-  const handleOpenRssPicker = async () => {
-    setShowRssPicker((prev) => !prev);
-    if (!showRssPicker && rssCandidates.length === 0) {
-      setRssLoading(true);
-      try {
-        const res = await fetch('/api/news/live');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = (await res.json()) as { articles?: LiveRssCandidate[] };
-        setRssCandidates(Array.isArray(json.articles) ? json.articles.slice(0, 24) : []);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Không tải được RSS thực.');
-      } finally {
-        setRssLoading(false);
-      }
-    }
-  };
-
-  const handleDraftFromRss = async () => {
-    const chosen = rssCandidates.filter((a) => selectedRssIds.includes(a.id));
-    if (chosen.length === 0) return;
+  const submitSave = async (stageOverride?: EditorialWorkflowStage) => {
     setSaving(true);
     setError('');
     setNotice('');
     try {
       const headers = await authHeaders();
-      const res = await fetch('/api/content-studio/draft-from-sources', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          countryCode,
-          language,
-          locality,
-          category: chosen[0].category || category,
-          contentType: 'daily_briefing',
-          sources: chosen.map((a) => ({
-            outlet: a.sourceName,
-            title: a.titleVi,
-            url: a.sourceUrl,
-            publishedAt: a.publishedAt || '',
-            author: '',
-            excerptWithinRights: (a.summaryVi || '').slice(0, 500),
-            rightsStatus: 'verified_rss' as SourceRightsStatus,
-            countryCode: 'VN' as EditorialCountryCode,
-          })),
-        }),
-      });
-      const json = (await res.json()) as { item?: StudioItem; qcReport?: QcReport; error?: string };
-      if (!res.ok || !json.item) throw new Error(json.error || `HTTP ${res.status}`);
-      setSelectedRssIds([]);
-      setShowRssPicker(false);
-      startEdit(json.item);
-      setQcReport(json.qcReport || json.item.qcReport || null);
-      setNotice(
-        isVi
-          ? 'Đã tạo bản nháp VISTA24 từ dữ kiện nguồn RSS thực. Vui lòng biên tập lại và chạy QC trước khi duyệt.'
-          : 'Created grounded draft from live RSS sources. Rewrite in VISTA24 voice and run QC before approval.',
-      );
-      await loadMetaAndItems(countryFilter);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Draft generation failed');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setError('');
-    setNotice('');
-    try {
-      const headers = await authHeaders();
-      const payload = buildPayload();
+      const payload = buildPayload(stageOverride);
       const res = await fetch(editingId ? `/api/content-studio/${editingId}` : '/api/content-studio', {
         method: editingId ? 'PUT' : 'POST',
         headers,
@@ -654,23 +727,24 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
         ok?: boolean;
         item?: StudioItem;
         qcReport?: QcReport;
+        persistence?: PersistenceInfo;
         error?: string;
       };
       if (json.qcReport) setQcReport(json.qcReport);
+      if (json.persistence) setPersistence(json.persistence);
       if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
-      setNotice(
-        editingId
-          ? isVi
-            ? 'Đã lưu phiên bản mới.'
-            : 'Saved new revision.'
-          : isVi
-            ? 'Đã tạo bản thảo trong Content Studio.'
-            : 'Created draft in Content Studio.',
-      );
       if (json.item) startEdit(json.item);
+      const persistLabel = json.persistence?.persisted
+        ? `Lưu bền vững: ${json.persistence.mode}`
+        : `CHƯA LƯU BỀN VỮNG (${json.persistence?.mode || 'in_memory_only'})`;
+      setNotice(
+        stageOverride === 'published'
+          ? `Đã duyệt & xuất bản. ${persistLabel}.`
+          : `Đã lưu phiên bản. ${persistLabel}.`,
+      );
       await loadMetaAndItems(countryFilter);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Save failed');
+      setError(err instanceof Error ? err.message : 'Lưu thất bại.');
     } finally {
       setSaving(false);
     }
@@ -685,146 +759,153 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
       if (editingId === id) resetForm();
       await loadMetaAndItems(countryFilter);
     } catch (err) {
-      setError(err instanceof Error ? err.message : isVi ? 'Không thể xóa bản thảo' : 'Delete failed');
+      setError(err instanceof Error ? err.message : 'Không thể xóa bản thảo.');
     }
   };
 
-  return (
-    <div className="space-y-6">
-      {/* Editorial Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 dark:border-stone-800 pb-4">
-        <div>
-          <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-[#B91C1C] font-semibold">
-            VISTA24 NATIVE EDITORIAL ENGINE
-          </p>
-          <h2 className="font-serif text-2xl font-bold text-[#141210] dark:text-[#F4F2ED] mt-0.5">
-            {isVi
-              ? 'Tòa soạn Nội dung Bản địa & Quy trình Kiểm duyệt'
-              : 'Native Editorial Studio & QC Pipeline'}
-          </h2>
-          <p className="text-xs text-stone-600 dark:text-stone-400 mt-1">
-            {isVi
-              ? 'Nguồn hợp lệ → Kiểm chứng → Loại trùng → Biên tập VISTA24 → QC → Duyệt thủ công. Tự động xuất bản:'
-              : 'Verified source → Fact check → Dedup → VISTA24 edition → QC → Human approval. Auto-publish:'}{' '}
-            <strong className="font-mono text-[#141210] dark:text-[#F4F2ED]">
-              {autoPublishEnabled ? 'ENABLED' : 'OFF'}
-            </strong>
-          </p>
+  const renderPreview = (mobile: boolean) => {
+    const keyPoints = splitLines(keyPointsText);
+    const hasImage =
+      imageUrl.trim() &&
+      /^https?:\/\//i.test(imageUrl.trim()) &&
+      ['original', 'licensed', 'ai_generated'].includes(imageRightsKind);
+    return (
+      <div
+        className={`mx-auto border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#141210] ${
+          mobile ? 'max-w-[375px] shadow-md' : 'w-full'
+        }`}
+        lang={language}
+      >
+        <div className="px-4 py-2 border-b border-stone-200 dark:border-stone-800 flex items-center justify-between text-[10px] font-mono text-stone-500">
+          <span>{mobile ? 'MOBILE PREVIEW · 375px' : 'DESKTOP PREVIEW'}</span>
+          <span>
+            {MARKET_CONFIGS[countryCode].flag} {MARKET_CONFIGS[countryCode].routePath}
+          </span>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleOpenRssPicker()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#B91C1C] text-[#B91C1C] text-xs font-semibold hover:bg-[#B91C1C] hover:text-white transition-colors"
-          >
-            <Newspaper className="w-3.5 h-3.5" />
-            {isVi ? 'Tạo bản nháp từ RSS thực' : 'Draft from Live RSS'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('edit')}
-            className={`px-3 py-1.5 border text-xs font-semibold transition-colors ${
-              viewMode === 'edit'
-                ? 'border-[#141210] bg-[#141210] text-white dark:border-[#F4F2ED] dark:bg-[#F4F2ED] dark:text-[#141210]'
-                : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
-            }`}
-          >
-            {isVi ? 'Biên tập' : 'Edit'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('compare')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 border text-xs font-semibold transition-colors ${
-              viewMode === 'compare'
-                ? 'border-[#141210] bg-[#141210] text-white dark:border-[#F4F2ED] dark:bg-[#F4F2ED] dark:text-[#141210]'
-                : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
-            }`}
-          >
-            <Columns2 className="w-3.5 h-3.5" />
-            {isVi ? 'Đối chiếu nguồn' : 'Source vs Edition'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('seo')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 border text-xs font-semibold transition-colors ${
-              viewMode === 'seo'
-                ? 'border-[#141210] bg-[#141210] text-white dark:border-[#F4F2ED] dark:bg-[#F4F2ED] dark:text-[#141210]'
-                : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            SEO
-          </button>
-        </div>
-      </div>
-
-      {/* Live RSS Importer Drawer */}
-      {showRssPicker && (
-        <div className="p-4 border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#191614] space-y-3 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="font-semibold text-[#141210] dark:text-[#F4F2ED]">
-                {isVi
-                  ? 'Chọn tin từ nguồn RSS Việt Nam thực để dựng bản nháp VISTA24 (tối đa 3 nguồn)'
-                  : 'Select live Vietnam RSS stories to draft a grounded VISTA24 edition (up to 3)'}
-              </p>
-              <p className="text-[11px] text-stone-500">
-                {isVi
-                  ? 'Không bao giờ dùng tin Việt Nam gắn làm tin địa phương cho TH hoặc ID. Bản nháp luôn ở trạng thái Draft.'
-                  : 'Vietnam RSS stories cannot be labeled as TH/ID local news. Output is always saved as draft.'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleDraftFromRss()}
-              disabled={selectedRssIds.length === 0 || saving}
-              className="px-3 py-1.5 bg-[#B91C1C] text-white font-semibold disabled:opacity-50"
-            >
-              {isVi ? `Khởi tạo bản nháp (${selectedRssIds.length})` : `Create Draft (${selectedRssIds.length})`}
-            </button>
+        <article className="p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-stone-500">
+            <span className="text-[#B91C1C] font-semibold">
+              {byline || DEFAULT_BYLINE[countryCode]}
+            </span>
+            {locality && <span>· {locality}</span>}
+            <span>· {category}</span>
           </div>
-          {rssLoading ? (
-            <div className="py-6 flex justify-center">
-              <Loader2 className="w-5 h-5 animate-spin text-stone-400" />
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-60 overflow-y-auto">
-              {rssCandidates.map((art) => {
-                const checked = selectedRssIds.includes(art.id);
-                return (
-                  <label
-                    key={art.id}
-                    className={`flex items-start gap-2 p-2 border cursor-pointer ${
-                      checked
-                        ? 'border-[#B91C1C] bg-red-50/60 dark:bg-red-950/30'
-                        : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#141210]'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={!checked && selectedRssIds.length >= 3}
-                      onChange={() =>
-                        setSelectedRssIds((prev) =>
-                          prev.includes(art.id) ? prev.filter((x) => x !== art.id) : [...prev, art.id].slice(0, 3),
-                        )
-                      }
-                      className="mt-0.5 accent-[#B91C1C]"
-                    />
-                    <div className="min-w-0">
-                      <p className="font-medium text-stone-900 dark:text-stone-100 line-clamp-2">{art.titleVi}</p>
-                      <p className="text-[10px] font-mono text-stone-500 mt-0.5">
-                        {art.sourceName} · VN
-                      </p>
-                    </div>
-                  </label>
-                );
-              })}
+          <h3 className={`font-serif font-bold text-[#141210] dark:text-[#F4F2ED] leading-tight ${mobile ? 'text-xl' : 'text-2xl'}`}>
+            {titleVi || 'Tiêu đề bản tin VISTA24'}
+          </h3>
+          {(lead || summaryVi) && (
+            <p className="text-sm font-medium text-stone-700 dark:text-stone-300 leading-relaxed">
+              {lead || summaryVi}
+            </p>
+          )}
+          {hasImage && (
+            <figure className="space-y-1">
+              <img src={imageUrl} alt={titleVi} className="w-full max-h-64 object-cover" />
+              {imageCredit && <figcaption className="text-[10px] font-mono text-stone-500">{imageCredit}</figcaption>}
+            </figure>
+          )}
+          {keyPoints.length > 0 && (
+            <ul className="list-disc list-inside space-y-1 text-xs text-stone-800 dark:text-stone-200">
+              {keyPoints.map((pt, i) => (
+                <li key={i}>{pt}</li>
+              ))}
+            </ul>
+          )}
+          {context && (
+            <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed">{context}</p>
+          )}
+          {readerImpact && (
+            <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed border-l-2 border-[#B91C1C]/40 pl-3">
+              {readerImpact}
+            </p>
+          )}
+          {watchNext && (
+            <p className="text-xs text-stone-600 dark:text-stone-400 italic leading-relaxed">{watchNext}</p>
+          )}
+          {correctionNotice && (
+            <div className="p-2.5 border border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200">
+              <strong>Đính chính:</strong> {correctionNotice}
             </div>
           )}
+          {aiAssisted && (
+            <div className="flex items-start gap-1.5 p-2.5 border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-900/40 text-[11px] text-stone-600 dark:text-stone-400">
+              <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#B91C1C] mt-0.5" />
+              <span>AI hỗ trợ rút dữ kiện từ nguồn xác minh; bắt buộc biên tập viên duyệt trước khi xuất bản.</span>
+            </div>
+          )}
+          {sourceSnapshots.length > 0 && (
+            <div className="pt-3 border-t border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px]">
+              <p className="font-mono uppercase text-[10px] text-stone-500">Nguồn đối chiếu</p>
+              {sourceSnapshots.map((s) => (
+                <div key={s.id} className="flex flex-wrap items-center gap-2">
+                  <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-[#B91C1C] hover:underline font-medium inline-flex items-center gap-1">
+                    {s.outlet}
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                  {s.publishedAt && <span className="font-mono text-[10px] text-stone-500">{s.publishedAt.slice(0, 10)}</span>}
+                </div>
+              ))}
+            </div>
+          )}
+        </article>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Studio Top Bar */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 dark:border-stone-800 pb-4">
+        <div className="space-y-1">
+          <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-[#B91C1C] font-semibold">
+            VISTA24 EDIT NEWS · NATIVE EDITORIAL STUDIO
+          </p>
+          <h2 className="font-serif text-2xl font-bold text-[#141210] dark:text-[#F4F2ED]">
+            {isVi ? 'Biên tập bản tin đa quốc gia (VN · TH · ID)' : 'Multi-Country Editorial Desk (VN · TH · ID)'}
+          </h2>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-stone-500">
+            <span>
+              Auto-publish: <strong className="text-[#141210] dark:text-[#F4F2ED]">{autoPublishEnabled ? 'ON' : 'OFF'}</strong>
+            </span>
+            {persistence && (
+              <span
+                className={`inline-flex items-center gap-1 ${
+                  persistence.mode === 'in_memory_only'
+                    ? 'text-red-600 font-semibold'
+                    : persistence.mode === 'redis_rest' && persistence.durable
+                      ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                      : 'text-amber-700 dark:text-amber-400 font-semibold'
+                }`}
+              >
+                <Database className="w-3 h-3" />
+                {persistence.mode}
+                {persistence.durableAcrossInstances
+                  ? ' (multi-instance)'
+                  : persistence.durableAcrossRestarts
+                    ? ' (single-instance)'
+                    : ' (RAM only)'}
+              </span>
+            )}
+          </div>
         </div>
-      )}
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {(['VN', 'TH', 'ID'] as const).map((cc) => (
+            <button
+              key={cc}
+              type="button"
+              onClick={() => handleCountryChange(cc)}
+              className={`px-3 py-1.5 border font-semibold transition-colors ${
+                countryCode === cc
+                  ? 'border-[#B91C1C] bg-[#B91C1C] text-white'
+                  : 'border-stone-300 dark:border-stone-700 hover:border-[#B91C1C]'
+              }`}
+            >
+              {MARKET_CONFIGS[cc].flag} {cc}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {notice && (
         <div className="flex items-center gap-2 px-4 py-2.5 border border-emerald-600/30 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 text-xs">
@@ -839,513 +920,128 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
         </div>
       )}
 
-      {/* Main Split Workspace */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        <form
-          onSubmit={handleSave}
-          className="xl:col-span-8 space-y-5 p-5 border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#191614] text-xs"
-        >
-          {/* QC Report Banner */}
-          {qcReport && (
-            <div
-              className={`p-3.5 border space-y-2 ${
-                qcReport.status === 'blocked'
-                  ? 'border-red-600/50 bg-red-50 dark:bg-red-950/30 text-red-900 dark:text-red-200'
-                  : qcReport.status === 'warn'
-                    ? 'border-amber-500/50 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
-                    : 'border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+      {/* Two-Pane EDIT NEWS Workspace: Left = Sources/Feeds/Facts, Right = VISTA24 Editor/Preview */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        {/* LEFT PANE */}
+        <aside className="xl:col-span-5 border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#191614] flex flex-col text-xs overflow-hidden">
+          <div className="grid grid-cols-3 border-b border-stone-200 dark:border-stone-800 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setLeftTab('sources')}
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+                leftTab === 'sources'
+                  ? 'border-[#B91C1C] text-[#141210] dark:text-[#F4F2ED] bg-stone-50 dark:bg-stone-900/40'
+                  : 'border-transparent text-stone-500'
               }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
-                <span className="inline-flex items-center gap-1.5">
-                  {qcReport.status === 'blocked' ? (
-                    <ShieldAlert className="w-4 h-4" />
-                  ) : qcReport.status === 'warn' ? (
-                    <AlertTriangle className="w-4 h-4" />
-                  ) : (
-                    <ShieldCheck className="w-4 h-4" />
-                  )}
-                  {isVi ? 'Báo cáo Kiểm soát Chất lượng (QC):' : 'QC Report:'}{' '}
-                  <span className="uppercase font-mono">{qcReport.status}</span>
-                </span>
-                <span className="font-mono text-[11px] opacity-80">
-                  {isVi ? 'Tương đồng nguồn:' : 'Source sim:'} {Math.round(qcReport.maxSourceSimilarity * 100)}% ·{' '}
-                  {isVi ? 'Trùng nội bộ:' : 'Internal sim:'} {Math.round(qcReport.maxInternalSimilarity * 100)}%
-                </span>
-              </div>
-              {qcReport.blockers.length > 0 && (
-                <ul className="space-y-1 text-[11px] list-disc list-inside">
-                  {qcReport.blockers.map((b, i) => (
-                    <li key={`blk-${i}`}>
-                      <strong>[{isVi ? 'Chặn' : 'Block'}]</strong> {b.message}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {qcReport.warnings.length > 0 && (
-                <ul className="space-y-1 text-[11px] list-disc list-inside opacity-90">
-                  {qcReport.warnings.map((w, i) => (
-                    <li key={`wrn-${i}`}>
-                      <strong>[{isVi ? 'Lưu ý' : 'Warn'}]</strong> {w.message}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
+              <Link2 className="w-3.5 h-3.5" />
+              <span>Nguồn ({sourceSnapshots.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLeftTab('feeds');
+                if (clusters.length === 0) void loadRegionalClusters(countryCode, feedScope, false);
+              }}
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+                leftTab === 'feeds'
+                  ? 'border-[#B91C1C] text-[#141210] dark:text-[#F4F2ED] bg-stone-50 dark:bg-stone-900/40'
+                  : 'border-transparent text-stone-500'
+              }`}
+            >
+              <Newspaper className="w-3.5 h-3.5" />
+              <span>RSS {countryCode}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftTab('queue')}
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+                leftTab === 'queue'
+                  ? 'border-[#B91C1C] text-[#141210] dark:text-[#F4F2ED] bg-stone-50 dark:bg-stone-900/40'
+                  : 'border-transparent text-stone-500'
+              }`}
+            >
+              <BookOpenCheck className="w-3.5 h-3.5" />
+              <span>Kho ({items.length})</span>
+            </button>
+          </div>
 
-          {viewMode === 'compare' ? (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="p-4 border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-900/40 space-y-3">
-                <p className="text-[11px] font-mono uppercase tracking-wider text-stone-500 font-semibold">
-                  {isVi ? `Nguồn gốc đối chiếu (${sourceSnapshots.length})` : `Source Snapshots (${sourceSnapshots.length})`}
-                </p>
-                {sourceSnapshots.length === 0 ? (
-                  <p className="text-stone-500">{isVi ? 'Chưa gắn nguồn gốc nào.' : 'No source snapshots attached yet.'}</p>
-                ) : (
-                  sourceSnapshots.map((s) => (
-                    <div key={s.id} className="pb-3 border-b border-stone-200 dark:border-stone-800 last:border-b-0 space-y-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-stone-500">
-                        <span className="font-semibold text-stone-800 dark:text-stone-200">
-                          {s.outlet} · {s.countryCode}
-                        </span>
-                        <span>{s.rightsStatus}</span>
-                      </div>
-                      <p className="font-semibold text-stone-900 dark:text-stone-100">{s.title}</p>
-                      {s.excerptWithinRights && (
-                        <p className="text-stone-600 dark:text-stone-400 leading-relaxed">{s.excerptWithinRights}</p>
-                      )}
-                      <p className="text-[10px] text-stone-500">
-                        {s.author ? `${s.author} · ` : ''}
-                        {s.publishedAt ? `${s.publishedAt.slice(0, 10)} · ` : ''}
-                        <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-[#B91C1C] hover:underline">
-                          URL
-                        </a>
-                      </p>
-                      {s.retracted && (
-                        <p className="text-[10px] font-semibold text-red-700 dark:text-red-400">
-                          {isVi ? 'Nguồn đã rút bài / đính chính' : 'Source retracted'}
-                        </p>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-
-              <div className="p-4 border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#141210] space-y-3">
-                <p className="text-[11px] font-mono uppercase tracking-wider text-[#B91C1C] font-semibold">
-                  {byline || DEFAULT_BYLINE[countryCode]} · {countryCode}/{language.toUpperCase()}
-                </p>
-                <h3 className="font-serif text-lg font-bold text-[#141210] dark:text-[#F4F2ED]">
-                  {titleVi || (isVi ? 'Tiêu đề bản tin VISTA24' : 'VISTA24 headline')}
-                </h3>
-                {(lead || summaryVi) && (
-                  <p className="text-stone-700 dark:text-stone-300 font-medium leading-relaxed">{lead || summaryVi}</p>
-                )}
-                {splitLines(keyPointsText).length > 0 && (
-                  <div className="space-y-1">
-                    <p className="text-[10px] font-mono uppercase text-stone-500">{isVi ? 'Điểm đáng chú ý' : 'Key points'}</p>
-                    <ul className="list-disc list-inside space-y-0.5 text-stone-700 dark:text-stone-300">
-                      {splitLines(keyPointsText).map((p, idx) => (
-                        <li key={idx}>{p}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {context && (
-                  <div>
-                    <p className="text-[10px] font-mono uppercase text-stone-500">{isVi ? 'Bối cảnh' : 'Context'}</p>
-                    <p className="text-stone-700 dark:text-stone-300 leading-relaxed">{context}</p>
-                  </div>
-                )}
-                {readerImpact && (
-                  <div>
-                    <p className="text-[10px] font-mono uppercase text-stone-500">{isVi ? 'Tác động đến người dân' : 'Reader impact'}</p>
-                    <p className="text-stone-700 dark:text-stone-300 leading-relaxed">{readerImpact}</p>
-                  </div>
-                )}
-                {watchNext && (
-                  <div>
-                    <p className="text-[10px] font-mono uppercase text-stone-500">{isVi ? 'Điều cần theo dõi' : 'What to watch'}</p>
-                    <p className="text-stone-700 dark:text-stone-300 leading-relaxed">{watchNext}</p>
-                  </div>
-                )}
-              </div>
-            </div>
-          ) : viewMode === 'seo' ? (
-            <div className="space-y-4">
-              <div className="p-4 border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-900/50 space-y-1">
-                <p className="text-[10px] font-mono text-stone-500">vista24.asia/original/...</p>
-                <h3 className="text-base font-semibold text-blue-700 dark:text-blue-400">
-                  {seoTitle || titleVi || (isVi ? 'Tiêu đề SEO sẽ hiển thị tại đây' : 'SEO Title preview')}
-                </h3>
-                <p className="text-stone-600 dark:text-stone-400 leading-relaxed">
-                  {seoDescription || lead || summaryVi || (isVi ? 'Mô tả ngắn cho Google & mạng xã hội...' : 'Meta description preview...')}
-                </p>
-              </div>
-              {aiAssisted && (
-                <div className="flex items-center gap-2 px-3 py-2 border border-blue-500/30 bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-300 text-[11px]">
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {isVi
-                      ? 'Nhãn minh bạch: Có sự hỗ trợ của AI và đã qua kiểm duyệt của biên tập viên VISTA24.'
-                      : 'Transparency label: Drafted with AI assistance and reviewed by a VISTA24 editor.'}
-                  </span>
-                </div>
-              )}
-              {correctionNotice && (
-                <div className="px-3 py-2 border border-amber-500/30 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-[11px]">
-                  <strong>{isVi ? 'Đính chính: ' : 'Correction: '}</strong>
-                  {correctionNotice}
-                </div>
-              )}
-            </div>
-          ) : (
-            <>
-              {/* Country, Language, Locality & Workflow */}
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <label className="space-y-1">
-                  <span className="font-semibold inline-flex items-center gap-1">
-                    <Globe2 className="w-3 h-3 text-[#B91C1C]" />
-                    {isVi ? 'Thị trường' : 'Country'}
-                  </span>
-                  <select
-                    value={countryCode}
-                    onChange={(e) => handleCountryChange(e.target.value as EditorialCountryCode)}
-                    className="w-full px-2.5 py-2 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  >
-                    <option value="VN" className="dark:bg-stone-900">VN — Việt Nam (vi)</option>
-                    <option value="TH" className="dark:bg-stone-900">TH — ประเทศไทย (th)</option>
-                    <option value="ID" className="dark:bg-stone-900">ID — Indonesia (id)</option>
-                  </select>
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Ngôn ngữ' : 'Language'}</span>
-                  <select
-                    value={language}
-                    onChange={(e) => setLanguage(e.target.value as EditorialLanguageCode)}
-                    className="w-full px-2.5 py-2 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  >
-                    <option value="vi" className="dark:bg-stone-900">Tiếng Việt (vi)</option>
-                    <option value="th" className="dark:bg-stone-900">ไทย (th)</option>
-                    <option value="id" className="dark:bg-stone-900">Bahasa Indonesia (id)</option>
-                    <option value="en" className="dark:bg-stone-900">English (en)</option>
-                  </select>
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Địa phương' : 'Locality'}</span>
-                  <input
-                    value={locality}
-                    onChange={(e) => setLocality(e.target.value)}
-                    placeholder={countryCode === 'VN' ? 'TP. Hồ Chí Minh, Hà Nội...' : countryCode === 'TH' ? 'Bangkok...' : 'Jakarta...'}
-                    className="w-full px-2.5 py-2 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Trạng thái' : 'Stage'}</span>
-                  <select
-                    value={stage}
-                    onChange={(e) => setStage(e.target.value as EditorialWorkflowStage)}
-                    className="w-full px-2.5 py-2 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  >
-                    {STAGES.map((s) => (
-                      <option key={s.id} value={s.id} className="dark:bg-stone-900">
-                        {isVi ? s.vi : s.en}
-                      </option>
+          <div className="p-4 space-y-4 overflow-y-auto max-h-[820px]">
+            {leftTab === 'feeds' ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {(['all', 'national', 'local'] as const).map((sc) => (
+                      <button
+                        key={sc}
+                        type="button"
+                        onClick={() => {
+                          setFeedScope(sc);
+                          void loadRegionalClusters(countryCode, sc, false);
+                        }}
+                        className={`px-2 py-1 border text-[11px] ${
+                          feedScope === sc
+                            ? 'border-[#141210] bg-[#141210] text-white dark:border-[#F4F2ED] dark:bg-[#F4F2ED] dark:text-[#141210] font-semibold'
+                            : 'border-stone-300 dark:border-stone-700'
+                        }`}
+                      >
+                        {sc === 'all' ? 'Tất cả' : sc === 'national' ? 'Toàn quốc' : 'Địa phương'}
+                      </button>
                     ))}
-                  </select>
-                </label>
-              </div>
-
-              {activeCountryMeta && !activeCountryMeta.feedIngestionEnabled && (
-                <div className="px-3 py-2 border border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 text-[11px]">
-                  {activeCountryMeta.note}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Định dạng' : 'Type'}</span>
-                  <select
-                    value={contentType}
-                    onChange={(e) => setContentType(e.target.value as OriginalContentType)}
-                    className="w-full px-2.5 py-2 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  >
-                    {CONTENT_TYPES.map((t) => (
-                      <option key={t.id} value={t.id} className="dark:bg-stone-900">
-                        {isVi ? t.vi : t.en}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Phân loại nguồn' : 'Origin'}</span>
-                  <select
-                    value={originKind}
-                    onChange={(e) => setOriginKind(e.target.value as 'original' | 'aggregated_synthesis' | 'sponsored')}
-                    className="w-full px-2.5 py-2 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  >
-                    <option value="aggregated_synthesis" className="dark:bg-stone-900">{isVi ? 'Tổng hợp đa nguồn' : 'Synthesis'}</option>
-                    <option value="original" className="dark:bg-stone-900">{isVi ? 'Gốc VISTA24' : 'Original'}</option>
-                    <option value="sponsored" className="dark:bg-stone-900">{isVi ? 'Tài trợ' : 'Sponsored'}</option>
-                  </select>
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Chuyên mục' : 'Category'}</span>
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="w-full px-2.5 py-2 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  >
-                    {CATEGORIES.map((c) => (
-                      <option key={c.id} value={c.id} className="dark:bg-stone-900">
-                        {isVi ? c.labelVi : c.labelEn}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Byline' : 'Byline'}</span>
-                  <input
-                    value={byline}
-                    onChange={(e) => setByline(e.target.value)}
-                    className="w-full px-2.5 py-2 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
-                </label>
-              </div>
-
-              {/* Headline */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Tiêu đề bản tin VISTA24 *' : 'VISTA24 Headline *'}</span>
-                  <input
-                    required
-                    value={titleVi}
-                    onChange={(e) => setTitleVi(e.target.value)}
-                    placeholder={isVi ? 'Tiêu đề biên tập riêng, chính xác, không giật tít' : 'Original edited headline'}
-                    className="w-full px-3 py-2 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Tiêu đề Tiếng Anh (tùy chọn)' : 'English Headline (optional)'}</span>
-                  <input
-                    value={titleEn}
-                    onChange={(e) => setTitleEn(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
-                </label>
-              </div>
-
-              {/* Structured Native Edition Sections */}
-              <div className="p-4 border border-stone-200 dark:border-stone-800 space-y-3 bg-stone-50/50 dark:bg-stone-900/20">
-                <p className="text-[11px] font-mono uppercase tracking-wider text-[#B91C1C] font-semibold">
-                  {isVi ? 'Cấu trúc chuẩn bản tin VISTA24' : 'Standard VISTA24 Native Edition'}
-                </p>
-                <label className="block space-y-1">
-                  <span className="font-semibold">{isVi ? 'Mở đầu & tóm tắt sự kiện (Lead)' : 'Lead & event summary'}</span>
-                  <textarea
-                    rows={2}
-                    value={lead}
-                    onChange={(e) => {
-                      setLead(e.target.value);
-                      if (!summaryVi) setSummaryVi(e.target.value);
-                    }}
-                    className="w-full px-3 py-2 border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#141210]"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="font-semibold">{isVi ? 'Các điểm đáng chú ý (mỗi dòng 1 ý)' : 'Key highlights (one per line)'}</span>
-                  <textarea
-                    rows={3}
-                    value={keyPointsText}
-                    onChange={(e) => setKeyPointsText(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#141210]"
-                  />
-                </label>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <label className="space-y-1">
-                    <span className="font-semibold">{isVi ? 'Bối cảnh' : 'Context'}</span>
-                    <textarea
-                      rows={3}
-                      value={context}
-                      onChange={(e) => setContext(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#141210]"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="font-semibold">{isVi ? 'Tác động đến người dân' : 'Reader impact'}</span>
-                    <textarea
-                      rows={3}
-                      value={readerImpact}
-                      onChange={(e) => setReaderImpact(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#141210]"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="font-semibold">{isVi ? 'Điều cần theo dõi' : 'What to watch'}</span>
-                    <textarea
-                      rows={3}
-                      value={watchNext}
-                      onChange={(e) => setWatchNext(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#141210]"
-                    />
-                  </label>
-                </div>
-
-                {/* Fact vs Commentary vs Projections */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-stone-200 dark:border-stone-800">
-                  <label className="space-y-1">
-                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                      {isVi ? 'Dữ kiện đã xác minh' : 'Verified facts'}
-                    </span>
-                    <textarea
-                      rows={2}
-                      value={verifiedFactsText}
-                      onChange={(e) => setVerifiedFactsText(e.target.value)}
-                      placeholder={isVi ? 'Mỗi dòng 1 dữ kiện có nguồn' : 'One fact per line'}
-                      className="w-full px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#141210]"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="font-semibold text-stone-700 dark:text-stone-300">
-                      {isVi ? 'Nhận định biên tập' : 'Editorial commentary'}
-                    </span>
-                    <textarea
-                      rows={2}
-                      value={commentaryText}
-                      onChange={(e) => setCommentaryText(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#141210]"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="font-semibold text-amber-700 dark:text-amber-400">
-                      {isVi ? 'Dự báo (nếu có)' : 'Projections'}
-                    </span>
-                    <textarea
-                      rows={2}
-                      value={projectionsText}
-                      onChange={(e) => setProjectionsText(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#141210]"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <label className="block space-y-1">
-                <span className="font-semibold">{isVi ? 'Nội dung mở rộng (không sao chép nguyên văn)' : 'Extended body (original prose)'}</span>
-                <textarea
-                  rows={4}
-                  value={bodyVi}
-                  onChange={(e) => setBodyVi(e.target.value)}
-                  className="w-full px-3 py-2 border border-stone-300 dark:border-stone-700 bg-transparent"
-                />
-              </label>
-
-              {/* Source Snapshot Manager */}
-              <div className="p-3.5 border border-stone-200 dark:border-stone-800 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-semibold">
-                    <Link2 className="w-3.5 h-3.5 text-[#047857]" />
-                    {isVi
-                      ? `Nguồn gốc, quyền sử dụng & trích dẫn (${sourceSnapshots.length})`
-                      : `Sources, rights & attribution (${sourceSnapshots.length})`}
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
-                  <input
-                    value={newSrcOutlet}
-                    onChange={(e) => setNewSrcOutlet(e.target.value)}
-                    placeholder={isVi ? 'Tên báo' : 'Outlet'}
-                    className="sm:col-span-2 px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
-                  <input
-                    value={newSrcAuthor}
-                    onChange={(e) => setNewSrcAuthor(e.target.value)}
-                    placeholder={isVi ? 'Tác giả (nếu có)' : 'Author'}
-                    className="sm:col-span-2 px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
-                  <input
-                    type="date"
-                    value={newSrcDate}
-                    onChange={(e) => setNewSrcDate(e.target.value)}
-                    className="sm:col-span-2 px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
-                  <input
-                    value={newSrcUrl}
-                    onChange={(e) => setNewSrcUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="sm:col-span-3 px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
-                  <select
-                    value={newSrcRights}
-                    onChange={(e) => setNewSrcRights(e.target.value as SourceRightsStatus)}
-                    className="sm:col-span-2 px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  >
-                    <option value="verified_rss" className="dark:bg-stone-900">verified_rss</option>
-                    <option value="licensed" className="dark:bg-stone-900">licensed</option>
-                    <option value="pending_review" className="dark:bg-stone-900">pending_review</option>
-                    <option value="paywalled_blocked" className="dark:bg-stone-900">paywalled_blocked</option>
-                  </select>
-                  <select
-                    value={newSrcCountry}
-                    onChange={(e) => setNewSrcCountry(e.target.value as EditorialCountryCode)}
-                    className="px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  >
-                    <option value="VN" className="dark:bg-stone-900">VN</option>
-                    <option value="TH" className="dark:bg-stone-900">TH</option>
-                    <option value="ID" className="dark:bg-stone-900">ID</option>
-                  </select>
-                  <input
-                    value={newSrcTitle}
-                    onChange={(e) => setNewSrcTitle(e.target.value)}
-                    placeholder={isVi ? 'Tiêu đề bài gốc' : 'Original headline'}
-                    className="sm:col-span-3 px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
-                  <input
-                    value={newSrcExcerpt}
-                    onChange={(e) => setNewSrcExcerpt(e.target.value)}
-                    placeholder={isVi ? 'Trích đoạn ngắn để kiểm chứng/chống sao chép' : 'Short excerpt for QC check'}
-                    className="sm:col-span-2 px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
+                  </div>
                   <button
                     type="button"
-                    onClick={addSourceSnapshot}
-                    className="px-2.5 py-1.5 bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] font-semibold"
+                    onClick={() => void loadRegionalClusters(countryCode, feedScope, true)}
+                    disabled={feedLoading}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B91C1C] hover:underline"
                   >
-                    + {isVi ? 'Thêm' : 'Add'}
+                    <RefreshCw className={`w-3 h-3 ${feedLoading ? 'animate-spin' : ''}`} />
+                    Làm mới
                   </button>
                 </div>
 
-                {sourceSnapshots.length > 0 && (
-                  <div className="divide-y divide-stone-100 dark:divide-stone-800">
-                    {sourceSnapshots.map((s) => (
-                      <div key={s.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <div className="min-w-0">
-                          <span className="font-semibold text-stone-900 dark:text-stone-100">{s.outlet}</span>{' '}
-                          <span className="font-mono text-[10px] text-stone-500">
-                            [{s.countryCode} · {s.rightsStatus}]
+                <p className="text-[11px] text-stone-500">
+                  Chỉ lấy RSS đã xác minh quyền sử dụng của <strong>{countryCode}</strong>. Tự động gom cụm tin trùng cùng sự kiện để đối chiếu.
+                </p>
+
+                {feedLoading ? (
+                  <div className="py-10 flex justify-center">
+                    <Loader2 className="w-5 h-5 animate-spin text-stone-400" />
+                  </div>
+                ) : clusters.length === 0 ? (
+                  <p className="text-stone-500 py-6 text-center">Không có tin phù hợp bộ lọc.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {clusters.slice(0, 30).map((cl) => (
+                      <div
+                        key={cl.clusterId}
+                        className={`p-3 border space-y-1.5 ${
+                          selectedClusterId === cl.clusterId
+                            ? 'border-[#B91C1C] bg-red-50/40 dark:bg-red-950/20'
+                            : 'border-stone-200 dark:border-stone-800'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-stone-500">
+                          <span className="font-semibold text-stone-800 dark:text-stone-200">
+                            {cl.scope === 'local' ? `📍 ${cl.locality}` : cl.locality}
                           </span>
-                          <p className="truncate text-stone-600 dark:text-stone-400">{s.title}</p>
+                          <span className={cl.sourceCount > 1 ? 'text-[#B91C1C] font-semibold' : ''}>
+                            {cl.sourceCount > 1 ? `Trùng ${cl.sourceCount} nguồn` : '1 nguồn'}
+                          </span>
                         </div>
-                        <div className="flex items-center gap-3 shrink-0">
-                          <label className="inline-flex items-center gap-1 cursor-pointer text-amber-700 dark:text-amber-400">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(s.retracted)}
-                              onChange={(e) =>
-                                setSourceSnapshots((prev) =>
-                                  prev.map((x) => (x.id === s.id ? { ...x, retracted: e.target.checked } : x)),
-                                )
-                              }
-                            />
-                            {isVi ? 'Rút bài' : 'Retracted'}
-                          </label>
+                        <p className="font-medium text-stone-900 dark:text-stone-100 leading-snug">
+                          {cl.headline}
+                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <span className="text-[10px] font-mono text-stone-500 truncate max-w-[220px]">
+                            {cl.outlets.join(' · ')}
+                          </span>
                           <button
                             type="button"
-                            onClick={() => setSourceSnapshots((prev) => prev.filter((x) => x.id !== s.id))}
-                            className="text-red-600 hover:underline"
+                            onClick={() => attachClusterSources(cl)}
+                            className="px-2 py-1 border border-[#B91C1C] text-[#B91C1C] text-[10px] font-semibold hover:bg-[#B91C1C] hover:text-white transition-colors"
                           >
-                            {isVi ? 'Xóa' : 'Remove'}
+                            Gắn nguồn →
                           </button>
                         </div>
                       </div>
@@ -1353,37 +1049,398 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
                   </div>
                 )}
               </div>
+            ) : leftTab === 'queue' ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-stone-700 dark:text-stone-300">Danh sách bản tin</span>
+                  <select
+                    value={countryFilter}
+                    onChange={(e) => setCountryFilter(e.target.value as 'ALL' | EditorialCountryCode)}
+                    className="text-[11px] font-mono px-2 py-1 border border-stone-300 dark:border-stone-700 bg-transparent"
+                  >
+                    <option value="ALL" className="dark:bg-stone-900">ALL</option>
+                    <option value="VN" className="dark:bg-stone-900">VN</option>
+                    <option value="TH" className="dark:bg-stone-900">TH</option>
+                    <option value="ID" className="dark:bg-stone-900">ID</option>
+                  </select>
+                </div>
 
-              {/* Image Rights */}
-              <div className="grid grid-cols-1 sm:grid-cols-6 gap-2 items-end">
-                <label className="sm:col-span-3 space-y-1">
-                  <span className="font-semibold inline-flex items-center gap-1">
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    {isVi ? 'Ảnh minh họa (URL an toàn, không lấy ảnh báo chưa phép)' : 'Illustration URL (licensed/original only)'}
-                  </span>
-                  <input
-                    value={imageUrl}
-                    onChange={(e) => setImageUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="w-full px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
-                </label>
-                <label className="sm:col-span-2 space-y-1">
-                  <span className="font-semibold">{isVi ? 'Nguồn / Ghi công ảnh' : 'Credit'}</span>
-                  <input
-                    value={imageCredit}
-                    onChange={(e) => setImageCredit(e.target.value)}
-                    placeholder={isVi ? 'VISTA24 / Tên giấy phép' : 'Credit'}
-                    className="w-full px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
+                {loading ? (
+                  <div className="py-8 flex justify-center">
+                    <Loader2 className="w-5 h-5 animate-spin text-stone-400" />
+                  </div>
+                ) : items.length === 0 ? (
+                  <div className="p-4 border border-dashed border-stone-300 dark:border-stone-700 text-stone-500 space-y-1.5">
+                    <FilePlus2 className="w-4 h-4" />
+                    <p>Chưa có bản tin nào. Mở tab RSS để gắn nguồn thật và tạo bản nháp AI hoặc biên tập thủ công.</p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-stone-100 dark:divide-stone-800">
+                    {items.map((item) => (
+                      <div
+                        key={item.id}
+                        className={`py-2.5 space-y-1 ${editingId === item.id ? 'bg-red-50/40 dark:bg-red-950/20 px-2 -mx-2' : ''}`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => startEdit(item)}
+                            className="text-left font-semibold text-stone-900 dark:text-stone-100 hover:text-[#B91C1C]"
+                          >
+                            {item.titleVi}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(item.id)}
+                            className="text-stone-400 hover:text-red-600 shrink-0"
+                            title="Xóa"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-mono text-stone-500">
+                          <span className="font-semibold text-stone-800 dark:text-stone-200">
+                            {item.countryCode || 'VN'} · {item.stage}
+                          </span>
+                          {item.locality && <span>{item.locality}</span>}
+                          {item.qcReport && (
+                            <span
+                              className={
+                                item.qcReport.status === 'blocked'
+                                  ? 'text-red-600 font-semibold'
+                                  : item.qcReport.status === 'warn'
+                                    ? 'text-amber-600'
+                                    : 'text-emerald-600'
+                              }
+                            >
+                              QC:{item.qcReport.status}
+                            </span>
+                          )}
+                          <span>v{item.revisions?.[0]?.version || 1}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Attached Sources & Manual Add */
+              <div className="space-y-4">
+                {sourceSnapshots.length === 0 ? (
+                  <div className="p-4 border border-dashed border-stone-300 dark:border-stone-700 text-stone-500 space-y-2">
+                    <p>Chưa gắn nguồn dữ kiện nào.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLeftTab('feeds');
+                        void loadRegionalClusters(countryCode, feedScope, false);
+                      }}
+                      className="text-[#B91C1C] font-semibold hover:underline"
+                    >
+                      Chọn cụm tin thật từ RSS {countryCode} →
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {sourceSnapshots.map((s) => (
+                      <div key={s.id} className="p-3 border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/40 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+                          <span className="font-semibold text-stone-900 dark:text-stone-100">
+                            {s.outlet} · {s.countryCode}
+                          </span>
+                          <span className="text-emerald-700 dark:text-emerald-400">{s.rightsStatus}</span>
+                        </div>
+                        <p className="font-semibold text-stone-900 dark:text-stone-100 leading-snug">{s.title}</p>
+                        {s.excerptWithinRights && (
+                          <p className="text-[11px] text-stone-600 dark:text-stone-400 leading-relaxed">
+                            {s.excerptWithinRights}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-stone-500 pt-1">
+                          <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-[#B91C1C] hover:underline inline-flex items-center gap-1">
+                            Mở bài gốc <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                          <div className="flex items-center gap-3">
+                            <span>{s.publishedAt ? s.publishedAt.slice(0, 10) : ''}</span>
+                            <button
+                              type="button"
+                              onClick={() => setSourceSnapshots((prev) => prev.filter((x) => x.id !== s.id))}
+                              className="text-red-600 hover:underline"
+                            >
+                              Gỡ
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Add Source Form */}
+                <div className="pt-3 border-t border-stone-200 dark:border-stone-800 space-y-2">
+                  <p className="font-semibold text-stone-700 dark:text-stone-300">Thêm nguồn thủ công ({countryCode})</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input value={newSrcOutlet} onChange={(e) => setNewSrcOutlet(e.target.value)} placeholder="Tên báo" className="px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                    <input value={newSrcDate} onChange={(e) => setNewSrcDate(e.target.value)} type="date" className="px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                  </div>
+                  <input value={newSrcUrl} onChange={(e) => setNewSrcUrl(e.target.value)} placeholder="https://..." className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                  <input value={newSrcTitle} onChange={(e) => setNewSrcTitle(e.target.value)} placeholder="Tiêu đề bài gốc" className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                  <textarea value={newSrcExcerpt} onChange={(e) => setNewSrcExcerpt(e.target.value)} rows={2} placeholder="Trích đoạn dữ kiện ngắn để đối chiếu & kiểm trùng" className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                  <div className="flex items-center gap-2">
+                    <select value={newSrcRights} onChange={(e) => setNewSrcRights(e.target.value as SourceRightsStatus)} className="flex-1 px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent">
+                      <option value="verified_rss" className="dark:bg-stone-900">verified_rss</option>
+                      <option value="licensed" className="dark:bg-stone-900">licensed</option>
+                      <option value="pending_review" className="dark:bg-stone-900">pending_review</option>
+                      <option value="paywalled_blocked" className="dark:bg-stone-900">paywalled_blocked</option>
+                    </select>
+                    <input value={newSrcAuthor} onChange={(e) => setNewSrcAuthor(e.target.value)} placeholder="Tác giả" className="w-28 px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                    <button type="button" onClick={addSourceSnapshot} className="px-3 py-1.5 bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] font-semibold">
+                      + Thêm
+                    </button>
+                  </div>
+                </div>
+
+                {/* Duplicate check results */}
+                {dupResult && (
+                  <div className="p-3 border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900/40 space-y-1.5 text-[11px]">
+                    <p className="font-semibold inline-flex items-center gap-1">
+                      <Layers className="w-3.5 h-3.5 text-[#B91C1C]" />
+                      Kết quả kiểm trùng ({dupResult.hasDuplicate ? 'CÓ TRÙNG' : 'SẠCH'})
+                    </p>
+                    {dupResult.studioMatches.map((m) => (
+                      <p key={m.id} className="text-red-700 dark:text-red-300">
+                        • Kho [{m.stage}] ({Math.round(m.similarity * 100)}%): {m.title}
+                      </p>
+                    ))}
+                    {dupResult.clusterMatches.map((c) => (
+                      <p key={c.clusterId} className="text-stone-600 dark:text-stone-400">
+                        • RSS ({c.outlets.join(', ')}, {Math.round(c.similarity * 100)}%): {c.headline}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {/* Revision History */}
+                {activeRevisions.length > 0 && (
+                  <div className="pt-3 border-t border-stone-200 dark:border-stone-800 space-y-2">
+                    <p className="inline-flex items-center gap-1 font-bold uppercase text-[10px] text-stone-500">
+                      <History className="w-3.5 h-3.5 text-[#B91C1C]" />
+                      Lịch sử phiên bản ({activeRevisions.length})
+                    </p>
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      {activeRevisions.map((rev) => (
+                        <div key={rev.version} className="text-[11px] border-l-2 border-stone-300 dark:border-stone-700 pl-2">
+                          <span className="font-mono font-semibold">v{rev.version} · {rev.stage}</span> — {rev.actor}
+                          <p className="text-stone-500">{rev.note}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* RIGHT PANE: VISTA24 Editor & Mobile/Desktop Preview */}
+        <section className="xl:col-span-7 border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#191614] p-4 sm:p-5 space-y-4 text-xs">
+          {/* Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-stone-200 dark:border-stone-800">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleGenerateAiDraft()}
+                disabled={aiDrafting || sourceSnapshots.length === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#B91C1C] text-white font-semibold disabled:opacity-50"
+              >
+                {aiDrafting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                Tạo bản nháp AI
+              </button>
+              <button
+                type="button"
+                onClick={() => resetForm(countryCode)}
+                className="px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 font-semibold hover:bg-stone-100 dark:hover:bg-stone-800"
+              >
+                Biên tập thủ công
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCheckDuplicates()}
+                disabled={checkingDup}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50"
+              >
+                {checkingDup ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <SearchCheck className="w-3.5 h-3.5" />}
+                Kiểm trùng
+              </button>
+              <button
+                type="button"
+                onClick={() => void runLiveQcCheck()}
+                disabled={checkingQc}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50"
+              >
+                {checkingQc ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />}
+                Kiểm nguồn
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setRightTab('editor')}
+                className={`px-2 py-1 border text-[11px] font-semibold ${rightTab === 'editor' ? 'bg-[#141210] text-white dark:bg-[#F4F2ED] dark:text-[#141210]' : 'border-stone-300 dark:border-stone-700'}`}
+              >
+                Soạn thảo
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('preview_desktop')}
+                className={`inline-flex items-center gap-1 px-2 py-1 border text-[11px] font-semibold ${rightTab === 'preview_desktop' ? 'bg-[#141210] text-white dark:bg-[#F4F2ED] dark:text-[#141210]' : 'border-stone-300 dark:border-stone-700'}`}
+              >
+                <Monitor className="w-3 h-3" /> Desktop
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('preview_mobile')}
+                className={`inline-flex items-center gap-1 px-2 py-1 border text-[11px] font-semibold ${rightTab === 'preview_mobile' ? 'bg-[#141210] text-white dark:bg-[#F4F2ED] dark:text-[#141210]' : 'border-stone-300 dark:border-stone-700'}`}
+              >
+                <Smartphone className="w-3 h-3" /> Mobile
+              </button>
+            </div>
+          </div>
+
+          {/* QC Report */}
+          {qcReport && (
+            <div
+              className={`p-3 border space-y-1.5 text-[11px] ${
+                qcReport.status === 'blocked'
+                  ? 'border-red-500/50 bg-red-50 dark:bg-red-950/30 text-red-900 dark:text-red-200'
+                  : qcReport.status === 'warn'
+                    ? 'border-amber-500/50 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                    : 'border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                <span className="inline-flex items-center gap-1">
+                  {qcReport.status === 'blocked' ? <ShieldAlert className="w-3.5 h-3.5" /> : qcReport.status === 'warn' ? <AlertTriangle className="w-3.5 h-3.5" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                  QC: <span className="uppercase font-mono">{qcReport.status}</span>
+                </span>
+                <span className="font-mono text-[10px]">
+                  Nguồn: {Math.round(qcReport.maxSourceSimilarity * 100)}% · Trùng nội bộ: {Math.round(qcReport.maxInternalSimilarity * 100)}%
+                </span>
+              </div>
+              {qcReport.blockers.map((b, i) => (
+                <p key={`b-${i}`}><strong>[Chặn]</strong> {b.message}</p>
+              ))}
+              {qcReport.warnings.map((w, i) => (
+                <p key={`w-${i}`}><strong>[Lưu ý]</strong> {w.message}</p>
+              ))}
+            </div>
+          )}
+
+          {rightTab === 'preview_desktop' ? (
+            renderPreview(false)
+          ) : rightTab === 'preview_mobile' ? (
+            renderPreview(true)
+          ) : (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <label className="space-y-1">
+                  <span className="font-semibold inline-flex items-center gap-1"><Globe2 className="w-3 h-3 text-[#B91C1C]" /> Quốc gia</span>
+                  <select value={countryCode} onChange={(e) => handleCountryChange(e.target.value as EditorialCountryCode)} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent">
+                    <option value="VN" className="dark:bg-stone-900">VN (vi)</option>
+                    <option value="TH" className="dark:bg-stone-900">TH (th)</option>
+                    <option value="ID" className="dark:bg-stone-900">ID (id)</option>
+                  </select>
                 </label>
                 <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Bản quyền' : 'Rights'}</span>
-                  <select
-                    value={imageRightsKind}
-                    onChange={(e) => setImageRightsKind(e.target.value as ImageRightsKind)}
-                    className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  >
+                  <span className="font-semibold">Tỉnh / Thành</span>
+                  <input list="studio-provinces" value={locality} onChange={(e) => setLocality(e.target.value)} placeholder={MARKET_CONFIGS[countryCode].nationalLabel} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                  <datalist id="studio-provinces">
+                    {provinceOptions.map((p) => (
+                      <option key={p.id} value={p.label} />
+                    ))}
+                  </datalist>
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold">Danh mục</span>
+                  <select value={category} onChange={(e) => setCategory(e.target.value)} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent">
+                    {CATEGORIES.map((c) => (
+                      <option key={c.id} value={c.id} className="dark:bg-stone-900">{c.labelVi}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold">Trạng thái</span>
+                  <select value={stage} onChange={(e) => setStage(e.target.value as EditorialWorkflowStage)} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent">
+                    {STAGES.map((s) => (
+                      <option key={s.id} value={s.id} className="dark:bg-stone-900">{s.vi}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="font-semibold">Tiêu đề VISTA24 *</span>
+                <input value={titleVi} onChange={(e) => setTitleVi(e.target.value)} placeholder="Tiêu đề biên tập độc lập..." className="w-full px-3 py-2 border border-stone-300 dark:border-stone-700 bg-transparent font-serif text-sm font-semibold" />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="font-semibold">Lời dẫn (Lead)</span>
+                <textarea rows={2} value={lead} onChange={(e) => { setLead(e.target.value); if (!summaryVi) setSummaryVi(e.target.value); }} className="w-full px-3 py-2 border border-stone-300 dark:border-stone-700 bg-transparent" />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="font-semibold">Các ý chính (mỗi dòng 1 ý)</span>
+                <textarea rows={3} value={keyPointsText} onChange={(e) => setKeyPointsText(e.target.value)} className="w-full px-3 py-2 border border-stone-300 dark:border-stone-700 bg-transparent" />
+              </label>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                <label className="space-y-1">
+                  <span className="font-semibold">Bối cảnh</span>
+                  <textarea rows={3} value={context} onChange={(e) => setContext(e.target.value)} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold">Tác động địa phương</span>
+                  <textarea rows={3} value={readerImpact} onChange={(e) => setReaderImpact(e.target.value)} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold">Diễn biến cần theo dõi</span>
+                  <textarea rows={3} value={watchNext} onChange={(e) => setWatchNext(e.target.value)} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="font-semibold">Nội dung mở rộng</span>
+                <textarea rows={3} value={bodyVi} onChange={(e) => setBodyVi(e.target.value)} className="w-full px-3 py-2 border border-stone-300 dark:border-stone-700 bg-transparent" />
+              </label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <label className="space-y-1">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">Dữ kiện xác minh</span>
+                  <textarea rows={2} value={verifiedFactsText} onChange={(e) => setVerifiedFactsText(e.target.value)} className="w-full px-2 py-1 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold">Nhận định</span>
+                  <textarea rows={2} value={commentaryText} onChange={(e) => setCommentaryText(e.target.value)} className="w-full px-2 py-1 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold text-amber-700 dark:text-amber-400">Dự báo</span>
+                  <textarea rows={2} value={projectionsText} onChange={(e) => setProjectionsText(e.target.value)} className="w-full px-2 py-1 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-6 gap-2 items-end">
+                <label className="sm:col-span-3 space-y-1">
+                  <span className="font-semibold inline-flex items-center gap-1"><ImageIcon className="w-3 h-3" /> Ảnh hợp lệ (không lấy ảnh chưa có quyền)</span>
+                  <input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} placeholder="https://..." className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                </label>
+                <label className="sm:col-span-2 space-y-1">
+                  <span className="font-semibold">Ghi công ảnh</span>
+                  <input value={imageCredit} onChange={(e) => setImageCredit(e.target.value)} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold">Bản quyền</span>
+                  <select value={imageRightsKind} onChange={(e) => setImageRightsKind(e.target.value as ImageRightsKind)} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent">
                     <option value="none" className="dark:bg-stone-900">none</option>
                     <option value="original" className="dark:bg-stone-900">original</option>
                     <option value="licensed" className="dark:bg-stone-900">licensed</option>
@@ -1393,216 +1450,76 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({ lang, user
                 </label>
               </div>
 
-              {/* Reviewer, Corrections, Retraction & AI Disclosure */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Người duyệt biên tập (bắt buộc với chủ đề nhạy cảm)' : 'Human reviewer'}</span>
-                  <input
-                    value={reviewerName}
-                    onChange={(e) => setReviewerName(e.target.value)}
-                    placeholder={user.displayName}
-                    className="w-full px-3 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
+                  <span className="font-semibold">Byline bản địa</span>
+                  <input value={byline} onChange={(e) => setByline(e.target.value)} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
                 </label>
                 <label className="space-y-1">
-                  <span className="font-semibold">{isVi ? 'Lên lịch xuất bản' : 'Scheduled time'}</span>
-                  <input
-                    type="datetime-local"
-                    value={scheduledAt}
-                    onChange={(e) => setScheduledAt(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                  />
+                  <span className="font-semibold">Người duyệt</span>
+                  <input value={reviewerName} onChange={(e) => setReviewerName(e.target.value)} placeholder={user.displayName} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold">Định dạng</span>
+                  <select value={contentType} onChange={(e) => setContentType(e.target.value as OriginalContentType)} className="w-full px-2 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent">
+                    {CONTENT_TYPES.map((t) => (
+                      <option key={t.id} value={t.id} className="dark:bg-stone-900">{t.vi}</option>
+                    ))}
+                  </select>
                 </label>
               </div>
 
               <label className="block space-y-1">
-                <span className="font-semibold">{isVi ? 'Thông báo đính chính (nếu cập nhật sau xuất bản)' : 'Correction notice'}</span>
-                <input
-                  value={correctionNotice}
-                  onChange={(e) => setCorrectionNotice(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                />
+                <span className="font-semibold">Thông báo đính chính (bắt buộc nếu sửa bài đã xuất bản)</span>
+                <input value={correctionNotice} onChange={(e) => setCorrectionNotice(e.target.value)} placeholder="Ghi rõ lý do đính chính..." className="w-full px-2.5 py-1.5 border border-stone-300 dark:border-stone-700 bg-transparent" />
               </label>
 
-              <div className="flex flex-wrap items-center gap-6">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={aiAssisted}
-                    onChange={(e) => setAiAssisted(e.target.checked)}
-                    className="accent-[#B91C1C]"
-                  />
-                  <span>
-                    {isVi
-                      ? 'Công bố minh bạch AI hỗ trợ biên tập'
-                      : 'Show AI-assistance disclosure'}
-                  </span>
+              <div className="flex flex-wrap items-center gap-5 text-[11px]">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input type="checkbox" checked={aiAssisted} onChange={(e) => setAiAssisted(e.target.checked)} className="accent-[#B91C1C]" />
+                  <span>Gắn nhãn AI hỗ trợ biên tập</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer text-red-700 dark:text-red-400">
-                  <input
-                    type="checkbox"
-                    checked={retracted}
-                    onChange={(e) => setRetracted(e.target.checked)}
-                    className="accent-[#B91C1C]"
-                  />
-                  <span>{isVi ? 'Thu hồi bản tin (retract)' : 'Retract article'}</span>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-red-700 dark:text-red-400">
+                  <input type="checkbox" checked={retracted} onChange={(e) => setRetracted(e.target.checked)} className="accent-[#B91C1C]" />
+                  <span>Thu hồi bài (retract)</span>
                 </label>
               </div>
               {retracted && (
-                <input
-                  value={retractionReason}
-                  onChange={(e) => setRetractionReason(e.target.value)}
-                  placeholder={isVi ? 'Lý do thu hồi bản tin...' : 'Retraction reason...'}
-                  className="w-full px-3 py-1.5 border border-red-400 bg-transparent"
-                />
+                <input value={retractionReason} onChange={(e) => setRetractionReason(e.target.value)} placeholder="Lý do thu hồi..." className="w-full px-2.5 py-1.5 border border-red-400 bg-transparent" />
               )}
-            </>
+            </div>
           )}
 
-          {/* Action Bar */}
-          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-stone-200 dark:border-stone-800">
-            <button
-              type="button"
-              onClick={() => void runLiveQcCheck()}
-              disabled={checkingQc}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-stone-400 dark:border-stone-600 font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-60"
-            >
-              {checkingQc ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5 text-[#047857]" />}
-              {isVi ? 'Kiểm tra QC' : 'Run QC'}
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] font-semibold disabled:opacity-60"
-            >
-              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              {editingId ? (isVi ? 'Lưu phiên bản mới' : 'Save revision') : isVi ? 'Tạo bản thảo' : 'Create draft'}
-            </button>
-            {editingId && (
+          {/* Save / Approve & Publish Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-stone-200 dark:border-stone-800">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={resetForm}
-                className="px-3 py-2 border border-stone-300 dark:border-stone-700 font-semibold"
+                onClick={() => void submitSave()}
+                disabled={saving || !titleVi.trim()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] font-semibold disabled:opacity-50"
               >
-                {isVi ? 'Tạo bài mới' : 'New piece'}
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                {editingId ? 'Lưu phiên bản mới' : 'Lưu bản nháp'}
               </button>
-            )}
-          </div>
-        </form>
-
-        {/* Right Column: Editorial Queue + Version History */}
-        <div className="xl:col-span-4 space-y-5">
-          <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#191614] overflow-hidden flex flex-col">
-            <div className="px-4 py-3 border-b border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300">
-              <span className="inline-flex items-center gap-1.5">
-                <BookOpenCheck className="w-4 h-4 text-[#B91C1C]" />
-                {isVi ? `Quy trình (${items.length})` : `Queue (${items.length})`}
-              </span>
-              <select
-                value={countryFilter}
-                onChange={(e) => setCountryFilter(e.target.value as 'ALL' | EditorialCountryCode)}
-                className="text-[10px] font-mono px-1.5 py-0.5 border border-stone-300 dark:border-stone-700 bg-transparent"
-                aria-label="Filter by country"
-              >
-                <option value="ALL" className="dark:bg-stone-900">ALL</option>
-                <option value="VN" className="dark:bg-stone-900">VN</option>
-                <option value="TH" className="dark:bg-stone-900">TH</option>
-                <option value="ID" className="dark:bg-stone-900">ID</option>
-              </select>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={() => void submitSave('published')}
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Duyệt & Xuất bản
+                </button>
+              )}
             </div>
-            {loading ? (
-              <div className="p-8 flex justify-center">
-                <Loader2 className="w-5 h-5 animate-spin text-stone-400" />
-              </div>
-            ) : items.length === 0 ? (
-              <div className="p-6 text-xs text-stone-500 dark:text-stone-400 leading-relaxed space-y-2">
-                <FilePlus2 className="w-5 h-5 text-stone-400" />
-                <p>
-                  {isVi
-                    ? 'Chưa có bản tin nào trong kho biên tập. Dùng "Tạo bản nháp từ RSS thực" hoặc soạn thảo bên trái (không tạo dữ liệu giả).'
-                    : 'No pieces in the editorial queue yet. Draft from live RSS or compose manually.'}
-                </p>
-              </div>
-            ) : (
-              <div className="divide-y divide-stone-100 dark:divide-stone-800 max-h-[460px] overflow-y-auto text-xs">
-                {items.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`p-3.5 space-y-1.5 hover:bg-stone-50 dark:hover:bg-stone-900/40 ${
-                      editingId === item.id ? 'bg-red-50/40 dark:bg-red-950/20' : ''
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => startEdit(item)}
-                        className="text-left font-semibold text-stone-900 dark:text-stone-100 hover:text-[#B91C1C]"
-                      >
-                        {item.titleVi}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(item.id)}
-                        className="text-stone-400 hover:text-red-600 shrink-0"
-                        title={isVi ? 'Xóa' : 'Delete'}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-mono text-stone-500">
-                      <span className="font-semibold text-stone-800 dark:text-stone-200 uppercase">
-                        {item.countryCode || 'VN'} · {item.stage}
-                      </span>
-                      {item.qcReport && (
-                        <span
-                          className={
-                            item.qcReport.status === 'blocked'
-                              ? 'text-red-600 font-semibold'
-                              : item.qcReport.status === 'warn'
-                                ? 'text-amber-600'
-                                : 'text-emerald-600'
-                          }
-                        >
-                          QC:{item.qcReport.status}
-                        </span>
-                      )}
-                      {item.retracted && <span className="text-red-600 font-semibold">RETRACTED</span>}
-                      <span>{item.sourceSnapshots?.length || item.citations?.length || 0} src</span>
-                      <span>v{item.revisions?.[0]?.version || 1}</span>
-                      <span className="inline-flex items-center gap-0.5">
-                        <Clock className="w-3 h-3" />
-                        {new Date(item.updatedAt).toLocaleDateString('vi-VN')}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+            <span className="text-[10px] font-mono text-stone-500 inline-flex items-center gap-1">
+              <Clock className="w-3 h-3" />
+              {editingId ? `Đang sửa: ${editingId}` : 'Bản mới'}
+            </span>
           </div>
-
-          {activeRevisions.length > 0 && (
-            <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#191614] p-4 space-y-2.5 text-xs">
-              <p className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wider text-[11px] text-stone-600 dark:text-stone-300">
-                <History className="w-3.5 h-3.5 text-[#B91C1C]" />
-                {isVi ? 'Lịch sử phiên bản' : 'Version History'}
-              </p>
-              <div className="divide-y divide-stone-100 dark:divide-stone-800 max-h-56 overflow-y-auto">
-                {activeRevisions.map((rev) => (
-                  <div key={rev.version} className="py-2 space-y-0.5">
-                    <div className="flex items-center justify-between text-[10px] font-mono text-stone-500">
-                      <span className="font-semibold text-stone-800 dark:text-stone-200">
-                        v{rev.version} · {rev.stage}
-                      </span>
-                      <span>{new Date(rev.updatedAt).toLocaleString('vi-VN')}</span>
-                    </div>
-                    <p className="text-stone-700 dark:text-stone-300">{rev.note}</p>
-                    <p className="text-[10px] text-stone-500">{rev.actor}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        </section>
       </div>
     </div>
   );

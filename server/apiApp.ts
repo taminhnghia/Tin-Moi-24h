@@ -105,15 +105,22 @@ import {
   deleteOriginalContent,
   detectEditorialQcIssues,
   draftNativeEditionFromSources,
+  draftNativeEditionWithAi,
   getEditorialCalendar,
   getEditorialPersistenceStatus,
   getOriginalContentByIdOrSlug,
   hydrateOriginalContentFromDurableStore,
   listOriginalContent,
   normalizeCountryCode,
+  persistOriginalContentDurable,
   recordOriginalContentView,
   updateOriginalContent,
 } from './vistaContentStudio.js';
+import {
+  computeStorySimilarity,
+  fetchVerifiedRegionalFeeds,
+  VERIFIED_REGIONAL_FEEDS,
+} from './vistaRegionalFeeds.js';
 import { INVENTORY_CATALOG, type LifecycleStage, type InventorySlotId } from '../src/lib/commercial.js';
 import {
   checkInventoryAvailability,
@@ -6361,7 +6368,8 @@ Trả về JSON thuần theo mẫu:
   router.post(
     '/content-studio/draft-from-sources',
     requireRole(['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin']),
-    (req, res) => {
+    async (req, res) => {
+      await hydrateOriginalContentFromDurableStore();
       const user = getAuthenticatedUser(req);
       const result = draftNativeEditionFromSources(req.body || {}, {
         uid: user?.uid || 'staff',
@@ -6393,11 +6401,153 @@ Trả về JSON thuần theo mẫu:
         ip: getClientIpFromHeaders(req.headers),
         detail: `Drafted ${result.item?.countryCode || 'VN'} edition from ${result.item?.sourceSnapshots?.length || 0} source(s)`,
       });
-      return res.status(201).json({ ok: true, item: result.item, qcReport: result.qcReport });
+      const persistence = await persistOriginalContentDurable();
+      return res.status(201).json({ ok: true, item: result.item, qcReport: result.qcReport, persistence });
     },
   );
 
-  router.get('/content-studio/:idOrSlug', optionalAuth, (req, res) => {
+  // Verified regional RSS source registry (public read-only transparency endpoint)
+  router.get('/vista/regional-sources', (req, res) => {
+    const cc = req.query.countryCode ? normalizeCountryCode(req.query.countryCode) : null;
+    const list = cc
+      ? VERIFIED_REGIONAL_FEEDS.filter((s) => s.countryCode === cc)
+      : VERIFIED_REGIONAL_FEEDS;
+    return res.json({
+      sources: list.map(({ rssUrl: _rssUrl, ...pub }) => pub),
+    });
+  });
+
+  // Live multi-country verified RSS & event-duplicate clusters (strict country isolation)
+  router.get(
+    '/content-studio/regional-feeds',
+    requireRole(['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin']),
+    async (req, res) => {
+      const user = getAuthenticatedUser(req);
+      const countryCode = normalizeCountryCode(req.query.countryCode);
+      if (!canActorAccessCountry(user, countryCode)) {
+        return res.status(403).json({ error: `Bạn không có quyền truy cập nguồn tin thị trường ${countryCode}.` });
+      }
+      const rawScope = String(req.query.scope || 'all').toLowerCase();
+      const scope: 'all' | 'national' | 'local' =
+        rawScope === 'national' || rawScope === 'local' ? rawScope : 'all';
+      const locality = typeof req.query.locality === 'string' ? req.query.locality : undefined;
+      const force = req.query.force === '1' || req.query.force === 'true';
+      const feed = await fetchVerifiedRegionalFeeds(countryCode, { scope, locality, force });
+      return res.json(feed);
+    },
+  );
+
+  // Cross-check candidate headline/URLs for duplicate stories in Content Studio and live clusters
+  router.post(
+    '/content-studio/check-duplicates',
+    requireRole(['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin']),
+    async (req, res) => {
+      const user = getAuthenticatedUser(req);
+      const body = req.body || {};
+      const countryCode = normalizeCountryCode(body.countryCode);
+      if (!canActorAccessCountry(user, countryCode)) {
+        return res.status(403).json({ error: `Bạn không có quyền kiểm trùng thị trường ${countryCode}.` });
+      }
+      await hydrateOriginalContentFromDurableStore().catch(() => false);
+      const title = String(body.title || body.titleVi || '').trim();
+      const excludeId = String(body.id || '').trim();
+      const urls = new Set<string>(
+        (Array.isArray(body.urls) ? body.urls : [])
+          .map((u: unknown) => String(u || '').trim().toLowerCase())
+          .filter(Boolean),
+      );
+      const studioMatches = listOriginalContent({ countryCode })
+        .filter((it) => !it.retracted && it.stage !== 'archived' && it.id !== excludeId)
+        .map((it) => {
+          const sim = title ? computeStorySimilarity(title, it.titleVi) : 0;
+          const sharedUrl = [
+            ...(it.sourceSnapshots || []).map((s) => s.url.toLowerCase()),
+            ...(it.citations || []).map((c) => c.url.toLowerCase()),
+          ].find((u) => urls.has(u));
+          return { id: it.id, title: it.titleVi, stage: it.stage, similarity: Number(sim.toFixed(3)), sharedUrl: sharedUrl || null };
+        })
+        .filter((m) => m.similarity >= 0.38 || Boolean(m.sharedUrl))
+        .sort((a, b) => b.similarity - a.similarity)
+        .slice(0, 8);
+
+      let clusterMatches: { clusterId: string; headline: string; outlets: string[]; locality: string; similarity: number }[] = [];
+      if (title.length >= 6) {
+        const live = await fetchVerifiedRegionalFeeds(countryCode, { limitPerSource: 10 }).catch(() => null);
+        if (live) {
+          clusterMatches = live.clusters
+            .map((c) => ({
+              clusterId: c.clusterId,
+              headline: c.headline,
+              outlets: c.outlets,
+              locality: c.locality,
+              similarity: Number(computeStorySimilarity(title, c.headline).toFixed(3)),
+            }))
+            .filter((c) => c.similarity >= 0.38)
+            .sort((a, b) => b.similarity - a.similarity)
+            .slice(0, 6);
+        }
+      }
+      return res.json({
+        ok: true,
+        countryCode,
+        hasDuplicate: studioMatches.some((m) => m.similarity >= 0.65 || Boolean(m.sharedUrl)),
+        studioMatches,
+        clusterMatches,
+      });
+    },
+  );
+
+  // Real Gemini-backed native-language editorial drafting (always creates draft, never auto-publishes)
+  router.post(
+    '/content-studio/ai-draft',
+    requireRole(['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin']),
+    async (req, res) => {
+      const user = getAuthenticatedUser(req);
+      await hydrateOriginalContentFromDurableStore().catch(() => false);
+      const result = await draftNativeEditionWithAi(req.body || {}, {
+        uid: user?.uid || 'staff',
+        name: user?.name || user?.email || 'Biên tập viên',
+        role: user?.role || 'contributor',
+        countryScope: user?.countryScope,
+      });
+      if (!result.ok) {
+        appendServerAuditLog({
+          event: 'content_studio.ai_draft',
+          outcome: 'denied',
+          actorUid: user?.uid || null,
+          actorRole: user?.role || 'contributor',
+          route: '/api/content-studio/ai-draft',
+          method: 'POST',
+          ip: getClientIpFromHeaders(req.headers),
+          detail: String(result.error || 'AI draft failed').slice(0, 160),
+        });
+        return res
+          .status(result.status || 400)
+          .json({ error: result.error, errorCode: result.errorCode });
+      }
+      appendServerAuditLog({
+        event: 'content_studio.ai_draft',
+        outcome: 'allowed',
+        actorUid: user?.uid || null,
+        actorRole: user?.role || 'contributor',
+        route: '/api/content-studio/ai-draft',
+        method: 'POST',
+        ip: getClientIpFromHeaders(req.headers),
+        detail: `AI draft (${result.engine}) ${result.item?.countryCode} from ${result.item?.sourceSnapshots?.length || 0} src`,
+      });
+      return res.status(201).json({
+        ok: true,
+        engine: result.engine,
+        provider: result.provider,
+        item: result.item,
+        qcReport: result.qcReport,
+        persistence: result.persistence,
+      });
+    },
+  );
+
+  router.get('/content-studio/:idOrSlug', optionalAuth, async (req, res) => {
+    await hydrateOriginalContentFromDurableStore().catch(() => false);
     const item = getOriginalContentByIdOrSlug(String(req.params.idOrSlug || ''));
     if (!item) return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
     const user = getAuthenticatedUser(req);
@@ -6416,8 +6566,9 @@ Trả về JSON thuần theo mẫu:
   router.post(
     '/content-studio',
     requireRole(['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin']),
-    (req, res) => {
+    async (req, res) => {
       const user = getAuthenticatedUser(req);
+      await hydrateOriginalContentFromDurableStore().catch(() => false);
       const targetCountry = normalizeCountryCode(req.body?.countryCode);
       if (!canActorAccessCountry(user, targetCountry)) {
         return res.status(403).json({ error: `Bạn không có quyền tạo bản tin thị trường ${targetCountry}.` });
@@ -6427,6 +6578,7 @@ Trả về JSON thuần theo mẫu:
         name: user?.name || user?.email || 'Biên tập viên',
       });
       if (!result.ok) return res.status(400).json({ error: result.error });
+      const persistence = await persistOriginalContentDurable();
       appendServerAuditLog({
         event: 'content_studio.create',
         outcome: 'allowed',
@@ -6435,17 +6587,18 @@ Trả về JSON thuần theo mẫu:
         route: '/api/content-studio',
         method: 'POST',
         ip: getClientIpFromHeaders(req.headers),
-        detail: `Created ${result.item?.countryCode || 'VN'} ${result.item?.contentType}: ${result.item?.titleVi.slice(0, 80)}`,
+        detail: `Created ${result.item?.countryCode || 'VN'} ${result.item?.contentType} (persisted=${persistence.persisted}:${persistence.mode})`,
       });
-      return res.status(201).json({ ok: true, item: result.item, qcReport: result.item?.qcReport });
+      return res.status(201).json({ ok: true, item: result.item, qcReport: result.item?.qcReport, persistence });
     },
   );
 
   router.put(
     '/content-studio/:id',
     requireRole(['contributor', 'journalist', 'editor', 'editor_in_chief', 'administrator', 'super_admin']),
-    (req, res) => {
+    async (req, res) => {
       const user = getAuthenticatedUser(req);
+      await hydrateOriginalContentFromDurableStore().catch(() => false);
       const result = updateOriginalContent(String(req.params.id || ''), req.body || {}, {
         uid: user?.uid || 'staff',
         name: user?.name || user?.email || 'Biên tập viên',
@@ -6468,6 +6621,7 @@ Trả về JSON thuần theo mẫu:
           .status(isScopeDenied ? 403 : 400)
           .json({ error: result.error, ...(result.qcReport ? { qcReport: result.qcReport } : {}) });
       }
+      const persistence = await persistOriginalContentDurable();
       appendServerAuditLog({
         event:
           req.body?.stage === 'published'
@@ -6483,23 +6637,25 @@ Trả về JSON thuần theo mẫu:
         route: `/api/content-studio/${String(req.params.id || '').slice(0, 40)}`,
         method: 'PUT',
         ip: getClientIpFromHeaders(req.headers),
-        detail: `Stage=${result.item?.stage} country=${result.item?.countryCode || 'VN'} rev=${result.item?.revisions[0]?.version || 1}`,
+        detail: `Stage=${result.item?.stage} country=${result.item?.countryCode || 'VN'} rev=${result.item?.revisions[0]?.version || 1} persisted=${persistence.persisted}`,
       });
-      return res.json({ ok: true, item: result.item, qcReport: result.qcReport });
+      return res.json({ ok: true, item: result.item, qcReport: result.qcReport, persistence });
     },
   );
 
   router.delete(
     '/content-studio/:id',
     requireRole(['editor', 'editor_in_chief', 'administrator', 'super_admin']),
-    (req, res) => {
+    async (req, res) => {
       const user = getAuthenticatedUser(req);
+      await hydrateOriginalContentFromDurableStore().catch(() => false);
       const existing = getOriginalContentByIdOrSlug(String(req.params.id || ''));
       if (existing && !canActorAccessCountry(user, existing.countryCode || 'VN')) {
         return res.status(403).json({ error: 'Bạn không có quyền xóa bản tin thị trường khác.' });
       }
       const ok = deleteOriginalContent(String(req.params.id || ''));
-      return res.status(ok ? 200 : 404).json({ ok });
+      const persistence = ok ? await persistOriginalContentDurable() : undefined;
+      return res.status(ok ? 200 : 404).json({ ok, ...(persistence ? { persistence } : {}) });
     },
   );
 
