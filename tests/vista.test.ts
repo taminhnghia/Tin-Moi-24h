@@ -154,6 +154,16 @@ import {
   withAuthTimeout,
   type FirebaseRuntime,
 } from '../src/lib/firebaseLoader.js';
+import {
+  SMART_MAP_FILTER_META,
+  buildSmartNewsGeoData,
+  clusterGeolocatedArticles,
+  coordsInsideBounds,
+  getVietnamSovereigntyGeoJson,
+  haversineDistanceKm,
+  resolveArticleEventLocation,
+} from '../src/lib/smartNewsGeo.js';
+import { OPENFREEMAP_STYLES, createMapProviderService } from '../src/lib/mapProviderService.js';
 import type { NewsArticle } from '../src/types.js';
 
 test('VISTA24 identity & version metadata', () => {
@@ -1360,3 +1370,165 @@ test('P0 Auth Hotfix: withAuthTimeout, runtime cache reset on rejection/timeout,
     else (globalThis as { sessionStorage?: unknown }).sessionStorage = prevStorage;
   }
 });
+
+test('Smart News Map V3.3: event-vs-newsroom geo, sovereignty, 12 filters, spatial queries, exact clustering & MapProviderService fallback', () => {
+  const nowMs = Date.UTC(2026, 11, 30, 12, 0, 0);
+  const mk = (id: string, overrides: Partial<NewsArticle>): NewsArticle => ({
+    id,
+    titleVi: 'Tin tổng hợp chung',
+    titleEn: 'General briefing',
+    summaryVi: 'Nội dung tóm tắt không nêu địa danh.',
+    summaryEn: 'Summary without place.',
+    contentVi: '',
+    contentEn: '',
+    category: 'thoi-su',
+    sourceName: 'Tuổi Trẻ',
+    sourceUrl: `https://example.vn/${id}`,
+    imageUrl: '',
+    tags: [],
+    status: 'published',
+    isBreaking: false,
+    isFeatured: false,
+    aiClassified: false,
+    authorId: 'u',
+    authorName: 'Reporter',
+    viewsCount: 0,
+    publishedAt: new Date(nowMs - 2 * 3600_000).toISOString(),
+    origin: 'rss',
+    ...overrides,
+  });
+
+  // 1. Event location vs newsroom HQ & Vietnamese false-positive guards
+  const tokyoStory = mk('m1', {
+    sourceName: 'Tuổi Trẻ', // HQ in HCMC, event is Tokyo!
+    titleVi: 'Khởi động tuần lễ công nghệ AI tại Tokyo',
+    category: 'cong-nghe',
+    isBreaking: true,
+  });
+  const tokyoLoc = resolveArticleEventLocation(tokyoStory);
+  assert.equal(tokyoLoc?.place.id, 'gl-japan');
+  assert.equal(tokyoLoc?.place.scope, 'world');
+
+  const unlocatedStory = mk('m2', {
+    sourceName: 'VnExpress',
+    titleVi: 'Bí quyết dưỡng da với mỹ phẩm tự nhiên mùa lạnh',
+    summaryVi: 'Người anh em trong gia đình cũng có thể sử dụng.',
+    category: 'suc-khoe',
+  });
+  assert.equal(resolveArticleEventLocation(unlocatedStory), null);
+
+  const hanoiDateline = mk('m3', {
+    titleVi: 'HÀ NỘI — Khai trương tuyến metro và phân luồng giao thông mới',
+    category: 'xe',
+  });
+  const hnLoc = resolveArticleEventLocation(hanoiDateline);
+  assert.equal(hnLoc?.place.id, 'vn-hanoi');
+  assert.equal(hnLoc?.confidence, 'dateline');
+
+  const hcmWeather = mk('m4', {
+    titleVi: 'TP.HCM cảnh báo mưa lớn và triều cường buổi chiều',
+    category: 'thoi-su',
+    publishedAt: new Date(nowMs - 48 * 3600_000).toISOString(),
+  });
+
+  const hoangSaStory = mk('m5', {
+    titleVi: 'Hoạt động bảo đảm hàng hải tại quần đảo Hoàng Sa',
+    category: 'thoi-su',
+  });
+  const hsLoc = resolveArticleEventLocation(hoangSaStory);
+  assert.equal(hsLoc?.place.id, 'vn-hoang-sa');
+  assert.equal(hsLoc?.place.scope, 'vn');
+
+  const missingDateStory = mk('m6', {
+    titleVi: 'Đà Nẵng chuẩn bị lễ hội du lịch biển quốc tế',
+    category: 'du-lich',
+    publishedAt: '',
+  });
+
+  const all = [tokyoStory, unlocatedStory, hanoiDateline, hcmWeather, hoangSaStory, missingDateStory];
+
+  // 2. All 12 filters registered
+  assert.equal(SMART_MAP_FILTER_META.length, 12);
+
+  // 3. Exact located + unlocated counts (never drops unlocated, never fabricates coords)
+  const full = buildSmartNewsGeoData(all, {
+    filterId: 'latest',
+    timeRange: 'all',
+    searchInBounds: false,
+    bounds: null,
+    radiusCenter: null,
+    radiusKm: 0,
+    query: '',
+    nowMs,
+  });
+  assert.equal(full.locatedCount, 5);
+  assert.equal(full.unlocatedCount, 1);
+  assert.equal(full.locatedCount + full.unlocatedCount, full.totalFilteredCount);
+  assert.equal(full.featureCollection.features.length, 5);
+
+  // 4. Category, time range, viewport bounds, and radius filters
+  const weather = buildSmartNewsGeoData(all, {
+    filterId: 'thoi-tiet',
+    timeRange: 'all',
+    searchInBounds: false,
+    bounds: null,
+    radiusCenter: null,
+    radiusKm: 0,
+    query: '',
+    nowMs,
+  });
+  assert.deepEqual(weather.located.map((x) => x.article.id), ['m4']);
+
+  const last6h = buildSmartNewsGeoData(all, {
+    filterId: 'latest',
+    timeRange: '6h',
+    searchInBounds: false,
+    bounds: null,
+    radiusCenter: null,
+    radiusKm: 0,
+    query: '',
+    nowMs,
+  });
+  // Excludes m4 (48h old) and m6 (missing timestamp)
+  assert.equal(last6h.located.some((x) => x.article.id === 'm4' || x.article.id === 'm6'), false);
+
+  const nearHanoi = buildSmartNewsGeoData(all, {
+    filterId: 'latest',
+    timeRange: 'all',
+    searchInBounds: false,
+    bounds: null,
+    radiusCenter: [105.8342, 21.0278],
+    radiusKm: 50,
+    query: '',
+    nowMs,
+  });
+  assert.deepEqual(nearHanoi.located.map((x) => x.article.id), ['m3']);
+  assert.ok(haversineDistanceKm([105.8342, 21.0278], [106.7009, 10.7769]) > 1000);
+  assert.equal(coordsInsideBounds([179.5, 10], { west: 170, east: -170, south: -10, north: 20 }), true);
+
+  // 5. Sovereignty GeoJSON includes Hoang Sa & Truong Sa
+  const sov = getVietnamSovereigntyGeoJson();
+  assert.equal(sov.features.length, 2);
+  assert.ok(sov.features.some((f) => String(f.properties?.labelVi).includes('Hoàng Sa')));
+  assert.ok(sov.features.some((f) => String(f.properties?.labelVi).includes('Trường Sa')));
+
+  // 6. Exact clustering sum equals located article count
+  const clusters = clusterGeolocatedArticles(full.located, 5);
+  const clusterSum = clusters.reduce((s, c) => s + c.items.length, 0);
+  assert.equal(clusterSum, full.locatedCount);
+
+  // 7. MapProviderService lifecycle: Liberty/Positron/Bright -> retry -> Leaflet/OSM -> list_only -> retryPrimary
+  const svc = createMapProviderService('liberty');
+  assert.equal(Object.keys(OPENFREEMAP_STYLES).length, 3);
+  assert.equal(svc.getSnapshot().provider, 'maplibre_openfreemap');
+  assert.equal(svc.switchStyle('positron').style, 'positron');
+  assert.equal(svc.switchStyle('bright').style, 'bright');
+  assert.equal(svc.reportProviderError('transient').status, 'degraded');
+  assert.equal(svc.reportProviderError('still failing').provider, 'leaflet_osm');
+  assert.equal(svc.reportProviderError('osm retry').status, 'degraded');
+  assert.equal(svc.reportProviderError('osm offline').provider, 'list_only');
+  assert.equal(svc.getSnapshot().status, 'failed');
+  assert.equal(svc.retryPrimary('liberty').provider, 'maplibre_openfreemap');
+  assert.equal(svc.getSnapshot().style, 'liberty');
+});
+

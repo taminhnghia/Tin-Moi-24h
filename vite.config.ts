@@ -56,7 +56,7 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           // Precache only the tiny critical shell so first visit never downloads 2MB+ of unused chunks/images
           globPatterns: ['index.html', 'assets/index-*.{js,css}', 'assets/react-vendor-*.js', 'assets/icons-vendor-*.js', 'assets/rolldown-runtime-*.js'],
-          globIgnores: ['**/src/assets/**', '**/firebase-vendor-*.js', '**/AdminCMS-*.js', '**/*.jpg', '**/logo-512.png', '**/pwa-512*.png'],
+          globIgnores: ['**/src/assets/**', '**/firebase-vendor-*.js', '**/maplibre-vendor-*.js', '**/leaflet-vendor-*.js', '**/maplibre-gl-worker-*.mjs', '**/AdminCMS-*.js', '**/*.jpg', '**/logo-512.png', '**/pwa-512*.png'],
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
           runtimeCaching: [
             {
@@ -197,6 +197,12 @@ export default defineConfig(() => {
             }
             if (id.includes('node_modules/lucide-react')) {
               return 'icons-vendor';
+            }
+            if (id.includes('node_modules/maplibre-gl')) {
+              return 'maplibre-vendor';
+            }
+            if (id.includes('node_modules/leaflet')) {
+              return 'leaflet-vendor';
             }
             if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/')) {
               return 'react-vendor';

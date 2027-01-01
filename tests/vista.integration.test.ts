@@ -111,7 +111,7 @@ describe('VISTA24 V4 Server Security & RBAC Integration', () => {
     assert.equal(hj.brand, 'VISTA24');
     assert.equal(hj.version, '6.0.0-rc.5');
     assert.equal(hj.services.auth.serverAuthStrictMode, true);
-    assert.equal(h.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
+    assert.equal(h.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=(self)');
     assert.equal(h.headers.get('x-permitted-cross-domain-policies'), 'none');
 
     const st = await fetch(`${baseUrl}/api/vista/status`);
