@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
 import test from 'node:test';
+import apiHandler from '../api/index.js';
 import {
   VISTA_BRAND,
   VISTA_ENTITLEMENTS,
@@ -2402,6 +2406,123 @@ test('P0 TH & ID Hotfix: safe RSS media extraction, verified category feeds, and
     assert.ok(idLabel && idLabel.length > 0, `Missing ID label for ${catId}`);
     assert.equal(vnDiacritics.test(thLabel), false, `Vietnamese char leaked into TH label: ${thLabel}`);
     assert.equal(vnDiacritics.test(idLabel), false, `Vietnamese char leaked into ID label: ${idLabel}`);
+  }
+});
+
+test('P0 Production API Recovery: ESM .js extensions, Vercel rewrites, and serverless JSON guarantees', async () => {
+  // 1. Every relative import/export in api/ and server/ MUST include explicit .js extension for Vercel Node ESM
+  const re = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["'](\.\.?\/[^"']+)["']/g;
+  const missingExt: string[] = [];
+  for (const dir of ['api', 'server']) {
+    const absDir = path.resolve(dir);
+    for (const file of fs.readdirSync(absDir)) {
+      if (!file.endsWith('.ts')) continue;
+      const src = fs.readFileSync(path.join(absDir, file), 'utf8');
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(src)) !== null) {
+        const spec = m[1];
+        if (!/\.(js|mjs|cjs|json)$/.test(spec)) {
+          missingExt.push(`${dir}/${file} -> ${spec}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(missingExt, [], `Relative imports missing .js extension: ${missingExt.join(', ')}`);
+
+  // 2. vercel.json routes /api and /api/:path* to serverless function, never SPA index.html
+  const vercelCfg = JSON.parse(fs.readFileSync(path.resolve('vercel.json'), 'utf8')) as {
+    rewrites: { source: string; destination: string }[];
+  };
+  const exactApi = vercelCfg.rewrites.find((r) => r.source === '/api');
+  const wildcardApi = vercelCfg.rewrites.find((r) => r.source === '/api/:path*');
+  const spaFallback = vercelCfg.rewrites.find((r) => r.destination === '/index.html');
+  assert.ok(exactApi?.destination.startsWith('/api?__route='), 'Missing /api rewrite');
+  assert.ok(wildcardApi?.destination.startsWith('/api?__route='), 'Missing /api/:path* rewrite');
+  assert.ok(spaFallback?.source.includes('api(?:/|$)'), 'SPA fallback must exclude exact /api and /api/*');
+
+  // 3. Spin up real HTTP server backed by api/index.ts serverless handler
+  const server = http.createServer((req, res) => {
+    apiHandler(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const base = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // /api?__route=/health returns 200 JSON
+    const healthRes = await fetch(`${base}/api?__route=/health`);
+    assert.equal(healthRes.status, 200);
+    assert.match(healthRes.headers.get('content-type') || '', /application\/json/);
+    const healthJson = (await healthRes.json()) as { ok?: boolean };
+    assert.equal(healthJson.ok, true);
+
+    // /api?__route=/does-not-exist returns 404 JSON (never HTML)
+    const nfRes = await fetch(`${base}/api?__route=/does-not-exist`);
+    assert.equal(nfRes.status, 404);
+    assert.match(nfRes.headers.get('content-type') || '', /application\/json/);
+    const nfJson = (await nfRes.json()) as { ok?: boolean; code?: string };
+    assert.equal(nfJson.ok, false);
+    assert.equal(nfJson.code, 'API_NOT_FOUND');
+
+    // Malformed JSON body returns 400 JSON (never Express HTML error page)
+    const badJsonRes = await fetch(`${base}/api?__route=/ai/translate-text`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"broken":',
+    });
+    assert.equal(badJsonRes.status, 400);
+    assert.match(badJsonRes.headers.get('content-type') || '', /application\/json/);
+    const badJson = (await badJsonRes.json()) as { ok?: boolean; code?: string };
+    assert.equal(badJson.ok, false);
+    assert.equal(badJson.code, 'INVALID_JSON_BODY');
+
+    // Unsupported language rejected cleanly with 400 JSON on all translation endpoints
+    for (const ep of ['/ai/translate-text', '/ai/translate-headlines', '/ai/translate-article', '/ai/vocab']) {
+      const payload =
+        ep === '/ai/translate-text'
+          ? { text: 'Hello', from: 'en', to: 'zz' }
+          : ep === '/ai/translate-headlines'
+            ? { articles: [{ id: '1', title: 'Test' }], from: 'en', to: 'zz' }
+            : ep === '/ai/translate-article'
+              ? { title: 'Test', content: 'Body', from: 'en', to: 'zz' }
+              : { word: 'economy', from: 'en', to: 'zz' };
+      const r = await fetch(`${base}/api?__route=${ep}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(r.status, 400, `${ep} should reject unsupported lang`);
+      assert.match(r.headers.get('content-type') || '', /application\/json/);
+      const j = (await r.json()) as { ok?: boolean; code?: string };
+      assert.equal(j.ok, false);
+      assert.equal(j.code, 'UNSUPPORTED_LANGUAGE');
+    }
+
+    // Identity translation across all 4 supported locales (vi, en, th, id)
+    for (const locale of ['vi', 'en', 'th', 'id']) {
+      const r = await fetch(`${base}/api?__route=/ai/translate-text`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'VISTA24', from: locale, to: locale }),
+      });
+      assert.equal(r.status, 200);
+      assert.match(r.headers.get('content-type') || '', /application\/json/);
+      const j = (await r.json()) as { ok?: boolean; translation?: string; engine?: string };
+      assert.equal(j.ok, true);
+      assert.equal(j.translation, 'VISTA24');
+      assert.equal(j.engine, 'identity');
+    }
+
+    // Vocab endpoint rejects empty word with 400 JSON (never fabricates fake meaning)
+    const vocabBad = await fetch(`${base}/api?__route=/ai/vocab`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ word: ' ' }),
+    });
+    assert.equal(vocabBad.status, 400);
+    assert.match(vocabBad.headers.get('content-type') || '', /application\/json/);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 

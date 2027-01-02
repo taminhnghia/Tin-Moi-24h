@@ -12,7 +12,7 @@
  *  - Honest health & storage status snapshot
  */
 
-import { isRedisRestConfigured, redisRestExecute } from './vistaPersistence';
+import { isRedisRestConfigured, redisRestExecute } from './vistaPersistence.js';
 
 export interface CacheEntry<T = unknown> {
   value: T;

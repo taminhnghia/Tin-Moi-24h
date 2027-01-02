@@ -89,11 +89,15 @@
       "destination": "/api?__route=/rss.xml"
     },
     {
+      "source": "/api",
+      "destination": "/api?__route=/health"
+    },
+    {
       "source": "/api/:path*",
       "destination": "/api?__route=/:path*"
     },
     {
-      "source": "/((?!api/|__/|robots\\.txt|ads\\.txt|sitemap(?:-categories|-articles|-original|-news)?\\.xml|rss\\.xml).*)",
+      "source": "/((?!api(?:/|$)|__/|robots\\.txt|ads\\.txt|sitemap(?:-categories|-articles|-original|-news)?\\.xml|rss\\.xml).*)",
       "destination": "/index.html"
     }
   ]

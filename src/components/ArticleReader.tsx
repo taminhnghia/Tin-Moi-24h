@@ -1072,20 +1072,44 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ word: clean, contextSentence: contextSentence.slice(0, 240) }),
       });
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        setSelectedVocab((prev) =>
+          prev
+            ? {
+                ...prev,
+                loading: false,
+                meaningVi: 'Máy chủ API từ điển chưa phản hồi JSON hợp lệ.',
+              }
+            : null,
+        );
+        return;
+      }
       const data = await res.json();
-      if (res.ok && data.meaningVi) {
+      const resolvedMeaning = String(data?.meaningVi || data?.meaning || '').trim();
+      if (res.ok && resolvedMeaning) {
         setSelectedVocab({
           word: String(data.word || clean),
           partOfSpeech: String(data.partOfSpeech || 'term'),
           ipa: String(data.ipa || ''),
-          meaningVi: String(data.meaningVi),
+          meaningVi: resolvedMeaning,
           newsNoteVi: String(data.newsNoteVi || ''),
-          exampleEn: String(data.exampleEn || contextSentence.slice(0, 180)),
+          exampleEn: String(data.exampleEn || data.example || contextSentence.slice(0, 180)),
           loading: false,
           saved: false,
         });
         return;
       }
+      setSelectedVocab((prev) =>
+        prev
+          ? {
+              ...prev,
+              loading: false,
+              meaningVi: String(data?.error || 'Không thể tra cứu nghĩa lúc này. Vui lòng thử lại sau.'),
+            }
+          : null,
+      );
+      return;
     } catch {
       // Fall through cleanly
     }
@@ -1095,7 +1119,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         ? {
             ...prev,
             loading: false,
-            meaningVi: `Từ tiếng Anh "${clean}" — nhấn Lưu Flashcard để ôn tập cùng ngữ cảnh câu báo.`,
+            meaningVi: 'Không thể kết nối API tra cứu từ vựng lúc này.',
           }
         : null
     );

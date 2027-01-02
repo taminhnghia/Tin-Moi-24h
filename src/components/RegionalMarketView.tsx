@@ -233,18 +233,22 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
     setTranslatingKey(`${id}:${to}`);
     try {
       const sourceLang = market === 'TH' ? 'th' : 'id';
+      const readJsonIfValid = async (r: Response) => {
+        const ct = r.headers.get('content-type') || '';
+        return r.ok && ct.includes('application/json') ? r.json() : null;
+      };
       const [tRes, lRes] = await Promise.all([
         fetch('/api/ai/translate-text', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: title, from: sourceLang, to }),
-        }).then((r) => (r.ok ? r.json() : null)),
+        }).then(readJsonIfValid),
         lead
           ? fetch('/api/ai/translate-text', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ text: lead.slice(0, 400), from: sourceLang, to }),
-            }).then((r) => (r.ok ? r.json() : null))
+            }).then(readJsonIfValid)
           : Promise.resolve(null),
       ]);
       if (tRes?.translation) {
@@ -272,11 +276,13 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
 
     Promise.allSettled([
       fetch(`/api/content-studio?publishedOnly=true&countryCode=${market}`).then((r) => {
-        if (!r.ok) throw new Error('editions_http_error');
+        const ct = r.headers.get('content-type') || '';
+        if (!r.ok || !ct.includes('application/json')) throw new Error('editions_http_error');
         return r.json();
       }),
       fetch(`/api/vista/regional-feed?countryCode=${market}&limit=24`).then((r) => {
-        if (!r.ok) throw new Error('feed_http_error');
+        const ct = r.headers.get('content-type') || '';
+        if (!r.ok || !ct.includes('application/json')) throw new Error('feed_http_error');
         return r.json();
       }),
     ])

@@ -2718,6 +2718,7 @@ function resolveVietnamFuelPrices(): {
 export function createApiApp(options?: { isServerless?: boolean }): express.Express {
   const isServerless = Boolean(options?.isServerless);
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(createCorsMiddleware());
   app.use(createResponseCompressionMiddleware());
@@ -4372,86 +4373,134 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     return res.send(result.buffer);
   });
 
-  // 6a. Ultra-Fast Batch Headline & Summary VI -> EN Translation (translates front page in ~250-450ms)
+  // Shared language allowlist & normalization helpers for VI / EN / TH / ID translation endpoints
+  const TRANSLATE_ALLOWED_FROM = new Set(['auto', 'vi', 'en', 'th', 'id']);
+  const TRANSLATE_ALLOWED_TO = new Set(['vi', 'en', 'th', 'id']);
+  const TRANSLATE_LANG_NAMES: Record<string, string> = {
+    vi: 'Vietnamese',
+    en: 'English',
+    th: 'Thai',
+    id: 'Indonesian',
+  };
+  const normalizeTranslateLang = (
+    raw: unknown,
+    allowed: Set<string>,
+    fallback: string,
+  ): { value: string; valid: boolean } => {
+    const v = String(raw ?? '').trim().toLowerCase();
+    if (!v) return { value: fallback, valid: true };
+    if (allowed.has(v)) return { value: v, valid: true };
+    return { value: fallback, valid: false };
+  };
+
+  // 6a. Multi-Language Batch Headline & Summary Translation (VI / EN / TH / ID)
   router.post('/ai/translate-headlines', async (req, res) => {
     const rawItems = Array.isArray(req.body?.articles) ? req.body.articles.slice(0, 24) : [];
     if (rawItems.length === 0) {
-      return res.status(400).json({ error: 'Danh sách tiêu đề cần dịch đang trống.' });
+      return res.status(400).json({
+        ok: false,
+        code: 'EMPTY_ARTICLES',
+        error: 'Danh sách tiêu đề cần dịch đang trống.',
+      });
     }
 
-    const items: { id: string; titleVi: string; summaryVi: string }[] = rawItems.map(
+    const fromCheck = normalizeTranslateLang(
+      req.body?.from ?? req.body?.sourceLang,
+      TRANSLATE_ALLOWED_FROM,
+      'vi',
+    );
+    const toCheck = normalizeTranslateLang(
+      req.body?.to ?? req.body?.targetLang,
+      TRANSLATE_ALLOWED_TO,
+      'en',
+    );
+    if (!fromCheck.valid || !toCheck.valid) {
+      return res.status(400).json({
+        ok: false,
+        code: 'UNSUPPORTED_LANGUAGE',
+        error: 'Ngôn ngữ hỗ trợ hiện tại: vi, en, th, id.',
+      });
+    }
+    const from = fromCheck.value;
+    const to = toCheck.value;
+    const targetName = TRANSLATE_LANG_NAMES[to] || 'English';
+    const sourceName = from === 'auto' ? 'the source language' : TRANSLATE_LANG_NAMES[from] || 'Vietnamese';
+
+    const items: { id: string; titleSrc: string; summarySrc: string }[] = rawItems.map(
       (a: Record<string, unknown>) => ({
         id: String(a.id || '').slice(0, 120),
-        titleVi: String(a.titleVi || '').trim().slice(0, 240),
-        summaryVi: String(a.summaryVi || '').trim().slice(0, 360),
-      })
+        titleSrc: String(a.title ?? a.titleVi ?? '').trim().slice(0, 240),
+        summarySrc: String(a.summary ?? a.summaryVi ?? '').trim().slice(0, 360),
+      }),
     );
 
-    const resolved = new Map<string, { titleEn: string; summaryEn: string }>();
+    if (from !== 'auto' && from === to) {
+      const translations = items
+        .filter((it) => it.titleSrc)
+        .map((it) => ({
+          id: it.id,
+          title: it.titleSrc,
+          summary: it.summarySrc || it.titleSrc,
+          ...(to === 'en' ? { titleEn: it.titleSrc, summaryEn: it.summarySrc || it.titleSrc } : {}),
+        }));
+      return res.json({ ok: true, from, to, translations, engine: 'identity' });
+    }
+
+    const resolved = new Map<string, { title: string; summary: string }>();
     const missing: typeof items = [];
 
     for (const item of items) {
-      const cacheKey = `${item.id}:${item.titleVi.slice(0, 48)}`;
+      const cacheKey = `${from}:${to}:${item.id}:${item.titleSrc.slice(0, 48)}`;
       const hit = headlineTranslationCache.get(cacheKey);
       if (hit) {
-        resolved.set(item.id, hit);
-      } else if (item.titleVi) {
+        resolved.set(item.id, { title: hit.titleEn, summary: hit.summaryEn });
+      } else if (item.titleSrc) {
         missing.push(item);
       }
     }
 
+    const saveHeadlineCache = (item: { id: string; titleSrc: string }, title: string, summary: string) => {
+      if (headlineTranslationCache.size >= 500) {
+        const firstKey = headlineTranslationCache.keys().next().value;
+        if (firstKey) headlineTranslationCache.delete(firstKey);
+      }
+      headlineTranslationCache.set(`${from}:${to}:${item.id}:${item.titleSrc.slice(0, 48)}`, {
+        titleEn: title,
+        summaryEn: summary,
+      });
+    };
+
     let engine = 'cache';
     if (missing.length > 0) {
-      // Tier 1 (Turbo): Parallel chunked Google Translate (~250-450ms for 20 articles!)
+      // Tier 1 (Turbo): Parallel chunked Google Translate
       const flatInputs: string[] = [];
       for (const m of missing) {
-        flatInputs.push(m.titleVi);
-        flatInputs.push(m.summaryVi || m.titleVi);
+        flatInputs.push(m.titleSrc);
+        flatInputs.push(m.summarySrc || m.titleSrc);
       }
-      const batchTranslated = await tryBatchGoogleTranslate(flatInputs, 'vi', 'en');
+      const batchTranslated = await tryBatchGoogleTranslate(flatInputs, from, to);
       const gtOk = batchTranslated.some(Boolean);
 
       if (gtOk) {
         engine = 'turbo-translate';
         missing.forEach((m, idx) => {
-          const titleEn = batchTranslated[idx * 2] || m.titleVi;
-          const summaryEn = batchTranslated[idx * 2 + 1] || m.summaryVi || titleEn;
-          const entry = { titleEn, summaryEn };
-          resolved.set(m.id, entry);
-          if (headlineTranslationCache.size >= 500) {
-            const firstKey = headlineTranslationCache.keys().next().value;
-            if (firstKey) headlineTranslationCache.delete(firstKey);
-          }
-          headlineTranslationCache.set(`${m.id}:${m.titleVi.slice(0, 48)}`, entry);
+          const title = batchTranslated[idx * 2] || '';
+          const summary = batchTranslated[idx * 2 + 1] || title;
+          if (!title) return;
+          resolved.set(m.id, { title, summary });
+          saveHeadlineCache(m, title, summary);
         });
-      } else if (process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY) {
-        // Tier 2: Fast Groq 8B Instant / OpenRouter
-        const freeLlm = await callFreeLlmJson<{ translations?: { id: string; titleEn: string; summaryEn: string }[] }>(
-          'Translate Vietnamese news headlines and summaries to crisp journalistic English. Return JSON {"translations":[{"id","titleEn","summaryEn"}]}.',
-          JSON.stringify(missing),
-          { fast: true }
-        );
-        if (freeLlm?.data?.translations?.length) {
-          engine = freeLlm.engine;
-          for (const tr of freeLlm.data.translations) {
-            const src = missing.find((m) => m.id === tr.id);
-            if (!src) continue;
-            const entry = {
-              titleEn: String(tr.titleEn || src.titleVi),
-              summaryEn: String(tr.summaryEn || src.summaryVi),
-            };
-            resolved.set(src.id, entry);
-            headlineTranslationCache.set(`${src.id}:${src.titleVi.slice(0, 48)}`, entry);
-          }
-        }
-      } else if (process.env.GEMINI_API_KEY) {
+      }
+
+      const stillMissing = missing.filter((m) => !resolved.has(m.id));
+      if (stillMissing.length > 0 && process.env.GEMINI_API_KEY) {
         try {
           const interaction = await getAiClient().interactions.create({
             model: 'gemini-3.5-flash-lite',
             store: false,
             system_instruction:
-              'Translate each Vietnamese news item into concise journalistic English titleEn and summaryEn. Return JSON array matching ids.',
-            input: JSON.stringify(missing),
+              `Translate each news item from ${sourceName} into concise journalistic ${targetName} title and summary. Return JSON array matching ids.`,
+            input: JSON.stringify(stillMissing.map((m) => ({ id: m.id, title: m.titleSrc, summary: m.summarySrc }))),
             generation_config: { thinking_level: 'minimal' },
             response_format: {
               type: 'text',
@@ -4462,32 +4511,52 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
                   type: 'object',
                   properties: {
                     id: { type: 'string' },
-                    titleEn: { type: 'string' },
-                    summaryEn: { type: 'string' },
+                    title: { type: 'string' },
+                    summary: { type: 'string' },
                   },
-                  required: ['id', 'titleEn', 'summaryEn'],
+                  required: ['id', 'title', 'summary'],
                 },
               },
             },
           });
           const parsed = JSON.parse(interaction.output_text?.trim() || '[]') as {
             id: string;
-            titleEn: string;
-            summaryEn: string;
+            title?: string;
+            summary?: string;
           }[];
-          engine = 'gemini-free';
-          for (const tr of parsed) {
-            const src = missing.find((m) => m.id === tr.id);
-            if (!src) continue;
-            const entry = {
-              titleEn: String(tr.titleEn || src.titleVi),
-              summaryEn: String(tr.summaryEn || src.summaryVi),
-            };
-            resolved.set(src.id, entry);
-            headlineTranslationCache.set(`${src.id}:${src.titleVi.slice(0, 48)}`, entry);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            engine = 'gemini-free';
+            for (const tr of parsed) {
+              const src = stillMissing.find((m) => m.id === tr.id);
+              const title = String(tr.title || '').trim();
+              if (!src || !title) continue;
+              const summary = String(tr.summary || title).trim();
+              resolved.set(src.id, { title, summary });
+              saveHeadlineCache(src, title, summary);
+            }
           }
         } catch {
-          // Graceful fallback below
+          // Fall through to Groq/OpenRouter
+        }
+      }
+
+      const remainingAfterGemini = missing.filter((m) => !resolved.has(m.id));
+      if (remainingAfterGemini.length > 0 && (process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY)) {
+        const freeLlm = await callFreeLlmJson<{ translations?: { id: string; title?: string; summary?: string }[] }>(
+          `Translate news headlines and summaries from ${sourceName} to crisp journalistic ${targetName}. Return JSON {"translations":[{"id","title","summary"}]}.`,
+          JSON.stringify(remainingAfterGemini.map((m) => ({ id: m.id, title: m.titleSrc, summary: m.summarySrc }))),
+          { fast: true },
+        );
+        if (freeLlm?.data?.translations?.length) {
+          engine = freeLlm.engine;
+          for (const tr of freeLlm.data.translations) {
+            const src = remainingAfterGemini.find((m) => m.id === tr.id);
+            const title = String(tr.title || '').trim();
+            if (!src || !title) continue;
+            const summary = String(tr.summary || title).trim();
+            resolved.set(src.id, { title, summary });
+            saveHeadlineCache(src, title, summary);
+          }
         }
       }
     }
@@ -4495,70 +4564,166 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     const translations = items
       .map((item) => {
         const hit = resolved.get(item.id);
-        return hit ? { id: item.id, ...hit } : null;
+        if (!hit) return null;
+        return {
+          id: item.id,
+          title: hit.title,
+          summary: hit.summary,
+          ...(to === 'en' ? { titleEn: hit.title, summaryEn: hit.summary } : {}),
+        };
       })
       .filter(Boolean);
 
-    return res.json({ translations, engine });
-  });
-
-  // 6b. Turbo Full-Article Vietnamese -> English Paragraph Translation (Parallel Batch ~350ms -> Gemini/Groq failover)
-  router.post('/ai/translate-article', async (req, res) => {
-    const articleId = String(req.body?.id || '').slice(0, 120);
-    const titleVi = String(req.body?.titleVi || '').trim().slice(0, 300);
-    const summaryVi = String(req.body?.summaryVi || '').trim().slice(0, 1400);
-    const contentVi = String(req.body?.contentVi || '').trim().slice(0, 18000);
-    const preferAiPolish = req.body?.mode === 'ai';
-
-    if (!titleVi || !contentVi) {
-      return res.status(400).json({ error: 'Thiếu tiêu đề hoặc nội dung tiếng Việt để dịch toàn bài.' });
+    if (missing.length > 0 && translations.length === 0) {
+      return res.status(503).json({
+        ok: false,
+        code: 'TRANSLATION_UNAVAILABLE',
+        error: 'Dịch vụ dịch tiêu đề tạm thời không khả dụng. Vui lòng thử lại sau hoặc kiểm tra khóa AI trên máy chủ.',
+      });
     }
 
-    const paragraphsVi = contentVi
+    return res.json({ ok: true, from, to, translations, engine });
+  });
+
+  // 6b. Multi-Language Full-Article Paragraph Translation (VI / EN / TH / ID)
+  router.post('/ai/translate-article', async (req, res) => {
+    const articleId = String(req.body?.id || '').slice(0, 120);
+    const titleSrc = String(req.body?.title ?? req.body?.titleVi ?? '').trim().slice(0, 300);
+    const summarySrc = String(req.body?.summary ?? req.body?.summaryVi ?? '').trim().slice(0, 1400);
+    const contentSrc = String(req.body?.content ?? req.body?.contentVi ?? '').trim().slice(0, 18000);
+    const preferAiPolish = req.body?.mode === 'ai';
+
+    const fromCheck = normalizeTranslateLang(
+      req.body?.from ?? req.body?.sourceLang,
+      TRANSLATE_ALLOWED_FROM,
+      'vi',
+    );
+    const toCheck = normalizeTranslateLang(
+      req.body?.to ?? req.body?.targetLang,
+      TRANSLATE_ALLOWED_TO,
+      'en',
+    );
+    if (!fromCheck.valid || !toCheck.valid) {
+      return res.status(400).json({
+        ok: false,
+        code: 'UNSUPPORTED_LANGUAGE',
+        error: 'Ngôn ngữ hỗ trợ hiện tại: vi, en, th, id.',
+      });
+    }
+    const from = fromCheck.value;
+    const to = toCheck.value;
+    const sourceName = from === 'auto' ? 'the source language' : TRANSLATE_LANG_NAMES[from] || 'Vietnamese';
+    const targetName = TRANSLATE_LANG_NAMES[to] || 'English';
+
+    if (!titleSrc || !contentSrc) {
+      return res.status(400).json({
+        ok: false,
+        code: 'MISSING_CONTENT',
+        error: 'Thiếu tiêu đề hoặc nội dung bài viết để dịch.',
+      });
+    }
+
+    const paragraphsSrc = contentSrc
       .split(/\n+/)
       .map((p) => p.trim())
       .filter(Boolean)
       .slice(0, 28);
 
-    const cacheKey = `${articleId}:${paragraphsVi.length}:${contentVi.length}:${titleVi.slice(0, 40)}:${preferAiPolish ? 'ai' : 'turbo'}`;
-    const cached = fullTranslationCache.get(cacheKey);
-    if (cached) {
-      return res.json({ ...cached, cached: true });
+    const formatArticlePayload = (val: {
+      title: string;
+      summary: string;
+      paragraphs: string[];
+      content: string;
+    }, engine: string, cached: boolean) => ({
+      ok: true,
+      from,
+      to,
+      title: val.title,
+      summary: val.summary,
+      paragraphs: val.paragraphs,
+      content: val.content,
+      ...(to === 'en'
+        ? {
+            titleEn: val.title,
+            summaryEn: val.summary,
+            paragraphsEn: val.paragraphs,
+            contentEn: val.content,
+          }
+        : {}),
+      engine,
+      cached,
+    });
+
+    if (from !== 'auto' && from === to) {
+      return res.json(
+        formatArticlePayload(
+          {
+            title: titleSrc,
+            summary: summarySrc,
+            paragraphs: paragraphsSrc,
+            content: paragraphsSrc.join('\n\n'),
+          },
+          'identity',
+          false,
+        ),
+      );
     }
 
-    const saveFullCache = (val: { titleEn: string; summaryEn: string; paragraphsEn: string[]; contentEn: string }) => {
+    const cacheKey = `${from}:${to}:${articleId}:${paragraphsSrc.length}:${contentSrc.length}:${titleSrc.slice(0, 40)}:${preferAiPolish ? 'ai' : 'turbo'}`;
+    const cached = fullTranslationCache.get(cacheKey);
+    if (cached) {
+      return res.json(
+        formatArticlePayload(
+          {
+            title: cached.titleEn,
+            summary: cached.summaryEn,
+            paragraphs: cached.paragraphsEn,
+            content: cached.contentEn,
+          },
+          'cache',
+          true,
+        ),
+      );
+    }
+
+    const saveFullCache = (val: { title: string; summary: string; paragraphs: string[]; content: string }) => {
       if (fullTranslationCache.size >= 120) {
         const firstKey = fullTranslationCache.keys().next().value;
         if (firstKey) fullTranslationCache.delete(firstKey);
       }
-      fullTranslationCache.set(cacheKey, val);
+      fullTranslationCache.set(cacheKey, {
+        titleEn: val.title,
+        summaryEn: val.summary,
+        paragraphsEn: val.paragraphs,
+        contentEn: val.content,
+      });
     };
 
-    // Tier 1 (Turbo Default): Ultra-Fast Parallel Chunked Google Translate (~300-550ms for full 15-paragraph article!)
+    // Tier 1 (Turbo Default): Parallel Chunked Google Translate
     if (!preferAiPolish) {
-      const batchInput = [titleVi, summaryVi || titleVi, ...paragraphsVi];
-      const batchOut = await tryBatchGoogleTranslate(batchInput, 'vi', 'en');
+      const batchInput = [titleSrc, summarySrc || titleSrc, ...paragraphsSrc];
+      const batchOut = await tryBatchGoogleTranslate(batchInput, from, to);
       const gtTitle = batchOut[0];
       const gtSummary = batchOut[1];
       const gtParas = batchOut.slice(2);
 
       if (gtTitle && gtParas.some(Boolean)) {
-        const translatedParagraphs = paragraphsVi.map((p, idx) => gtParas[idx] || p);
+        const translatedParagraphs = paragraphsSrc.map((p, idx) => gtParas[idx] || p);
         const result = {
-          titleEn: gtTitle,
-          summaryEn: summaryVi ? gtSummary || summaryVi : '',
-          paragraphsEn: translatedParagraphs,
-          contentEn: translatedParagraphs.join('\n\n'),
+          title: gtTitle,
+          summary: summarySrc ? gtSummary || summarySrc : '',
+          paragraphs: translatedParagraphs,
+          content: translatedParagraphs.join('\n\n'),
         };
         saveFullCache(result);
-        return res.json({ ...result, engine: 'turbo-translate', cached: false });
+        return res.json(formatArticlePayload(result, 'turbo-translate', false));
       }
     }
 
     const BATCH_SIZE = 8;
     const chunks: string[][] = [];
-    for (let i = 0; i < paragraphsVi.length; i += BATCH_SIZE) {
-      chunks.push(paragraphsVi.slice(i, i + BATCH_SIZE));
+    for (let i = 0; i < paragraphsSrc.length; i += BATCH_SIZE) {
+      chunks.push(paragraphsSrc.slice(i, i + BATCH_SIZE));
     }
 
     // Tier 2: Gemini Flash Lite (parallel 8-paragraph chunks with minimal thinking)
@@ -4571,9 +4736,9 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
               model: 'gemini-3.5-flash-lite',
               store: false,
               system_instruction:
-                'Vietnamese-to-English newsroom translator. Translate titleVi, summaryVi, and EVERY paragraph in paragraphsVi into natural journalistic English. ' +
-                'Output paragraphsEn MUST have the EXACT SAME length and 1-to-1 order as paragraphsVi. Do not summarize or skip.',
-              input: JSON.stringify({ titleVi, summaryVi, paragraphsVi: firstBatch }),
+                `${sourceName}-to-${targetName} newsroom translator. Translate title, summary, and EVERY paragraph in paragraphs into natural journalistic ${targetName}. ` +
+                'Output paragraphs MUST have the EXACT SAME length and 1-to-1 order as the input. Do not summarize or skip.',
+              input: JSON.stringify({ title: titleSrc, summary: summarySrc, paragraphs: firstBatch }),
               generation_config: { thinking_level: 'minimal' },
               response_format: {
                 type: 'text',
@@ -4581,18 +4746,18 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
                 schema: {
                   type: 'object',
                   properties: {
-                    titleEn: { type: 'string' },
-                    summaryEn: { type: 'string' },
-                    paragraphsEn: { type: 'array', items: { type: 'string' } },
+                    title: { type: 'string' },
+                    summary: { type: 'string' },
+                    paragraphs: { type: 'array', items: { type: 'string' } },
                   },
-                  required: ['titleEn', 'summaryEn', 'paragraphsEn'],
+                  required: ['title', 'summary', 'paragraphs'],
                 },
               },
             });
             return JSON.parse(interaction.output_text?.trim() || '{}') as {
-              titleEn?: string;
-              summaryEn?: string;
-              paragraphsEn?: string[];
+              title?: string;
+              summary?: string;
+              paragraphs?: string[];
             };
           })(),
           ...chunks.slice(1).map(async (batch) => {
@@ -4600,9 +4765,9 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
               model: 'gemini-3.5-flash-lite',
               store: false,
               system_instruction:
-                'Vietnamese-to-English newsroom translator. Translate EVERY paragraph in paragraphsVi faithfully into journalistic English. ' +
-                'Output paragraphsEn MUST match the exact length and 1-to-1 order of paragraphsVi.',
-              input: JSON.stringify({ paragraphsVi: batch }),
+                `${sourceName}-to-${targetName} newsroom translator. Translate EVERY paragraph faithfully into journalistic ${targetName}. ` +
+                'Output paragraphs MUST match the exact length and 1-to-1 order of the input.',
+              input: JSON.stringify({ paragraphs: batch }),
               generation_config: { thinking_level: 'minimal' },
               response_format: {
                 type: 'text',
@@ -4610,94 +4775,98 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
                 schema: {
                   type: 'object',
                   properties: {
-                    paragraphsEn: { type: 'array', items: { type: 'string' } },
+                    paragraphs: { type: 'array', items: { type: 'string' } },
                   },
-                  required: ['paragraphsEn'],
+                  required: ['paragraphs'],
                 },
               },
             });
             const parsed = JSON.parse(interaction.output_text?.trim() || '{}') as {
-              paragraphsEn?: string[];
+              paragraphs?: string[];
             };
-            return Array.isArray(parsed.paragraphsEn) && parsed.paragraphsEn.length > 0
-              ? parsed.paragraphsEn.map((p) => String(p || '').trim()).filter(Boolean)
+            return Array.isArray(parsed.paragraphs) && parsed.paragraphs.length > 0
+              ? parsed.paragraphs.map((p) => String(p || '').trim()).filter(Boolean)
               : batch;
           }),
         ]);
 
         const firstParas =
-          Array.isArray(firstRes.paragraphsEn) && firstRes.paragraphsEn.length > 0
-            ? firstRes.paragraphsEn.map((p) => String(p || '').trim()).filter(Boolean)
-            : chunks[0] || [];
+          Array.isArray(firstRes.paragraphs) && firstRes.paragraphs.length > 0
+            ? firstRes.paragraphs.map((p) => String(p || '').trim()).filter(Boolean)
+            : [];
 
-        const translatedParagraphs = [...firstParas, ...restRes.flat()];
-        const result = {
-          titleEn: String(firstRes.titleEn || titleVi),
-          summaryEn: String(firstRes.summaryEn || summaryVi),
-          paragraphsEn: translatedParagraphs.length > 0 ? translatedParagraphs : paragraphsVi,
-          contentEn: (translatedParagraphs.length > 0 ? translatedParagraphs : paragraphsVi).join('\n\n'),
-        };
-        saveFullCache(result);
-        return res.json({ ...result, engine: 'gemini-free', cached: false });
+        if (firstRes.title && firstParas.length > 0) {
+          const translatedParagraphs = [...firstParas, ...restRes.flat()];
+          const result = {
+            title: String(firstRes.title).trim(),
+            summary: String(firstRes.summary || summarySrc).trim(),
+            paragraphs: translatedParagraphs,
+            content: translatedParagraphs.join('\n\n'),
+          };
+          saveFullCache(result);
+          return res.json(formatArticlePayload(result, 'gemini-free', false));
+        }
       } catch {
-        // Fall through to Groq 8B Instant / OpenRouter / Google Translate
+        // Fall through to Groq / OpenRouter / Google Translate
       }
     }
 
-    // Tier 3: Groq 8B Instant / OpenRouter Free (parallel chunks)
+    // Tier 3: Groq / OpenRouter Free (parallel chunks)
     if (process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY) {
       const [firstFree, ...restFree] = await Promise.all([
-        callFreeLlmJson<{ titleEn?: string; summaryEn?: string; paragraphsEn?: string[] }>(
-          'Vietnamese-to-English newsroom translator. Return JSON {"titleEn","summaryEn","paragraphsEn":[same exact length 1-to-1 as paragraphsVi]}.',
-          JSON.stringify({ titleVi, summaryVi, paragraphsVi: chunks[0] || [] }),
-          { fast: true }
+        callFreeLlmJson<{ title?: string; summary?: string; paragraphs?: string[] }>(
+          `${sourceName}-to-${targetName} newsroom translator. Return JSON {"title","summary","paragraphs":[same exact length 1-to-1 as paragraphs]}.`,
+          JSON.stringify({ title: titleSrc, summary: summarySrc, paragraphs: chunks[0] || [] }),
+          { fast: true },
         ),
         ...chunks.slice(1).map((batch) =>
-          callFreeLlmJson<{ paragraphsEn?: string[] }>(
-            'Vietnamese-to-English newsroom translator. Return JSON {"paragraphsEn":[same exact length 1-to-1 as paragraphsVi]}.',
-            JSON.stringify({ paragraphsVi: batch }),
-            { fast: true }
-          )
+          callFreeLlmJson<{ paragraphs?: string[] }>(
+            `${sourceName}-to-${targetName} newsroom translator. Return JSON {"paragraphs":[same exact length 1-to-1 as paragraphs]}.`,
+            JSON.stringify({ paragraphs: batch }),
+            { fast: true },
+          ),
         ),
       ]);
-      if (firstFree?.data?.paragraphsEn?.length) {
+      if (firstFree?.data?.title && firstFree?.data?.paragraphs?.length) {
         const translatedParagraphs = [
-          ...firstFree.data.paragraphsEn,
-          ...restFree.flatMap((r, i) => r?.data?.paragraphsEn || chunks[i + 1] || []),
+          ...firstFree.data.paragraphs,
+          ...restFree.flatMap((r, i) => r?.data?.paragraphs || chunks[i + 1] || []),
         ];
         const result = {
-          titleEn: String(firstFree.data.titleEn || titleVi),
-          summaryEn: String(firstFree.data.summaryEn || summaryVi),
-          paragraphsEn: translatedParagraphs,
-          contentEn: translatedParagraphs.join('\n\n'),
+          title: String(firstFree.data.title).trim(),
+          summary: String(firstFree.data.summary || summarySrc).trim(),
+          paragraphs: translatedParagraphs,
+          content: translatedParagraphs.join('\n\n'),
         };
         saveFullCache(result);
-        return res.json({ ...result, engine: firstFree.engine, cached: false });
+        return res.json(formatArticlePayload(result, firstFree.engine, false));
       }
     }
 
     // Fallback if preferAiPolish failed and turbo wasn't tried yet
     if (preferAiPolish) {
-      const batchOut = await tryBatchGoogleTranslate([titleVi, summaryVi || titleVi, ...paragraphsVi], 'vi', 'en');
+      const batchOut = await tryBatchGoogleTranslate([titleSrc, summarySrc || titleSrc, ...paragraphsSrc], from, to);
       const gtTitle = batchOut[0];
       const gtSummary = batchOut[1];
       const gtParas = batchOut.slice(2);
       if (gtTitle && gtParas.some(Boolean)) {
-        const translatedParagraphs = paragraphsVi.map((p, idx) => gtParas[idx] || p);
+        const translatedParagraphs = paragraphsSrc.map((p, idx) => gtParas[idx] || p);
         const result = {
-          titleEn: gtTitle,
-          summaryEn: summaryVi ? gtSummary || summaryVi : '',
-          paragraphsEn: translatedParagraphs,
-          contentEn: translatedParagraphs.join('\n\n'),
+          title: gtTitle,
+          summary: summarySrc ? gtSummary || summarySrc : '',
+          paragraphs: translatedParagraphs,
+          content: translatedParagraphs.join('\n\n'),
         };
         saveFullCache(result);
-        return res.json({ ...result, engine: 'turbo-translate', cached: false });
+        return res.json(formatArticlePayload(result, 'turbo-translate', false));
       }
     }
 
     return res.status(503).json({
+      ok: false,
+      code: 'TRANSLATION_UNAVAILABLE',
       error:
-        'Chưa có khóa AI miễn phí trên máy chủ. Bạn có thể thêm 1 trong 3 khóa MIỄN PHÍ (không cần thẻ) vào Vercel Environment Variables rồi Redeploy: GEMINI_API_KEY (aistudio.google.com/apikey), GROQ_API_KEY (console.groq.com), hoặc OPENROUTER_API_KEY (openrouter.ai).',
+        'Dịch vụ dịch bài viết tạm thời không khả dụng. Vui lòng kiểm tra cấu hình GEMINI_API_KEY (hoặc GROQ_API_KEY / OPENROUTER_API_KEY) trên máy chủ.',
     });
   });
 
@@ -4914,24 +5083,53 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     });
   });
 
-  // 9. Bilingual News Vocabulary Lookup (Gemini Free -> Groq/OpenRouter Free -> Free Translate / Smart Fallback)
+  // 9. Multi-Language News Vocabulary Lookup (VI / EN / TH / ID, Unicode-safe, ZERO fabricated fallback)
   const vocabCache = new Map<string, Record<string, unknown>>();
   router.post('/ai/vocab', async (req, res) => {
     const rawWord = String(req.body?.word || '')
-      .replace(/[^a-zA-Z'-]/g, '')
+      .replace(/[^\p{L}\p{M}' -]/gu, '')
+      .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 48);
-    const contextSentence = String(req.body?.contextSentence || '').trim().slice(0, 260);
-    if (!rawWord || rawWord.length < 2) {
-      return res.status(400).json({ error: 'Vui lòng chọn một từ tiếng Anh hợp lệ.' });
+      .slice(0, 64);
+    const contextSentence = String(req.body?.contextSentence ?? req.body?.sentence ?? '')
+      .trim()
+      .slice(0, 260);
+    const fromCheck = normalizeTranslateLang(
+      req.body?.from ?? req.body?.sourceLang,
+      TRANSLATE_ALLOWED_FROM,
+      'auto',
+    );
+    const toCheck = normalizeTranslateLang(
+      req.body?.to ?? req.body?.targetLang,
+      TRANSLATE_ALLOWED_TO,
+      'vi',
+    );
+    if (!fromCheck.valid || !toCheck.valid) {
+      return res.status(400).json({
+        ok: false,
+        code: 'UNSUPPORTED_LANGUAGE',
+        error: 'Ngôn ngữ hỗ trợ hiện tại: vi, en, th, id.',
+      });
     }
-    const key = rawWord.toLowerCase();
+    const from = fromCheck.value;
+    const to = toCheck.value;
+    if (!rawWord || rawWord.length < 2) {
+      return res.status(400).json({
+        ok: false,
+        code: 'INVALID_WORD',
+        error: 'Vui lòng nhập một từ hoặc cụm từ hợp lệ.',
+      });
+    }
+    const key = `${from}:${to}:${rawWord.toLowerCase()}`;
     const cached = vocabCache.get(key);
-    if (cached) return res.json({ ...cached, cached: true });
+    if (cached) return res.json({ ok: true, ...cached, cached: true });
 
+    const targetName = TRANSLATE_LANG_NAMES[to] || 'Vietnamese';
+    const sourceName = from === 'auto' ? 'the source language' : TRANSLATE_LANG_NAMES[from] || 'English';
     const sysPrompt =
-      'Bạn là giáo viên tiếng Anh báo chí cho người Việt. Giải thích từ tiếng Anh theo đúng ngữ cảnh báo chí. Trả về JSON thuần {"word":"string","partOfSpeech":"n/v/adj/adv","ipa":"/string/","meaningVi":"nghĩa tiếng Việt ngắn gọn chính xác","newsNoteVi":"1 câu ghi chú cách dùng trong báo chí/kinh tế","exampleEn":"1 câu ví dụ báo chí ngắn"}.';
-    const userPayload = JSON.stringify({ word: rawWord, contextSentence });
+      `You are a multilingual news vocabulary teacher. Explain the term from ${sourceName} for a ${targetName} reader in journalistic context. ` +
+      `Return strict JSON ONLY: {"word":"string","partOfSpeech":"n/v/adj/adv/phrase","ipa":"/string/","meaning":"concise accurate ${targetName} meaning","meaningVi":"accurate Vietnamese meaning when target is Vietnamese else same meaning","newsNote":"1 sentence usage note in ${targetName}","example":"1 short news example sentence in the original language"}.`;
+    const userPayload = JSON.stringify({ word: rawWord, from, to, contextSentence });
 
     if (process.env.GEMINI_API_KEY) {
       try {
@@ -4944,10 +5142,24 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
           store: false,
         });
         const parsed = parseJsonSafe<Record<string, unknown>>(aiRes.output_text);
-        if (parsed && typeof parsed.meaningVi === 'string') {
-          const out = { ...parsed, word: rawWord, engine: 'gemini-free' };
+        const meaning = String(parsed?.meaning ?? parsed?.meaningVi ?? '').trim();
+        if (parsed && meaning) {
+          const out = {
+            word: rawWord,
+            from,
+            to,
+            partOfSpeech: String(parsed.partOfSpeech || 'term'),
+            ipa: String(parsed.ipa || ''),
+            meaning,
+            meaningVi: String(to === 'vi' ? parsed.meaningVi || meaning : meaning),
+            newsNoteVi: String(parsed.newsNote || parsed.newsNoteVi || ''),
+            newsNote: String(parsed.newsNote || parsed.newsNoteVi || ''),
+            exampleEn: String(parsed.example || parsed.exampleEn || contextSentence || ''),
+            example: String(parsed.example || parsed.exampleEn || contextSentence || ''),
+            engine: 'gemini-free',
+          };
           vocabCache.set(key, out);
-          return res.json(out);
+          return res.json({ ok: true, ...out });
         }
       } catch {
         // Fall through
@@ -4955,58 +5167,111 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     }
 
     const freeLlm = await callFreeLlmJson<Record<string, unknown>>(sysPrompt, userPayload);
-    if (freeLlm?.data && typeof freeLlm.data.meaningVi === 'string') {
-      const out = { ...freeLlm.data, word: rawWord, engine: freeLlm.engine };
+    const llmMeaning = String(freeLlm?.data?.meaning ?? freeLlm?.data?.meaningVi ?? '').trim();
+    if (freeLlm?.data && llmMeaning) {
+      const out = {
+        word: rawWord,
+        from,
+        to,
+        partOfSpeech: String(freeLlm.data.partOfSpeech || 'term'),
+        ipa: String(freeLlm.data.ipa || ''),
+        meaning: llmMeaning,
+        meaningVi: String(to === 'vi' ? freeLlm.data.meaningVi || llmMeaning : llmMeaning),
+        newsNoteVi: String(freeLlm.data.newsNote || freeLlm.data.newsNoteVi || ''),
+        newsNote: String(freeLlm.data.newsNote || freeLlm.data.newsNoteVi || ''),
+        exampleEn: String(freeLlm.data.example || freeLlm.data.exampleEn || contextSentence || ''),
+        example: String(freeLlm.data.example || freeLlm.data.exampleEn || contextSentence || ''),
+        engine: freeLlm.engine,
+      };
       vocabCache.set(key, out);
-      return res.json(out);
+      return res.json({ ok: true, ...out });
     }
 
-    // Tier 3: Zero-Key Free Google Translate fallback
-    const translated = await tryFreeGoogleTranslate(rawWord, 'en', 'vi');
-    const out = {
-      word: rawWord,
-      partOfSpeech: 'term',
-      ipa: '',
-      meaningVi: translated || `Thuật ngữ tiếng Anh "${rawWord}" (xem ngữ cảnh trong câu báo bên dưới)`,
-      newsNoteVi: 'Nhấn "Lưu Flashcard" để ôn lại từ vựng báo chí này hằng ngày.',
-      exampleEn: contextSentence || `The report highlighted ${rawWord} in today's briefing.`,
-      engine: translated ? 'google-translate-free' : 'free-local',
-    };
-    vocabCache.set(key, out);
-    return res.json(out);
+    // Tier 3: Real Zero-Key Google Translate only (NEVER fabricate a fake definition!)
+    const translated = await tryFreeGoogleTranslate(rawWord, from, to);
+    if (translated) {
+      const out = {
+        word: rawWord,
+        from,
+        to,
+        partOfSpeech: 'term',
+        ipa: '',
+        meaning: translated,
+        meaningVi: translated,
+        newsNoteVi: '',
+        newsNote: '',
+        exampleEn: contextSentence,
+        example: contextSentence,
+        engine: 'google-translate-free',
+      };
+      vocabCache.set(key, out);
+      return res.json({ ok: true, ...out });
+    }
+
+    return res.status(503).json({
+      ok: false,
+      code: 'TRANSLATION_UNAVAILABLE',
+      error: 'Không thể tra cứu từ vựng lúc này. Vui lòng thử lại sau hoặc kiểm tra khóa AI trên máy chủ.',
+    });
   });
 
-  // 9b. Fast sentence/phrase translation for Flashcards (EN <-> VI)
+  // 9b. Fast sentence/phrase translation across VI / EN / TH / ID
   const phraseTranslateCache = new Map<string, string>();
   router.post('/ai/translate-text', async (req, res) => {
     const text = String(req.body?.text || '').trim().slice(0, 600);
-    const allowedFrom = new Set(['auto', 'vi', 'en', 'th', 'id']);
-    const allowedTo = new Set(['vi', 'en', 'th', 'id']);
-    const rawFrom = String(req.body?.from || 'auto').toLowerCase();
-    const rawTo = String(req.body?.to || 'vi').toLowerCase();
-    const from = allowedFrom.has(rawFrom) ? rawFrom : 'auto';
-    const to = allowedTo.has(rawTo) ? rawTo : 'vi';
-    const langLabel: Record<string, string> = { vi: 'Vietnamese', en: 'English', th: 'Thai', id: 'Indonesian' };
-    if (!text) return res.status(400).json({ error: 'Thiếu nội dung cần dịch.' });
+    const fromCheck = normalizeTranslateLang(
+      req.body?.from ?? req.body?.sourceLang,
+      TRANSLATE_ALLOWED_FROM,
+      'auto',
+    );
+    const toCheck = normalizeTranslateLang(
+      req.body?.to ?? req.body?.targetLang,
+      TRANSLATE_ALLOWED_TO,
+      'vi',
+    );
+    if (!fromCheck.valid || !toCheck.valid) {
+      return res.status(400).json({
+        ok: false,
+        code: 'UNSUPPORTED_LANGUAGE',
+        error: 'Ngôn ngữ hỗ trợ hiện tại: vi, en, th, id.',
+      });
+    }
+    const from = fromCheck.value;
+    const to = toCheck.value;
+    if (!text) {
+      return res.status(400).json({
+        ok: false,
+        code: 'MISSING_TEXT',
+        error: 'Thiếu nội dung cần dịch.',
+      });
+    }
+    if (from !== 'auto' && from === to) {
+      return res.json({ ok: true, translation: text, from, to, engine: 'identity' });
+    }
 
     const cacheKey = `${from}:${to}:${text.toLowerCase()}`;
     const hit = phraseTranslateCache.get(cacheKey);
-    if (hit) return res.json({ translation: hit, from, to, cached: true });
+    if (hit) return res.json({ ok: true, translation: hit, from, to, cached: true });
 
-    const gt = await tryFreeGoogleTranslate(text, from, to);
-    if (gt) {
+    const savePhraseCache = (val: string) => {
       if (phraseTranslateCache.size >= 400) {
         const firstKey = phraseTranslateCache.keys().next().value;
         if (firstKey) phraseTranslateCache.delete(firstKey);
       }
-      phraseTranslateCache.set(cacheKey, gt);
-      return res.json({ translation: gt, from, to, engine: 'google-translate-free' });
+      phraseTranslateCache.set(cacheKey, val);
+    };
+
+    const gt = await tryFreeGoogleTranslate(text, from, to);
+    if (gt) {
+      savePhraseCache(gt);
+      return res.json({ ok: true, translation: gt, from, to, engine: 'google-translate-free' });
     }
+
+    const targetName = TRANSLATE_LANG_NAMES[to] || 'Vietnamese';
+    const sourceName = from === 'auto' ? 'given' : `given ${TRANSLATE_LANG_NAMES[from] || ''}`;
 
     if (process.env.GEMINI_API_KEY) {
       try {
-        const targetName = langLabel[to] || 'Vietnamese';
-        const sourceName = from === 'auto' ? 'given' : `given ${langLabel[from] || ''}`;
         const aiRes = await getAiClient().interactions.create({
           model: 'gemini-3.5-flash-lite',
           system_instruction: `Translate the ${sourceName} text into concise, natural ${targetName}. Output ONLY the ${targetName} translation.`,
@@ -5016,15 +5281,32 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
         });
         const clean = String(aiRes.output_text || '').trim();
         if (clean) {
-          phraseTranslateCache.set(cacheKey, clean);
-          return res.json({ translation: clean, from, to, engine: 'gemini-free' });
+          savePhraseCache(clean);
+          return res.json({ ok: true, translation: clean, from, to, engine: 'gemini-free' });
         }
       } catch {
         // fall through
       }
     }
 
-    return res.status(503).json({ error: 'Không thể dịch lúc này, vui lòng thử lại.' });
+    if (process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY) {
+      const freeLlm = await callFreeLlmJson<{ translation?: string }>(
+        `Translate the ${sourceName} text into concise, natural ${targetName}. Return JSON {"translation":"..."}.`,
+        text,
+        { fast: true },
+      );
+      const clean = String(freeLlm?.data?.translation || '').trim();
+      if (clean) {
+        savePhraseCache(clean);
+        return res.json({ ok: true, translation: clean, from, to, engine: freeLlm!.engine });
+      }
+    }
+
+    return res.status(503).json({
+      ok: false,
+      code: 'TRANSLATION_UNAVAILABLE',
+      error: 'Không thể dịch lúc này, vui lòng thử lại.',
+    });
   });
 
   // 10. 2-Host Morning/Afternoon Podcast Script (Gemini Free -> Groq/OpenRouter Free -> Zero-Key Newsroom Dialogue)
@@ -6507,110 +6789,127 @@ Trả về JSON thuần theo mẫu:
   // Keeps /api/content-studio/regional-feeds strictly staff-only.
   // Never mixes countries, never fabricates stock photos, returns only verified RSS metadata & media URLs.
   router.get('/vista/regional-feed', async (req, res) => {
-    const countryCode = normalizeCountryCode(req.query.countryCode);
-    const rawScope = String(req.query.scope || 'all').toLowerCase();
-    const scope: 'all' | 'national' | 'local' =
-      rawScope === 'national' || rawScope === 'local' ? rawScope : 'all';
-    const locality = typeof req.query.locality === 'string' ? req.query.locality.trim() : undefined;
-    const categoryFilter = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
-    const limit = Math.min(Math.max(Number(req.query.limit || 160), 1), 240);
+    try {
+      const countryCode = normalizeCountryCode(req.query.countryCode);
+      const rawScope = String(req.query.scope || 'all').toLowerCase();
+      const scope: 'all' | 'national' | 'local' =
+        rawScope === 'national' || rawScope === 'local' ? rawScope : 'all';
+      const locality = typeof req.query.locality === 'string' ? req.query.locality.trim() : undefined;
+      const categoryFilter = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
+      const limit = Math.min(Math.max(Number(req.query.limit || 160), 1), 240);
 
-    await hydrateOriginalContentFromDurableStore().catch(() => false);
-    const publishedEditions = listOriginalContent({ publishedOnly: true, countryCode });
-    const feed = await fetchVerifiedRegionalFeeds(countryCode, {
-      scope,
-      locality,
-      limitPerSource: 12,
-    }).catch(() => null);
+      await hydrateOriginalContentFromDurableStore().catch(() => false);
+      const publishedEditions = listOriginalContent({ publishedOnly: true, countryCode });
+      const feed = await fetchVerifiedRegionalFeeds(countryCode, {
+        scope,
+        locality,
+        limitPerSource: 12,
+      }).catch(() => null);
 
-    const nowMs = Date.now();
-    const rawPool = (feed?.articles || [])
-      .filter((a) => a.countryCode === countryCode && /^https?:\/\//i.test(a.url))
-      .filter((a) => !categoryFilter || categoryFilter === 'all' || a.category === categoryFilter);
+      const nowMs = Date.now();
+      const rawPool = (feed?.articles || [])
+        .filter((a) => a.countryCode === countryCode && /^https?:\/\//i.test(a.url))
+        .filter((a) => !categoryFilter || categoryFilter === 'all' || a.category === categoryFilter);
 
-    const sortedPool = [...rawPool].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
-    const safeItems = sortedPool.slice(0, limit).map((a, idx) => {
-      const safeImg =
-        typeof a.imageUrl === 'string' && /^https?:\/\//i.test(a.imageUrl) ? a.imageUrl : '';
-      const pubMs = Date.parse(a.publishedAt);
-      const isRecent = Number.isFinite(pubMs) && nowMs - pubMs <= 3 * 60 * 60 * 1000;
-      return {
-        id: a.id,
-        countryCode: a.countryCode,
-        language: a.language,
-        scope: a.scope,
-        locality: a.locality,
-        outlet: a.outlet,
-        domain: a.domain,
-        rightsStatus: a.rightsStatus,
-        title: a.title,
-        excerpt: String(a.excerptWithinRights || '').slice(0, 320),
-        url: a.url,
-        imageUrl: safeImg,
-        ...(a.imageSource && safeImg ? { imageSource: a.imageSource } : {}),
-        publishedAt: a.publishedAt,
-        author: a.author || a.outlet,
-        category: a.category,
-        clusterId: a.clusterId,
-        duplicateCount: a.duplicateCount,
-        isBreaking: isRecent && (idx < 6 || a.duplicateCount >= 2),
-        isFeatured: Boolean(safeImg) && (idx < 8 || a.duplicateCount >= 2),
-        origin: 'verified_external_rss' as const,
+      const sortedPool = [...rawPool].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+      const safeItems = sortedPool.slice(0, limit).map((a, idx) => {
+        const safeImg =
+          typeof a.imageUrl === 'string' && /^https?:\/\//i.test(a.imageUrl) ? a.imageUrl : '';
+        const pubMs = Date.parse(a.publishedAt);
+        const isRecent = Number.isFinite(pubMs) && nowMs - pubMs <= 3 * 60 * 60 * 1000;
+        return {
+          id: a.id,
+          countryCode: a.countryCode,
+          language: a.language,
+          scope: a.scope,
+          locality: a.locality,
+          outlet: a.outlet,
+          domain: a.domain,
+          rightsStatus: a.rightsStatus,
+          title: a.title,
+          excerpt: String(a.excerptWithinRights || '').slice(0, 320),
+          url: a.url,
+          imageUrl: safeImg,
+          ...(a.imageSource && safeImg ? { imageSource: a.imageSource } : {}),
+          publishedAt: a.publishedAt,
+          author: a.author || a.outlet,
+          category: a.category,
+          clusterId: a.clusterId,
+          duplicateCount: a.duplicateCount,
+          isBreaking: isRecent && (idx < 6 || a.duplicateCount >= 2),
+          isFeatured: Boolean(safeImg) && (idx < 8 || a.duplicateCount >= 2),
+          origin: 'verified_external_rss' as const,
+        };
+      });
+
+      const healthyFeedCount = (feed?.sourceHealth || []).filter((s) => s.ok && s.itemCount > 0).length;
+      const totalFeedCount = (feed?.sourceHealth || []).length;
+      const verifiedArticleCount = feed?.articles?.length || 0;
+      const publishedEditionCount = publishedEditions.length;
+      const feedReady = healthyFeedCount >= 1 && verifiedArticleCount >= 1;
+      const editorialReady = publishedEditionCount >= 1;
+      const stale = Boolean(feed?.stale);
+      const freshness: 'fresh' | 'stale' | 'empty' = feed?.freshness || (verifiedArticleCount > 0 ? (stale ? 'stale' : 'fresh') : 'empty');
+      const availability: 'ready' | 'degraded' | 'unavailable' =
+        !feedReady && !editorialReady
+          ? 'unavailable'
+          : stale || (!feedReady && editorialReady)
+          ? 'degraded'
+          : 'ready';
+      const featureParityStatus = countryCode === 'VN' ? ('verified_partial' as const) : ('preparing' as const);
+      const readiness = {
+        status: editorialReady || feedReady ? ('active' as const) : ('preparing' as const),
+        availability,
+        freshness,
+        feedReady,
+        editorialReady,
+        featureParityStatus,
+        healthyFeedCount,
+        totalFeedCount,
+        verifiedArticleCount,
+        publishedEditionCount,
+        lastGoodSnapshotAt: feed?.lastGoodSnapshotAt ?? null,
+        cacheAgeSec: feed?.cacheAgeSec ?? null,
       };
-    });
 
-    const healthyFeedCount = (feed?.sourceHealth || []).filter((s) => s.ok && s.itemCount > 0).length;
-    const totalFeedCount = (feed?.sourceHealth || []).length;
-    const verifiedArticleCount = feed?.articles?.length || 0;
-    const publishedEditionCount = publishedEditions.length;
-    const feedReady = healthyFeedCount >= 1 && verifiedArticleCount >= 1;
-    const editorialReady = publishedEditionCount >= 1;
-    const stale = Boolean(feed?.stale);
-    const freshness: 'fresh' | 'stale' | 'empty' = feed?.freshness || (verifiedArticleCount > 0 ? (stale ? 'stale' : 'fresh') : 'empty');
-    const availability: 'ready' | 'degraded' | 'unavailable' =
-      !feedReady && !editorialReady
-        ? 'unavailable'
-        : stale || (!feedReady && editorialReady)
-        ? 'degraded'
-        : 'ready';
-    const featureParityStatus = countryCode === 'VN' ? ('verified_partial' as const) : ('preparing' as const);
-    const readiness = {
-      status: editorialReady || feedReady ? ('active' as const) : ('preparing' as const),
-      availability,
-      freshness,
-      feedReady,
-      editorialReady,
-      featureParityStatus,
-      healthyFeedCount,
-      totalFeedCount,
-      verifiedArticleCount,
-      publishedEditionCount,
-      lastGoodSnapshotAt: feed?.lastGoodSnapshotAt ?? null,
-      cacheAgeSec: feed?.cacheAgeSec ?? null,
-    };
-
-    res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
-    return res.json({
-      countryCode,
-      language: feed?.language || (countryCode === 'TH' ? 'th' : countryCode === 'ID' ? 'id' : 'vi'),
-      fetchedAt: feed?.fetchedAt ?? null,
-      lastGoodSnapshotAt: feed?.lastGoodSnapshotAt ?? null,
-      cacheAgeSec: feed?.cacheAgeSec ?? null,
-      stale,
-      freshness,
-      persistenceMode: feed?.persistenceMode ?? 'memory_only',
-      cached: Boolean(feed?.cached),
-      readiness,
-      sourceSummary: (feed?.sourceHealth || []).map((s) => ({
-        id: s.id,
-        outlet: s.outlet,
-        scope: s.scope,
-        locality: s.locality,
-        ok: s.ok,
-        itemCount: s.itemCount,
-      })),
-      items: safeItems,
-    });
+      res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+      return res.json({
+        ok: true,
+        countryCode,
+        language: feed?.language || (countryCode === 'TH' ? 'th' : countryCode === 'ID' ? 'id' : 'vi'),
+        fetchedAt: feed?.fetchedAt ?? null,
+        lastGoodSnapshotAt: feed?.lastGoodSnapshotAt ?? null,
+        cacheAgeSec: feed?.cacheAgeSec ?? null,
+        stale,
+        freshness,
+        persistenceMode: feed?.persistenceMode ?? 'memory_only',
+        cached: Boolean(feed?.cached),
+        readiness,
+        sourceSummary: (feed?.sourceHealth || []).map((s) => ({
+          id: s.id,
+          outlet: s.outlet,
+          scope: s.scope,
+          locality: s.locality,
+          ok: s.ok,
+          itemCount: s.itemCount,
+        })),
+        items: safeItems,
+      });
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          level: 'error',
+          scope: 'regional-feed',
+          message: err instanceof Error ? err.message : 'Unexpected regional feed error',
+        }),
+      );
+      return res.status(500).json({
+        ok: false,
+        code: 'REGIONAL_FEED_ERROR',
+        error: 'Không thể tải nguồn tin khu vực lúc này.',
+      });
+    }
   });
 
   // Live multi-country verified RSS & event-duplicate clusters (strict country isolation)
@@ -8361,15 +8660,69 @@ Trả về JSON thuần theo mẫu:
 
   app.use('/api', router);
   app.use('/api', (req, res) => {
-    res.status(404).json({ error: `Không tìm thấy API endpoint: ${req.originalUrl}` });
+    res.status(404).json({
+      ok: false,
+      code: 'API_NOT_FOUND',
+      error: `Không tìm thấy API endpoint: ${req.originalUrl}`,
+    });
   });
 
   if (isServerless) {
     app.use('/', router);
     app.use((req, res) => {
-      res.status(404).json({ error: `Không tìm thấy API endpoint: ${req.originalUrl}` });
+      res.status(404).json({
+        ok: false,
+        code: 'API_NOT_FOUND',
+        error: `Không tìm thấy API endpoint: ${req.originalUrl}`,
+      });
     });
   }
+
+  // Centralized JSON error handler so API requests never fall back to Express HTML error pages
+  const apiErrorMiddleware: express.ErrorRequestHandler = (err, req, res, next) => {
+    if (res.headersSent) {
+      return next(err);
+    }
+    const reqPath = req.originalUrl || req.url || '';
+    if (!isServerless && !reqPath.startsWith('/api')) {
+      return next(err);
+    }
+    const isJsonSyntaxError =
+      err instanceof SyntaxError &&
+      typeof (err as { status?: unknown }).status === 'number' &&
+      (err as { status?: number }).status === 400;
+    const status = isJsonSyntaxError
+      ? 400
+      : typeof (err as { status?: unknown }).status === 'number' &&
+          (err as { status: number }).status >= 400 &&
+          (err as { status: number }).status < 600
+        ? (err as { status: number }).status
+        : 500;
+    if (status >= 500) {
+      console.error(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          level: 'error',
+          scope: 'express-api-error',
+          method: req.method,
+          path: reqPath,
+          status,
+          message: err instanceof Error ? err.message : 'Unhandled API error',
+        }),
+      );
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.status(status).json({
+      ok: false,
+      code: isJsonSyntaxError ? 'INVALID_JSON_BODY' : 'INTERNAL_API_ERROR',
+      error: isJsonSyntaxError
+        ? 'Dữ liệu JSON gửi lên không hợp lệ.'
+        : 'Máy chủ API gặp lỗi xử lý. Vui lòng thử lại sau.',
+    });
+  };
+  app.use(apiErrorMiddleware);
 
   return app;
 }

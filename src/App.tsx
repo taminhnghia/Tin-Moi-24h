@@ -1281,7 +1281,8 @@ export default function App() {
         const validCategories = new Set<string>(CATEGORIES.map((c) => c.id));
         const expectedLang = marketCode === 'TH' ? 'th' : 'id';
 
-        if (rssRes.ok) {
+        const rssCt = rssRes.headers.get('content-type') || '';
+        if (rssRes.ok && rssCt.includes('application/json')) {
           const data = await rssRes.json();
           const items = Array.isArray(data.items) ? data.items : [];
           const mapped: NewsArticle[] = items
@@ -1837,7 +1838,8 @@ export default function App() {
             })),
           }),
         });
-        if (!res.ok || cancelled) return;
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || !ct.includes('application/json') || cancelled) return;
         const data = (await res.json()) as {
           translations?: { id: string; titleEn: string; summaryEn: string }[];
         };

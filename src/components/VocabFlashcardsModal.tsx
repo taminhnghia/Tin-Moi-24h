@@ -178,14 +178,15 @@ export const VocabFlashcardsModal: React.FC<VocabFlashcardsModalProps> = ({
             contextSentence: card.exampleEn || '',
           }),
         });
-        if (res.ok) {
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('application/json')) {
           const data = await res.json();
-          if (data?.meaningVi) {
+          if (data?.meaningVi || data?.meaning) {
             const next = cards.map((c) =>
               c.id === card.id
                 ? {
                     ...c,
-                    meaningVi: String(data.meaningVi),
+                    meaningVi: String(data.meaningVi || data.meaning),
                     newsNoteVi: String(data.newsNoteVi || c.newsNoteVi || ''),
                     ipa: String(data.ipa || c.ipa || ''),
                     partOfSpeech: String(data.partOfSpeech || c.partOfSpeech || ''),
@@ -208,7 +209,8 @@ export const VocabFlashcardsModal: React.FC<VocabFlashcardsModalProps> = ({
             to: 'vi',
           }),
         });
-        if (res.ok) {
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('application/json')) {
           const data = await res.json();
           if (typeof data?.translation === 'string' && data.translation.trim()) {
             setExampleTransMap((prev) => ({
@@ -281,14 +283,24 @@ export const VocabFlashcardsModal: React.FC<VocabFlashcardsModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ word: clean, contextSentence: `Financial and current affairs journalism term: ${clean}` }),
       });
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        setAddHint(lang === 'vi' ? 'API từ vựng chưa phản hồi JSON hợp lệ.' : 'Vocabulary API returned a non-JSON response.');
+        return;
+      }
       const data = await res.json();
+      const resolvedMeaning = String(data?.meaningVi || data?.meaning || '').trim();
+      if (!res.ok || !resolvedMeaning) {
+        setAddHint(String(data?.error || (lang === 'vi' ? 'Không thể tra từ lúc này, thử lại sau.' : 'Lookup failed, please retry.')));
+        return;
+      }
       const updated = upsertVocabFlashcard({
         word: String(data.word || clean),
         partOfSpeech: String(data.partOfSpeech || 'term'),
         ipa: String(data.ipa || ''),
-        meaningVi: String(data.meaningVi || `Thuật ngữ tiếng Anh "${clean}"`),
-        newsNoteVi: String(data.newsNoteVi || 'Từ vựng tiếng Anh báo chí.'),
-        exampleEn: String(data.exampleEn || ''),
+        meaningVi: resolvedMeaning,
+        newsNoteVi: String(data.newsNoteVi || ''),
+        exampleEn: String(data.exampleEn || data.example || ''),
         articleTitle: 'Từ vựng thêm thủ công',
       });
       onCardsChange(updated);

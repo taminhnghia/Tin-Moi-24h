@@ -204,6 +204,11 @@ export const ToolsHub: React.FC<ToolsHubProps> = ({ locale = 'vi', xpState, onUp
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: trText.trim(), from: 'auto', to: trTo }),
       });
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        setTrResult('Máy chủ API dịch thuật chưa phản hồi JSON hợp lệ.');
+        return;
+      }
       const data = await res.json();
       setTrResult(data.translation || data.error || 'Không dịch được lúc này.');
     } catch {
@@ -224,9 +229,14 @@ export const ToolsHub: React.FC<ToolsHubProps> = ({ locale = 'vi', xpState, onUp
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ word: dictWord.trim(), sentence: '' }),
       });
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        setDictRes({ error: 'Máy chủ API từ điển chưa phản hồi JSON hợp lệ.' });
+        return;
+      }
       const data = await res.json();
       if (!res.ok) setDictRes({ error: data.error || 'Không tra được từ.' });
-      else setDictRes({ word: data.word || dictWord.trim(), meaningVi: data.meaningVi || data.definitionVi, pronunciation: data.ipa || data.pronunciation, example: data.example });
+      else setDictRes({ word: data.word || dictWord.trim(), meaningVi: data.meaning || data.meaningVi || data.definitionVi, pronunciation: data.ipa || data.pronunciation, example: data.example || data.exampleEn });
     } catch {
       setDictRes({ error: 'Lỗi kết nối từ điển.' });
     } finally {
