@@ -1865,9 +1865,10 @@ test('Dynamic market readiness, multi-country event clustering, Thai 4-gram dedu
       title: 'Pemerintah percepat pembangunan jalur kereta cepat Surabaya Jakarta tahun depan',
       excerptWithinRights: 'Kementerian Perhubungan menyiapkan tahapan pembangunan.',
       url: 'https://www.antaranews.com/berita/1',
+      imageUrl: '',
       publishedAt: '2027-01-01T08:00:00Z',
       author: '',
-      category: 'nasional',
+      category: 'thoi-su',
     },
     {
       id: 'id-2',
@@ -1881,9 +1882,10 @@ test('Dynamic market readiness, multi-country event clustering, Thai 4-gram dedu
       title: 'Pemerintah percepat pembangunan jalur kereta cepat Surabaya Jakarta pada tahun depan',
       excerptWithinRights: 'Rencana percepatan proyek transportasi massal dibahas.',
       url: 'https://nasional.tempo.co/read/2',
+      imageUrl: '',
       publishedAt: '2027-01-01T08:30:00Z',
       author: '',
-      category: 'nasional',
+      category: 'thoi-su',
     },
     {
       id: 'vn-1',
@@ -1897,6 +1899,7 @@ test('Dynamic market readiness, multi-country event clustering, Thai 4-gram dedu
       title: 'Pemerintah percepat pembangunan jalur kereta cepat Surabaya Jakarta tahun depan',
       excerptWithinRights: 'Cross-country test row must never merge into ID cluster.',
       url: 'https://vnexpress.net/cross-country-1',
+      imageUrl: '',
       publishedAt: '2027-01-01T08:40:00Z',
       author: '',
       category: 'thoi-su',
@@ -2214,9 +2217,10 @@ test('Issue #2 & #3: separated market readiness states and durable RSS snapshot 
           title: 'ทดสอบข่าวไทยจริง',
           excerptWithinRights: 'สรุปสั้นจากแหล่งข่าวทางการ',
           url: 'https://www.thaipbs.or.th/news/content/1',
+          imageUrl: '',
           publishedAt: origCapturedAt,
           author: 'Thai PBS',
-          category: 'news',
+          category: 'thoi-su',
           clusterId: 'c1',
           duplicateCount: 1,
         },
@@ -2331,6 +2335,73 @@ test('FINAL 2027: One ID contract, UpstashRestCacheAdapter honesty, and secret-f
     const line = envContent.split(/\r?\n/).find((l) => l.startsWith(`${sk}=`));
     assert.ok(line !== undefined, `Missing secret key placeholder ${sk}`);
     assert.equal(line, `${sk}=`, `Secret key ${sk} must remain empty in .env.example`);
+  }
+});
+
+test('P0 TH & ID Hotfix: safe RSS media extraction, verified category feeds, and pure TH/ID labels', async () => {
+  const { extractSafeRssImage, VERIFIED_REGIONAL_FEEDS } = await import('../server/vistaRegionalFeeds.js');
+  const { CATEGORY_LOCALE_LABELS } = await import('../src/lib/i18n.js');
+  const { CATEGORIES } = await import('../src/types.js');
+
+  // 1. enclosure image
+  const fromEnc = extractSafeRssImage({
+    enclosure: { url: 'https://img.antaranews.com/cache/1200x800/photo.jpg', type: 'image/jpeg' },
+  });
+  assert.equal(fromEnc.imageSource, 'enclosure');
+  assert.equal(fromEnc.imageUrl, 'https://img.antaranews.com/cache/1200x800/photo.jpg');
+
+  // 2. media:content array picks widest valid image & skips video
+  const fromMedia = extractSafeRssImage({
+    mediaContent: [
+      { $: { url: 'https://cdn.matichon.co.th/video.mp4', type: 'video/mp4', width: '1920' } },
+      { $: { url: 'https://cdn.matichon.co.th/thumb.jpg', type: 'image/jpeg', width: '400' } },
+      { $: { url: 'https://cdn.matichon.co.th/hero.jpg', type: 'image/jpeg', width: '1200' } },
+    ],
+  });
+  assert.equal(fromMedia.imageSource, 'media_content');
+  assert.equal(fromMedia.imageUrl, 'https://cdn.matichon.co.th/hero.jpg');
+
+  // 3. media:thumbnail object
+  const fromThumb = extractSafeRssImage({
+    mediaThumbnail: { $: { url: '//www.cnnindonesia.com/img/lead.jpg' } },
+  });
+  assert.equal(fromThumb.imageSource, 'media_thumbnail');
+  assert.equal(fromThumb.imageUrl, 'https://www.cnnindonesia.com/img/lead.jpg');
+
+  // 4. HTML img skips tracking pixel and picks real photo
+  const fromHtml = extractSafeRssImage({
+    contentEncoded:
+      '<p><img src="https://tracker.example.com/1x1.gif"><img src="https://www.prachachat.net/wp-content/uploads/lead.webp"></p>',
+  });
+  assert.equal(fromHtml.imageSource, 'html_img');
+  assert.equal(fromHtml.imageUrl, 'https://www.prachachat.net/wp-content/uploads/lead.webp');
+
+  // 5. Blocks unsafe schemes, svg/ico, private hosts
+  assert.equal(extractSafeRssImage({ enclosure: { url: 'javascript:alert(1)' } }).imageUrl, '');
+  assert.equal(extractSafeRssImage({ enclosure: { url: 'data:image/png;base64,AAAA' } }).imageUrl, '');
+  assert.equal(extractSafeRssImage({ enclosure: { url: 'https://evil.example/icon.svg' } }).imageUrl, '');
+  assert.equal(extractSafeRssImage({ enclosure: { url: 'http://127.0.0.1/secret.jpg' } }).imageUrl, '');
+  assert.equal(extractSafeRssImage({ enclosure: { url: 'http://localhost/local.jpg' } }).imageUrl, '');
+
+  // 6. Verified TH & ID feeds cover broad categories and strictly isolate countries
+  const thFeeds = VERIFIED_REGIONAL_FEEDS.filter((f) => f.countryCode === 'TH' && f.feedEnabled);
+  const idFeeds = VERIFIED_REGIONAL_FEEDS.filter((f) => f.countryCode === 'ID' && f.feedEnabled);
+  assert.ok(thFeeds.length >= 15, `Expected >=15 TH feeds, got ${thFeeds.length}`);
+  assert.ok(idFeeds.length >= 25, `Expected >=25 ID feeds, got ${idFeeds.length}`);
+  assert.ok(thFeeds.every((f) => f.language === 'th'));
+  assert.ok(idFeeds.every((f) => f.language === 'id'));
+  assert.ok(new Set(thFeeds.map((f) => f.defaultCategory)).size >= 8);
+  assert.ok(new Set(idFeeds.map((f) => f.defaultCategory)).size >= 11);
+
+  // 7. Pure TH/ID category labels exist for all categories with zero Vietnamese diacritics
+  const vnDiacritics = /[ăâđêôơưàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]/i;
+  for (const catId of ['all', ...CATEGORIES.map((c) => c.id)]) {
+    const thLabel = CATEGORY_LOCALE_LABELS.th[catId];
+    const idLabel = CATEGORY_LOCALE_LABELS.id[catId];
+    assert.ok(thLabel && thLabel.length > 0, `Missing TH label for ${catId}`);
+    assert.ok(idLabel && idLabel.length > 0, `Missing ID label for ${catId}`);
+    assert.equal(vnDiacritics.test(thLabel), false, `Vietnamese char leaked into TH label: ${thLabel}`);
+    assert.equal(vnDiacritics.test(idLabel), false, `Vietnamese char leaked into ID label: ${idLabel}`);
   }
 });
 

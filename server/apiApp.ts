@@ -4203,6 +4203,26 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     'wp.com',
     'cloudfront.net',
     'akamaized.net',
+    // Verified Thailand press CDNs
+    'matichon.co.th',
+    'prachachat.net',
+    'thestandard.co',
+    'brandinside.asia',
+    'beartai.com',
+    'techsauce.co',
+    'workpointtoday.com',
+    'chiangmainews.co.th',
+    // Verified Indonesia press CDNs
+    'antaranews.com',
+    'cnnindonesia.com',
+    'cnbcindonesia.com',
+    'detik.com',
+    'detik.net.id',
+    'republika.co.id',
+    'liputan6.com',
+    'liputan6.id',
+    'klimg.com',
+    'merdeka.com',
   ];
 
   const isAllowedImageProxyUrl = (rawUrl: string): URL | null => {
@@ -6485,27 +6505,36 @@ Trả về JSON thuần theo mẫu:
 
   // Public read-only verified regional feed cards for /vi, /th, /id immediate reading.
   // Keeps /api/content-studio/regional-feeds strictly staff-only.
-  // Never mixes countries, never hotlinks third-party press images, never disguises RSS links as VISTA24 editorials.
+  // Never mixes countries, never fabricates stock photos, returns only verified RSS metadata & media URLs.
   router.get('/vista/regional-feed', async (req, res) => {
     const countryCode = normalizeCountryCode(req.query.countryCode);
     const rawScope = String(req.query.scope || 'all').toLowerCase();
     const scope: 'all' | 'national' | 'local' =
       rawScope === 'national' || rawScope === 'local' ? rawScope : 'all';
     const locality = typeof req.query.locality === 'string' ? req.query.locality.trim() : undefined;
-    const limit = Math.min(Math.max(Number(req.query.limit || 24), 1), 40);
+    const categoryFilter = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
+    const limit = Math.min(Math.max(Number(req.query.limit || 160), 1), 240);
 
     await hydrateOriginalContentFromDurableStore().catch(() => false);
     const publishedEditions = listOriginalContent({ publishedOnly: true, countryCode });
     const feed = await fetchVerifiedRegionalFeeds(countryCode, {
       scope,
       locality,
-      limitPerSource: 10,
+      limitPerSource: 12,
     }).catch(() => null);
 
-    const safeItems = (feed?.articles || [])
+    const nowMs = Date.now();
+    const rawPool = (feed?.articles || [])
       .filter((a) => a.countryCode === countryCode && /^https?:\/\//i.test(a.url))
-      .slice(0, limit)
-      .map((a) => ({
+      .filter((a) => !categoryFilter || categoryFilter === 'all' || a.category === categoryFilter);
+
+    const sortedPool = [...rawPool].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+    const safeItems = sortedPool.slice(0, limit).map((a, idx) => {
+      const safeImg =
+        typeof a.imageUrl === 'string' && /^https?:\/\//i.test(a.imageUrl) ? a.imageUrl : '';
+      const pubMs = Date.parse(a.publishedAt);
+      const isRecent = Number.isFinite(pubMs) && nowMs - pubMs <= 3 * 60 * 60 * 1000;
+      return {
         id: a.id,
         countryCode: a.countryCode,
         language: a.language,
@@ -6515,12 +6544,20 @@ Trả về JSON thuần theo mẫu:
         domain: a.domain,
         rightsStatus: a.rightsStatus,
         title: a.title,
-        excerpt: String(a.excerptWithinRights || '').slice(0, 260),
+        excerpt: String(a.excerptWithinRights || '').slice(0, 320),
         url: a.url,
+        imageUrl: safeImg,
+        ...(a.imageSource && safeImg ? { imageSource: a.imageSource } : {}),
         publishedAt: a.publishedAt,
+        author: a.author || a.outlet,
         category: a.category,
+        clusterId: a.clusterId,
+        duplicateCount: a.duplicateCount,
+        isBreaking: isRecent && (idx < 6 || a.duplicateCount >= 2),
+        isFeatured: Boolean(safeImg) && (idx < 8 || a.duplicateCount >= 2),
         origin: 'verified_external_rss' as const,
-      }));
+      };
+    });
 
     const healthyFeedCount = (feed?.sourceHealth || []).filter((s) => s.ok && s.itemCount > 0).length;
     const totalFeedCount = (feed?.sourceHealth || []).length;

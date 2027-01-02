@@ -71,6 +71,7 @@ interface EditorialImageProps {
   className?: string;
   priority?: boolean;
   preferProxy?: boolean;
+  allowStockFallback?: boolean;
 }
 
 export const EditorialImage: React.FC<EditorialImageProps> = ({
@@ -80,6 +81,7 @@ export const EditorialImage: React.FC<EditorialImageProps> = ({
   className = 'w-full h-full object-cover',
   priority = false,
   preferProxy = false,
+  allowStockFallback = true,
 }) => {
   const fallbackSrc = CATEGORY_FALLBACKS[category] || CATEGORY_FALLBACKS['thoi-su'];
   const rawClean = src && src.trim() ? src.trim() : '';
@@ -108,9 +110,11 @@ export const EditorialImage: React.FC<EditorialImageProps> = ({
       ? cleanSrc
       : stage === 'proxy' && cleanSrc
         ? `/api/news/image-proxy?url=${encodeURIComponent(cleanSrc)}`
-        : fallbackSrc;
+        : allowStockFallback
+          ? fallbackSrc
+          : '';
 
-  if (failedCompletely) {
+  if (failedCompletely || !currentSrc) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-gradient-to-br from-stone-200 to-stone-300 dark:from-stone-800 dark:to-stone-900 text-stone-500 dark:text-stone-400 p-4 text-center ${className}`}
@@ -134,14 +138,14 @@ export const EditorialImage: React.FC<EditorialImageProps> = ({
         if (useProxyFirst) {
           if (stage === 'proxy' && isExternal) {
             setStage('direct');
-          } else if (stage !== 'fallback') {
+          } else if (stage !== 'fallback' && allowStockFallback) {
             setStage('fallback');
           } else {
             setFailedCompletely(true);
           }
         } else if (stage === 'direct' && isExternal) {
           setStage('proxy');
-        } else if (stage !== 'fallback') {
+        } else if (stage !== 'fallback' && allowStockFallback) {
           setStage('fallback');
         } else {
           setFailedCompletely(true);

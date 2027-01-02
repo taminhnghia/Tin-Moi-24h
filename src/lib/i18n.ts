@@ -322,3 +322,242 @@ export function formatCacheAgeLabel(ageSec: number | null | undefined, locale: U
   if (locale === 'en') return `${hrs}h ago`;
   return `${hrs} giờ trước`;
 }
+
+export const CATEGORY_LOCALE_LABELS: Record<UiLocale, Record<string, string>> = {
+  vi: {
+    all: 'Tất cả',
+    'thoi-su': 'Thời sự',
+    'the-gioi': 'Thế giới',
+    'kinh-doanh': 'Kinh doanh',
+    'bat-dong-san': 'Bất động sản',
+    'cong-nghe': 'Công nghệ',
+    xe: 'Xe',
+    'the-thao': 'Thể thao',
+    'giai-tri': 'Giải trí',
+    'phap-luat': 'Pháp luật',
+    'giao-duc': 'Giáo dục',
+    'suc-khoe': 'Sức khỏe',
+    'du-lich': 'Du lịch',
+  },
+  en: {
+    all: 'All',
+    'thoi-su': 'Current Affairs',
+    'the-gioi': 'World',
+    'kinh-doanh': 'Business',
+    'bat-dong-san': 'Real Estate',
+    'cong-nghe': 'Technology',
+    xe: 'Auto',
+    'the-thao': 'Sports',
+    'giai-tri': 'Entertainment',
+    'phap-luat': 'Law',
+    'giao-duc': 'Education',
+    'suc-khoe': 'Health',
+    'du-lich': 'Travel',
+  },
+  th: {
+    all: 'ทั้งหมด',
+    'thoi-su': 'ข่าวทั่วไป',
+    'the-gioi': 'ต่างประเทศ',
+    'kinh-doanh': 'ธุรกิจ',
+    'bat-dong-san': 'อสังหาฯ',
+    'cong-nghe': 'เทคโนโลยี',
+    xe: 'ยานยนต์',
+    'the-thao': 'กีฬา',
+    'giai-tri': 'บันเทิง',
+    'phap-luat': 'การเมือง & กฎหมาย',
+    'giao-duc': 'การศึกษา',
+    'suc-khoe': 'สุขภาพ',
+    'du-lich': 'ท่องเที่ยว',
+  },
+  id: {
+    all: 'Semua',
+    'thoi-su': 'Nasional',
+    'the-gioi': 'Internasional',
+    'kinh-doanh': 'Ekonomi',
+    'bat-dong-san': 'Properti',
+    'cong-nghe': 'Teknologi',
+    xe: 'Otomotif',
+    'the-thao': 'Olahraga',
+    'giai-tri': 'Hiburan',
+    'phap-luat': 'Hukum',
+    'giao-duc': 'Pendidikan',
+    'suc-khoe': 'Kesehatan',
+    'du-lich': 'Wisata',
+  },
+};
+
+export function getLocalizedCategoryLabel(catId: string, locale: UiLocale): string {
+  return CATEGORY_LOCALE_LABELS[locale]?.[catId] || CATEGORY_LOCALE_LABELS.en[catId] || catId;
+}
+
+export function formatRelativeTimeLocale(isoDate: string, locale: UiLocale): string {
+  if (!isoDate) return '';
+  const ts = new Date(isoDate).getTime();
+  if (Number.isNaN(ts)) return '';
+  const diffMs = Date.now() - ts;
+  if (diffMs < -60_000) return '';
+  const mins = Math.max(1, Math.floor(Math.max(0, diffMs) / 60000));
+  if (mins < 60) {
+    if (locale === 'th') return `${mins} นาทีที่แล้ว`;
+    if (locale === 'id') return `${mins} mnt lalu`;
+    if (locale === 'en') return `${mins}m ago`;
+    return `${mins} phút trước`;
+  }
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) {
+    if (locale === 'th') return `${hours} ชม. ที่แล้ว`;
+    if (locale === 'id') return `${hours} jam lalu`;
+    if (locale === 'en') return `${hours}h ago`;
+    return `${hours} giờ trước`;
+  }
+  const days = Math.floor(hours / 24);
+  if (locale === 'th') return `${days} วันที่แล้ว`;
+  if (locale === 'id') return `${days} hr lalu`;
+  if (locale === 'en') return `${days}d ago`;
+  return `${days} ngày trước`;
+}
+
+export const HOME_LOCALE_TEXT: Record<
+  UiLocale,
+  {
+    categoriesNav: string;
+    home: string;
+    myFeed: string;
+    latest: string;
+    featured: string;
+    multiSource: string;
+    readStory: string;
+    quickBrief: string;
+    hideBrief: string;
+    compare: string;
+    loadMore: (n: number) => string;
+    collapseTo8: string;
+    noMatches: string;
+    resetFilters: string;
+    filters: string;
+    modules: string;
+    scan: string;
+    quickSummaryTitle: string;
+    sourcesCount: (n: number) => string;
+    allScope: string;
+    nationalScope: string;
+    localScope: string;
+    regionalNotice: string;
+    localHabitsTitle: string;
+    guidesRelaxTitle: string;
+    offlinePackTitle: string;
+  }
+> = {
+  vi: {
+    categoriesNav: 'Chuyên mục tin tức',
+    home: 'Trang chủ',
+    myFeed: 'Theo dõi',
+    latest: 'Mới nhất',
+    featured: 'Nổi bật',
+    multiSource: 'Nhiều nguồn',
+    readStory: 'Đọc chi tiết',
+    quickBrief: 'Tóm tắt nhanh',
+    hideBrief: 'Ẩn tóm tắt',
+    compare: 'So sánh',
+    loadMore: (n) => `Xem thêm tin (còn ${n} bài)`,
+    collapseTo8: 'Thu gọn về 8 tin',
+    noMatches: 'Không tìm thấy bài viết phù hợp',
+    resetFilters: 'Xem tất cả tin mới',
+    filters: 'Bộ lọc',
+    modules: 'Phân hệ',
+    scan: 'Đọc nhanh',
+    quickSummaryTitle: '3 ý chính tóm tắt nhanh',
+    sourcesCount: (n) => `Kiểm chứng ${n} nguồn`,
+    allScope: 'Tất cả',
+    nationalScope: 'Toàn quốc',
+    localScope: 'Địa phương',
+    regionalNotice: 'Nguồn báo chí Việt Nam xác minh.',
+    localHabitsTitle: 'Chuỗi đọc & Nghe mỗi ngày',
+    guidesRelaxTitle: 'Góc Cẩm nang & Thư giãn',
+    offlinePackTitle: 'Đọc máy bay · Flashcards · Thông báo',
+  },
+  en: {
+    categoriesNav: 'News categories',
+    home: 'Home',
+    myFeed: 'My Feed',
+    latest: 'Latest',
+    featured: 'Featured',
+    multiSource: 'Multi-source',
+    readStory: 'Read Story',
+    quickBrief: 'Quick brief',
+    hideBrief: 'Hide brief',
+    compare: 'Compare',
+    loadMore: (n) => `Load more (${n} remaining)`,
+    collapseTo8: 'Collapse to 8',
+    noMatches: 'No matching stories found',
+    resetFilters: 'Reset filters',
+    filters: 'Filters',
+    modules: 'Modules',
+    scan: 'Scan',
+    quickSummaryTitle: '3-Point Quick Summary',
+    sourcesCount: (n) => `${n} sources`,
+    allScope: 'All',
+    nationalScope: 'National',
+    localScope: 'Local',
+    regionalNotice: 'Verified news sources.',
+    localHabitsTitle: 'Daily Habit & Audio',
+    guidesRelaxTitle: 'Guides, Humor & Quiz',
+    offlinePackTitle: 'Offline Pack · Vocab · Alerts',
+  },
+  th: {
+    categoriesNav: 'หมวดหมู่ข่าว',
+    home: 'หน้าแรก',
+    myFeed: 'ติดตาม',
+    latest: 'ล่าสุด',
+    featured: 'ข่าวเด่น',
+    multiSource: 'หลายแหล่งข่าว',
+    readStory: 'อ่านข่าวเต็ม',
+    quickBrief: 'สรุปย่อ',
+    hideBrief: 'ซ่อนสรุป',
+    compare: 'เปรียบเทียบ',
+    loadMore: (n) => `โหลดข่าวเพิ่ม (เหลือ ${n} ข่าว)`,
+    collapseTo8: 'ย่อเหลือ 8 ข่าว',
+    noMatches: 'ไม่พบข่าวที่ตรงกับคำค้นหา',
+    resetFilters: 'ดูข่าวทั้งหมด',
+    filters: 'ตัวกรอง',
+    modules: 'โมดูล',
+    scan: 'อ่านเร็ว',
+    quickSummaryTitle: 'สรุป 3 ประเด็นสำคัญ',
+    sourcesCount: (n) => `ยืนยัน ${n} แหล่งข่าว`,
+    allScope: 'ทั้งหมด',
+    nationalScope: 'ทั่วประเทศ',
+    localScope: 'ท้องถิ่น',
+    regionalNotice: 'ข่าวประเทศไทยจากแหล่งข่าว RSS ที่ตรวจสอบแล้ว (ไม่ผสมข่าวเวียดนาม)',
+    localHabitsTitle: 'การอ่านประจำวันและเสียง',
+    guidesRelaxTitle: 'คู่มือและมุมพักผ่อน',
+    offlinePackTitle: 'ออฟไลน์ · คำศัพท์ · แจ้งเตือน',
+  },
+  id: {
+    categoriesNav: 'Kategori berita',
+    home: 'Beranda',
+    myFeed: 'Ikuti',
+    latest: 'Terbaru',
+    featured: 'Unggulan',
+    multiSource: 'Banyak sumber',
+    readStory: 'Baca Berita',
+    quickBrief: 'Ringkasan',
+    hideBrief: 'Tutup ringkasan',
+    compare: 'Bandingkan',
+    loadMore: (n) => `Muat lebih banyak (${n} tersisa)`,
+    collapseTo8: 'Ringkas ke 8 berita',
+    noMatches: 'Tidak ada berita yang cocok',
+    resetFilters: 'Lihat semua berita',
+    filters: 'Filter',
+    modules: 'Modul',
+    scan: 'Ringkas',
+    quickSummaryTitle: '3 Poin Ringkasan Cepat',
+    sourcesCount: (n) => `Terverifikasi ${n} sumber`,
+    allScope: 'Semua',
+    nationalScope: 'Nasional',
+    localScope: 'Daerah',
+    regionalNotice: 'Berita Indonesia dari sumber RSS terverifikasi (tanpa campuran berita Vietnam)',
+    localHabitsTitle: 'Kebiasaan Baca & Audio',
+    guidesRelaxTitle: 'Panduan & Santai',
+    offlinePackTitle: 'Offline · Kosakata · Notifikasi',
+  },
+};

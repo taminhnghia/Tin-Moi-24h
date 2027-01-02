@@ -65,7 +65,16 @@ import {
   UserProfile,
   UserRole,
 } from './types';
-import { formatRelativeTime, resolveUiLocale, t, tLocale } from './lib/i18n';
+import {
+  formatCacheAgeLabel,
+  formatRelativeTime,
+  formatRelativeTimeLocale,
+  getLocalizedCategoryLabel,
+  HOME_LOCALE_TEXT,
+  resolveUiLocale,
+  t,
+  tLocale,
+} from './lib/i18n';
 import { APP_VERSION } from './lib/version';
 import {
   cacheFeedLocally,
@@ -95,7 +104,6 @@ import {
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { BrandLogo } from './components/BrandLogo';
 import { CountrySwitcher } from './components/CountrySwitcher';
-import { RegionalMarketView } from './components/RegionalMarketView';
 import { VnNativeEditionStrip } from './components/VnNativeEditionStrip';
 import type { SuperAppTab } from './lib/superAppConfig';
 import {
@@ -375,6 +383,19 @@ export default function App() {
       return 'vi';
     }
   });
+  const uiLocale = resolveUiLocale(activeMarket, lang);
+  const homeTxt = HOME_LOCALE_TEXT[uiLocale];
+  const [regionalScope, setRegionalScope] = useState<'all' | 'national' | 'local'>('all');
+  const [regionalRssArticles, setRegionalRssArticles] = useState<NewsArticle[]>([]);
+  const [regionalPublishedArticles, setRegionalPublishedArticles] = useState<NewsArticle[]>([]);
+  const [regionalLoading, setRegionalLoading] = useState<boolean>(false);
+  const [regionalMeta, setRegionalMeta] = useState<{
+    freshness: 'fresh' | 'stale' | 'empty';
+    cacheAgeSec: number | null;
+    healthyFeedCount: number;
+    totalFeedCount: number;
+    verifiedArticleCount: number;
+  } | null>(null);
   const [activeView, setActiveView] = useState<AppView>(() => {
     try {
       const parsed = parseSeoLocation(window.location.pathname, window.location.search);
@@ -1243,8 +1264,167 @@ export default function App() {
     };
   }, [activeView, selectedArticle, fetchLiveFeeds, fetchCmsArticles, userProfile]);
 
-  // Combine published CMS articles + live RSS articles (deduplicated)
+  // Fetch isolated native RSS + published editions for TH and ID (ZERO VN mixing!)
+  const fetchRegionalMarketFeed = useCallback(
+    async (marketCode: MarketCode, scope: 'all' | 'national' | 'local' = 'all') => {
+      if (marketCode === 'VN') return;
+      setRegionalLoading(true);
+      try {
+        const [rssRes, edRes] = await Promise.all([
+          fetch(
+            `/api/vista/regional-feed?countryCode=${encodeURIComponent(marketCode)}&scope=${encodeURIComponent(scope)}&limit=200`,
+          ),
+          fetch(
+            `/api/content-studio?publishedOnly=true&countryCode=${encodeURIComponent(marketCode)}`,
+          ).catch(() => null),
+        ]);
+        const validCategories = new Set<string>(CATEGORIES.map((c) => c.id));
+        const expectedLang = marketCode === 'TH' ? 'th' : 'id';
+
+        if (rssRes.ok) {
+          const data = await rssRes.json();
+          const items = Array.isArray(data.items) ? data.items : [];
+          const mapped: NewsArticle[] = items
+            .filter(
+              (a: Record<string, unknown>) =>
+                a.countryCode === marketCode &&
+                typeof a.url === 'string' &&
+                /^https?:\/\//i.test(a.url),
+            )
+            .map((a: Record<string, unknown>) => {
+              const rawCat = String(a.category || 'thoi-su');
+              const category: CategoryId = validCategories.has(rawCat)
+                ? (rawCat as CategoryId)
+                : 'thoi-su';
+              const rawImg = typeof a.imageUrl === 'string' ? a.imageUrl.trim() : '';
+              const safeImg = /^https?:\/\//i.test(rawImg) ? rawImg : '';
+              const locality = String(a.locality || '');
+              const scopeLabel = String(a.scope || 'national');
+              const outlet = String(a.outlet || a.domain || '');
+              return {
+                id: String(a.id || ''),
+                titleVi: String(a.title || ''),
+                titleEn: String(a.title || ''),
+                summaryVi: String(a.excerpt || ''),
+                summaryEn: String(a.excerpt || ''),
+                contentVi: String(a.excerpt || ''),
+                contentEn: String(a.excerpt || ''),
+                category,
+                sourceName: outlet,
+                sourceUrl: String(a.url || ''),
+                imageUrl: safeImg,
+                tags: [scopeLabel, locality, outlet].filter(Boolean),
+                status: 'published' as const,
+                isBreaking: Boolean(a.isBreaking),
+                isFeatured: Boolean(a.isFeatured),
+                aiClassified: false,
+                authorId: 'regional-rss',
+                authorName: String(a.author || outlet),
+                viewsCount: 0,
+                publishedAt: typeof a.publishedAt === 'string' ? a.publishedAt : '',
+                origin: 'rss' as const,
+              };
+            });
+          setRegionalRssArticles(mapped);
+          const rd = data.readiness || {};
+          setRegionalMeta({
+            freshness: (data.freshness || rd.freshness || (mapped.length > 0 ? 'fresh' : 'empty')) as
+              | 'fresh'
+              | 'stale'
+              | 'empty',
+            cacheAgeSec:
+              typeof data.cacheAgeSec === 'number'
+                ? data.cacheAgeSec
+                : typeof rd.cacheAgeSec === 'number'
+                  ? rd.cacheAgeSec
+                  : null,
+            healthyFeedCount: Number(rd.healthyFeedCount || 0),
+            totalFeedCount: Number(rd.totalFeedCount || 0),
+            verifiedArticleCount: Number(rd.verifiedArticleCount || mapped.length),
+          });
+        }
+
+        if (edRes && edRes.ok) {
+          const edData = await edRes.json();
+          const editions = Array.isArray(edData.items) ? edData.items : [];
+          const mappedEd: NewsArticle[] = editions
+            .filter((e: Record<string, unknown>) => e.countryCode === marketCode && e.language === expectedLang)
+            .map((e: Record<string, unknown>) => {
+              const rawCat = String(e.category || 'thoi-su');
+              const category: CategoryId = validCategories.has(rawCat)
+                ? (rawCat as CategoryId)
+                : 'thoi-su';
+              const sources = Array.isArray(e.sources) ? (e.sources as Record<string, unknown>[]) : [];
+              const firstSrc = sources[0];
+              const summary = String(e.leadSummary || e.impact || '');
+              const body = [
+                e.leadSummary,
+                Array.isArray(e.keyFacts) ? e.keyFacts.join('\n') : '',
+                e.context,
+                e.impact,
+              ]
+                .filter(Boolean)
+                .join('\n\n');
+              return {
+                id: String(e.id || ''),
+                titleVi: String(e.headline || ''),
+                titleEn: String(e.headline || ''),
+                summaryVi: summary,
+                summaryEn: summary,
+                contentVi: body,
+                contentEn: body,
+                category,
+                sourceName: 'VISTA24',
+                sourceUrl: typeof firstSrc?.url === 'string' && /^https?:\/\//i.test(firstSrc.url) ? firstSrc.url : '',
+                imageUrl: '',
+                tags: ['VISTA24', String(e.locality || '')].filter(Boolean),
+                status: 'published' as const,
+                isBreaking: false,
+                isFeatured: true,
+                aiClassified: false,
+                authorId: 'vista24-editorial',
+                authorName: 'VISTA24',
+                viewsCount: 0,
+                publishedAt: typeof e.publishedAt === 'string' ? e.publishedAt : '',
+                origin: 'cms' as const,
+              };
+            });
+          setRegionalPublishedArticles(mappedEd);
+        } else {
+          setRegionalPublishedArticles([]);
+        }
+      } catch {
+        setRegionalMeta((prev) => prev || { freshness: 'empty', cacheAgeSec: null, healthyFeedCount: 0, totalFeedCount: 0, verifiedArticleCount: 0 });
+      } finally {
+        setRegionalLoading(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (activeMarket === 'VN') return;
+    setRegionalRssArticles([]);
+    setRegionalPublishedArticles([]);
+    void fetchRegionalMarketFeed(activeMarket, regionalScope);
+  }, [activeMarket, regionalScope, fetchRegionalMarketFeed]);
+
+  // Combine published CMS articles + live RSS articles per activeMarket (STRICT country isolation!)
   const mergedArticles = useMemo(() => {
+    if (activeMarket !== 'VN') {
+      const map = new Map<string, NewsArticle>();
+      for (const ed of regionalPublishedArticles) {
+        if (ed.id) map.set(ed.id, ed);
+      }
+      for (const rss of regionalRssArticles) {
+        if (rss.id && !map.has(rss.id)) {
+          map.set(rss.id, rss);
+        }
+      }
+      return Array.from(map.values()).sort(
+        (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
+      );
+    }
     const publishedCms = cmsArticles.filter((a) => a.status === 'published');
     const map = new Map<string, NewsArticle>();
     for (const art of publishedCms) {
@@ -1258,7 +1438,7 @@ export default function App() {
     return Array.from(map.values()).sort(
       (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
     );
-  }, [cmsArticles, liveRssArticles]);
+  }, [activeMarket, regionalPublishedArticles, regionalRssArticles, cmsArticles, liveRssArticles]);
 
   const pushSeoPath = useCallback((nextPath: string, replace = false) => {
     if (typeof window === 'undefined') return;
@@ -1302,6 +1482,11 @@ export default function App() {
       setActiveView('home');
       setFeedMode('all');
       setSelectedCategory('all');
+      setSelectedSource('all');
+      setSearchQuery('');
+      setActiveWatchKeyword(null);
+      setLocalOnly(false);
+      setRegionalScope('all');
       if (typeof document !== 'undefined') {
         document.documentElement.lang = MARKET_CONFIGS[code].htmlLang;
       }
@@ -1547,8 +1732,11 @@ export default function App() {
     });
   }, [mergedArticles, myFeedPrefs]);
 
-  // Auto-clustered Hot Unfolding Event Timelines across multiple Vietnamese newspapers
-  const eventClusters = useMemo(() => buildEventClusters(mergedArticles, 7), [mergedArticles]);
+  // Auto-clustered Hot Unfolding Event Timelines strictly scoped to the active market & locale
+  const eventClusters = useMemo(
+    () => buildEventClusters(mergedArticles, 7, uiLocale),
+    [mergedArticles, uiLocale],
+  );
 
   const handleAddWatchKeyword = useCallback(
     (kw: string) => {
@@ -1603,10 +1791,10 @@ export default function App() {
     searchQuery,
   ]);
 
-  // Automatic Turbo VI -> EN headline translation whenever user switches to EN mode (0ms cache + ~350ms server batch)
+  // Automatic Turbo VI -> EN headline translation whenever user switches to EN mode on VN market
   const enTranslatingIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (lang !== 'en' || filteredArticles.length === 0) return;
+    if (activeMarket !== 'VN' || lang !== 'en' || filteredArticles.length === 0) return;
 
     const cachedMap = loadCachedEnHeadlines();
     const visibleSlice = filteredArticles.slice(0, 18);
@@ -1768,13 +1956,13 @@ export default function App() {
     }
   }, [history, mergedArticles]);
 
-  // Trigger AI recommendations automatically once articles arrive (when online)
+  // Trigger AI recommendations automatically once VN articles arrive (when online)
   useEffect(() => {
-    if (isOnline && mergedArticles.length > 0 && !recsFetchedOnceRef.current) {
+    if (activeMarket === 'VN' && isOnline && mergedArticles.length > 0 && !recsFetchedOnceRef.current) {
       recsFetchedOnceRef.current = true;
       void fetchAiRecommendations();
     }
-  }, [isOnline, mergedArticles.length, fetchAiRecommendations]);
+  }, [activeMarket, isOnline, mergedArticles.length, fetchAiRecommendations]);
 
   // Record reading history (local + Firestore if signed in)
   const recordHistory = useCallback(
@@ -1866,12 +2054,16 @@ export default function App() {
       setActiveView('home');
       setFeedMode('all');
       setSelectedCategory(cat);
-      pushSeoPath(buildCategorySeoPath(cat));
+      if (activeMarket === 'VN') {
+        pushSeoPath(buildCategorySeoPath(cat));
+      } else {
+        pushSeoPath(buildMarketPath(activeMarket));
+      }
       if (typeof window !== 'undefined' && window.scrollY > 120) {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     },
-    [pushSeoPath]
+    [activeMarket, pushSeoPath]
   );
 
   const handleUpdateMyFeed = useCallback((next: MyFeedPreferences) => {
@@ -2235,10 +2427,7 @@ export default function App() {
     }
   };
 
-  const getCategoryLabel = (catId: CategoryId) => {
-    const found = CATEGORIES.find((c) => c.id === catId);
-    return lang === 'vi' ? found?.labelVi || catId : found?.labelEn || catId;
-  };
+  const getCategoryLabel = (catId: CategoryId) => getLocalizedCategoryLabel(catId, uiLocale);
 
   // Smart near-duplicate clustering & multi-source verification signal
   const dedupedGroups = useMemo(
@@ -2395,14 +2584,14 @@ export default function App() {
         counts.set(art.category, (counts.get(art.category) || 0) + 1);
       }
       const tabs: { id: string; label: string; count: number }[] = [
-        { id: 'all', label: lang === 'vi' ? 'Tất cả' : 'All', count: streamStories.length },
+        { id: 'all', label: getLocalizedCategoryLabel('all', uiLocale), count: streamStories.length },
       ];
       for (const cat of CATEGORIES) {
         const count = counts.get(cat.id) || 0;
         if (count > 0) {
           tabs.push({
             id: cat.id,
-            label: lang === 'en' ? cat.labelEn : cat.labelVi,
+            label: getLocalizedCategoryLabel(cat.id, uiLocale),
             count,
           });
         }
@@ -2411,18 +2600,18 @@ export default function App() {
     }
 
     const tabs: { id: string; label: string; count: number }[] = [
-      { id: 'all', label: lang === 'vi' ? 'Mới nhất' : 'Latest', count: streamStories.length },
+      { id: 'all', label: homeTxt.latest, count: streamStories.length },
     ];
     const multiCount = streamStories.filter((a) => (verificationByArticleId.get(a.id)?.count || 0) >= 2).length;
     if (multiCount > 0) {
-      tabs.push({ id: 'multi', label: lang === 'vi' ? 'Nhiều nguồn' : 'Multi-source', count: multiCount });
+      tabs.push({ id: 'multi', label: homeTxt.multiSource, count: multiCount });
     }
     const featuredCount = streamStories.filter((a) => a.isFeatured).length;
     if (featuredCount > 0) {
-      tabs.push({ id: 'featured', label: lang === 'vi' ? 'Nổi bật' : 'Featured', count: featuredCount });
+      tabs.push({ id: 'featured', label: homeTxt.featured, count: featuredCount });
     }
     return tabs;
-  }, [streamStories, selectedCategory, lang, verificationByArticleId]);
+  }, [streamStories, selectedCategory, uiLocale, homeTxt.latest, homeTxt.multiSource, homeTxt.featured, verificationByArticleId]);
 
   const activeStreamTab = streamTabs.some((tabItem) => tabItem.id === streamTab) ? streamTab : 'all';
 
@@ -2790,17 +2979,17 @@ export default function App() {
         />
       )}
 
-      {/* Curated Vietnamese Press Main Category Menu — Sticky at top-0 on VN Home & Article Detail */}
-      {(activeMarket === 'VN' || Boolean(selectedArticle)) && activeView !== 'cms' && !readerZenMode && (
+      {/* Main Category Menu — Shared across VN / TH / ID with pure localized labels */}
+      {activeView !== 'cms' && !readerZenMode && (
         <nav
-          aria-label={lang === 'vi' ? 'Chuyên mục tin tức' : 'News categories'}
+          aria-label={homeTxt.categoriesNav}
           className="sticky top-0 z-30 border-b border-stone-200/90 dark:border-stone-800/80 bg-[#FDFCFA]/95 dark:bg-[#141210]/95 backdrop-blur-md shadow-[0_2px_10px_-6px_rgba(20,18,16,0.14)]"
         >
           <div className="max-w-7xl mx-auto px-3 sm:px-6 flex items-center gap-1.5 md:gap-2">
             {/* Compact brand icon appears only when scrolled past the main header */}
             {isNavStuck && (
               <a
-                href="/"
+                href={buildMarketPath(activeMarket)}
                 aria-label="VISTA24"
                 title="VISTA24"
                 onClick={(e) =>
@@ -2833,13 +3022,13 @@ export default function App() {
                 }}
               />
 
-              {/* Home icon sits tightly beside Theo dõi when main header is visible; swaps to V24 on scroll */}
+              {/* Home icon sits tightly beside My Feed when main header is visible; swaps to V24 on scroll */}
               <div className="flex items-center gap-1 shrink-0">
                 {!isNavStuck && (
                   <a
-                    href="/"
-                    aria-label={lang === 'vi' ? 'Trang chủ' : 'Home'}
-                    title={lang === 'vi' ? 'Trang chủ' : 'Home'}
+                    href={buildMarketPath(activeMarket)}
+                    aria-label={homeTxt.home}
+                    title={homeTxt.home}
                     onClick={(e) =>
                       handleSeoHrefClick(e, () => {
                         handleSelectCategoryNav('all');
@@ -2878,7 +3067,7 @@ export default function App() {
                       : 'font-medium text-stone-700 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171] hover:bg-[#B91C1C]/[0.08] dark:hover:bg-[#F87171]/15'
                   }`}
                 >
-                  {lang === 'vi' ? 'Theo dõi' : 'My Feed'}
+                  {homeTxt.myFeed}
                 </button>
               </div>
               {CATEGORIES.map((cat) => {
@@ -2886,7 +3075,7 @@ export default function App() {
                 return (
                   <a
                     key={cat.id}
-                    href={buildCategorySeoPath(cat.id)}
+                    href={activeMarket === 'VN' ? buildCategorySeoPath(cat.id) : buildMarketPath(activeMarket)}
                     ref={(el) => {
                       if (el) categoryTabRefs.current.set(cat.id, el);
                       else categoryTabRefs.current.delete(cat.id);
@@ -2898,7 +3087,7 @@ export default function App() {
                         : 'font-medium text-stone-700 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171] hover:bg-[#B91C1C]/[0.08] dark:hover:bg-[#F87171]/15'
                     }`}
                   >
-                    {lang === 'vi' ? cat.labelVi : cat.labelEn}
+                    {getLocalizedCategoryLabel(cat.id, uiLocale)}
                   </a>
                 );
               })}
@@ -2907,11 +3096,11 @@ export default function App() {
         </nav>
       )}
 
-      {/* Unified Single-Row Search & Action Toolbar (VN market only) */}
-      {activeMarket === 'VN' && !selectedArticle && activeView !== 'cms' && (
+      {/* Unified Single-Row Search & Action Toolbar — Shared across VN / TH / ID */}
+      {!selectedArticle && activeView !== 'cms' && (
         <div className="border-b border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/60">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex flex-col md:flex-row md:items-center md:justify-between gap-2">
-            {/* Left: Real full-width Search input + Local News + Collapsible Filter Toggle */}
+            {/* Left: Real full-width Search input + Local/Scope + Collapsible Filter Toggle */}
             <div className="flex items-center gap-1.5 w-full md:flex-1 md:min-w-0">
               <div className="relative flex-1 min-w-[140px] md:max-w-[300px]">
                 <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2919,32 +3108,51 @@ export default function App() {
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t(lang, 'searchPlaceholder')}
+                  placeholder={tLocale(uiLocale, 'searchPlaceholder')}
                   className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-red-700/30"
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={() => setLocalOnly((v) => !v)}
-                className={`hidden sm:inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                  localOnly
-                    ? 'border-[#B91C1C] bg-[#B91C1C] text-white font-semibold'
-                    : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-stone-700 dark:text-stone-200 hover:border-[#B91C1C]/45'
-                }`}
-              >
-                <MapPin className={`w-3.5 h-3.5 ${localOnly ? 'text-white' : 'text-[#B91C1C] dark:text-[#F87171]'}`} />
-                <span>{VN_LOCAL_REGIONS[selectedCityId]?.nameVi || 'TP.HCM'}</span>
-              </button>
+              {activeMarket === 'VN' ? (
+                <button
+                  type="button"
+                  onClick={() => setLocalOnly((v) => !v)}
+                  className={`hidden sm:inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    localOnly
+                      ? 'border-[#B91C1C] bg-[#B91C1C] text-white font-semibold'
+                      : 'border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-stone-700 dark:text-stone-200 hover:border-[#B91C1C]/45'
+                  }`}
+                >
+                  <MapPin className={`w-3.5 h-3.5 ${localOnly ? 'text-white' : 'text-[#B91C1C] dark:text-[#F87171]'}`} />
+                  <span>{VN_LOCAL_REGIONS[selectedCityId]?.nameVi || 'TP.HCM'}</span>
+                </button>
+              ) : (
+                <div className="hidden sm:inline-flex items-center rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 p-0.5 shrink-0">
+                  {(['all', 'national', 'local'] as const).map((sc) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() => setRegionalScope(sc)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
+                        regionalScope === sc
+                          ? 'bg-[#B91C1C] text-white'
+                          : 'text-stone-600 dark:text-stone-300 hover:text-[#B91C1C]'
+                      }`}
+                    >
+                      {sc === 'all' ? homeTxt.allScope : sc === 'national' ? homeTxt.nationalScope : homeTxt.localScope}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <button
                 type="button"
                 onClick={() => setShowVistaModulesNav(true)}
-                title={lang === 'vi' ? 'Mở 9 phân hệ VISTA24' : 'Open 9 VISTA24 Modules'}
+                title={homeTxt.modules}
                 className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F9F8F6] dark:bg-stone-950 text-stone-700 dark:text-stone-200 hover:border-[#B91C1C]/45 hover:text-[#B91C1C] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
               >
                 <LayoutGrid className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
-                <span className="hidden sm:inline">{lang === 'vi' ? 'Phân hệ' : 'Modules'}</span>
+                <span className="hidden sm:inline">{homeTxt.modules}</span>
               </button>
 
               <button
@@ -2972,7 +3180,7 @@ export default function App() {
                     }`}
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span>{lang === 'vi' ? 'Bộ lọc' : 'Filters'}</span>
+                    <span>{homeTxt.filters}</span>
                     {activeFilterCount > 0 && (
                       <span className="font-mono text-[10px] font-bold tabular-nums">({activeFilterCount})</span>
                     )}
@@ -2985,11 +3193,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setScanMode((m) => (m === 'scan' ? 'broadsheet' : 'scan'))}
-                  title={
-                    lang === 'vi'
-                      ? 'Chế độ Đọc nhanh kiểu Bloomberg: 1 dòng cốt lõi + số liệu + kiểm chứng'
-                      : 'Executive Scan Mode: rapid headline, takeaway & figure wire'
-                  }
+                  title={homeTxt.scan}
                   className={`hidden sm:inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                     scanMode === 'scan'
                       ? 'border-[#141210] dark:border-stone-100 bg-[#141210] dark:bg-stone-100 text-white dark:text-stone-950 font-semibold'
@@ -2997,7 +3201,7 @@ export default function App() {
                   }`}
                 >
                   <Zap className={`w-3.5 h-3.5 ${scanMode === 'scan' ? 'text-amber-400 dark:text-[#B91C1C]' : 'text-[#B91C1C] dark:text-[#F87171]'}`} />
-                  <span>{lang === 'vi' ? 'Đọc nhanh' : 'Scan'}</span>
+                  <span>{homeTxt.scan}</span>
                 </button>
               )}
             </div>
@@ -3031,7 +3235,7 @@ export default function App() {
                 className="tm24-press inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-[#161412] text-[11px] font-medium text-stone-800 dark:text-stone-200 whitespace-nowrap"
               >
                 <GitCommitHorizontal className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171] shrink-0" />
-                <span>{lang === 'vi' ? 'Sự kiện' : 'Events'}</span>
+                <span>{activeMarket === 'TH' ? 'เหตุการณ์' : activeMarket === 'ID' ? 'Peristiwa' : lang === 'vi' ? 'Sự kiện' : 'Events'}</span>
               </button>
 
               <button
@@ -3044,7 +3248,7 @@ export default function App() {
                 ) : (
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span>{lang === 'vi' ? 'Tiện ích' : 'Tools'}</span>
+                <span>{activeMarket === 'TH' ? 'เครื่องมือ' : activeMarket === 'ID' ? 'Alat' : lang === 'vi' ? 'Tiện ích' : 'Tools'}</span>
               </button>
             </div>
 
@@ -3056,7 +3260,7 @@ export default function App() {
                 className="tm24-press inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-[#141210] dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap"
               >
                 <PlaySquare className="w-3.5 h-3.5 text-red-400 dark:text-red-700" />
-                <span>{lang === 'vi' ? 'Tin Reels' : 'Reels'}</span>
+                <span>{activeMarket === 'VN' && lang === 'vi' ? 'Tin Reels' : 'Reels'}</span>
               </button>
 
               <button
@@ -3068,27 +3272,35 @@ export default function App() {
                 <span>Podcast</span>
               </button>
 
-              {/* Quick VI/EN Toggle */}
-              <button
-                type="button"
-                onClick={toggleLang}
-                className="tm24-press inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-[#161412] text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
-                title="Switch VI / EN"
-              >
-                <Languages className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
-                <span>{lang === 'vi' ? 'VI/EN' : 'EN/VI'}</span>
-              </button>
+              {/* Quick VI/EN Toggle (VN market only so TH/ID stay pure) */}
+              {activeMarket === 'VN' && (
+                <button
+                  type="button"
+                  onClick={toggleLang}
+                  className="tm24-press inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-[#F8F6F2] dark:bg-[#161412] text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
+                  title="Switch VI / EN"
+                >
+                  <Languages className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
+                  <span>{lang === 'vi' ? 'VI/EN' : 'EN/VI'}</span>
+                </button>
+              )}
 
               {/* Compact Refresh Icon */}
               <button
                 type="button"
-                onClick={() => void fetchLiveFeeds(true)}
-                disabled={syncingFeed}
-                title={t(lang, 'syncNow')}
-                aria-label={t(lang, 'syncNow')}
+                onClick={() =>
+                  void (activeMarket === 'VN'
+                    ? fetchLiveFeeds(true)
+                    : fetchRegionalMarketFeed(activeMarket, regionalScope))
+                }
+                disabled={activeMarket === 'VN' ? syncingFeed : regionalLoading}
+                title={tLocale(uiLocale, 'syncNow')}
+                aria-label={tLocale(uiLocale, 'syncNow')}
                 className="tm24-press inline-flex items-center justify-center w-8 h-8 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50 transition-colors"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingFeed ? 'animate-spin' : ''}`} />
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${(activeMarket === 'VN' ? syncingFeed : regionalLoading) ? 'animate-spin' : ''}`}
+                />
               </button>
 
               {/* Desktop Compact Utilities Popover (Timelines, Compare, Drive Audio, Offline Pack, Streak, Flashcards, Topics, Theme, Push, PWA) */}
@@ -3104,7 +3316,7 @@ export default function App() {
                   }`}
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
-                  <span>{lang === 'vi' ? 'Tiện ích' : 'Tools'}</span>
+                  <span>{activeMarket === 'TH' ? 'เครื่องมือ' : activeMarket === 'ID' ? 'Alat' : lang === 'vi' ? 'Tiện ích' : 'Tools'}</span>
                   <ChevronDown className={`w-3 h-3 transition-transform ${showDesktopToolsMenu ? 'rotate-180' : ''}`} />
                 </button>
 
@@ -3370,26 +3582,28 @@ export default function App() {
                 )}
               </div>
 
-              {/* Primary Gemini AI Classify & Translate CTA */}
-              <button
-                type="button"
-                onClick={handleRunAiClassification}
-                disabled={classifyingAI}
-                className="tm24-press inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] shadow-[0_1px_2px_rgba(185,28,28,0.24)] disabled:opacity-50 transition-colors whitespace-nowrap"
-              >
-                {classifyingAI ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
-                )}
-                <span>
-                  {classifyingAI
-                    ? t(lang, 'aiClassifying')
-                    : lang === 'vi'
-                      ? 'Dịch AI'
-                      : 'AI Classify'}
-                </span>
-              </button>
+              {/* Primary Gemini AI Classify & Translate CTA (VN market only; TH/ID are already native) */}
+              {activeMarket === 'VN' && (
+                <button
+                  type="button"
+                  onClick={handleRunAiClassification}
+                  disabled={classifyingAI}
+                  className="tm24-press inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] shadow-[0_1px_2px_rgba(185,28,28,0.24)] disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  {classifyingAI ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {classifyingAI
+                      ? t(lang, 'aiClassifying')
+                      : lang === 'vi'
+                        ? 'Dịch AI'
+                        : 'AI Classify'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -3734,17 +3948,6 @@ export default function App() {
             }}
             onOpenFlashcards={() => setShowFlashcardsModal(true)}
           />
-        ) : activeMarket !== 'VN' && activeView === 'home' ? (
-          <RegionalMarketView
-            market={activeMarket}
-            onSwitchToVietnam={() => handleSelectMarket('VN')}
-            onOpenSuperApp={(tab) => {
-              setSuperAppTab(tab);
-              setSelectedArticle(null);
-              setActiveView('superapp');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-          />
         ) : activeView === 'cms' ? (
           <AdminCMS
             lang={lang}
@@ -3906,7 +4109,51 @@ export default function App() {
               lang={lang}
             />
 
-            {loadingFeed && filteredArticles.length === 0 ? (
+            {activeMarket !== 'VN' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-stone-200/80 dark:border-stone-800/80 text-[11px] text-stone-600 dark:text-stone-400">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-stone-900 dark:text-stone-100">
+                    {MARKET_CONFIGS[activeMarket].label}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>{homeTxt.regionalNotice}</span>
+                  {regionalMeta && regionalMeta.healthyFeedCount > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums font-medium text-emerald-700 dark:text-emerald-400">
+                        {regionalMeta.healthyFeedCount}/{regionalMeta.totalFeedCount} RSS
+                      </span>
+                    </>
+                  )}
+                  {regionalMeta && regionalMeta.cacheAgeSec != null && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">
+                        {formatCacheAgeLabel(regionalMeta.cacheAgeSec, uiLocale)}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="flex sm:hidden items-center gap-1">
+                  {(['all', 'national', 'local'] as const).map((sc) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() => setRegionalScope(sc)}
+                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium whitespace-nowrap transition-colors ${
+                        regionalScope === sc
+                          ? 'bg-[#B91C1C] text-white'
+                          : 'bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300'
+                      }`}
+                    >
+                      {sc === 'all' ? homeTxt.allScope : sc === 'national' ? homeTxt.nationalScope : homeTxt.localScope}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(activeMarket === 'VN' ? loadingFeed : regionalLoading) && filteredArticles.length === 0 ? (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 <div className="lg:col-span-7 h-60 sm:h-72 rounded-xl tm24-shimmer" />
                 <div className="lg:col-span-5 space-y-3 py-1">
@@ -3918,7 +4165,7 @@ export default function App() {
             ) : filteredArticles.length === 0 ? (
               <div className="rounded-2xl border border-stone-200/90 dark:border-stone-800/80 bg-white dark:bg-[#161412] p-8 text-center space-y-3">
                 <p className="font-serif text-xl text-stone-900 dark:text-stone-100">
-                  {lang === 'vi' ? 'Không tìm thấy bài viết phù hợp' : 'No matching stories found'}
+                  {homeTxt.noMatches}
                 </p>
                 <button
                   type="button"
@@ -3926,12 +4173,13 @@ export default function App() {
                     setSelectedCategory('all');
                     setSelectedSource('all');
                     setLocalOnly(false);
+                    setRegionalScope('all');
                     setActiveWatchKeyword(null);
                     setSearchQuery('');
                   }}
                   className="tm24-press px-4 py-2 rounded-lg bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] text-xs font-semibold"
                 >
-                  {lang === 'vi' ? 'Xem tất cả tin mới' : 'Reset filters'}
+                  {homeTxt.resetFilters}
                 </button>
               </div>
             ) : scanMode === 'scan' ? (
@@ -3971,6 +4219,7 @@ export default function App() {
                         alt={leadStory.titleVi}
                         category={leadStory.category}
                         priority
+                        allowStockFallback={activeMarket === 'VN'}
                         className="w-full h-full object-cover tm24-img-zoom"
                       />
                     </a>
@@ -3981,13 +4230,13 @@ export default function App() {
                           {leadStory.isBreaking && (
                             <>
                               <span className="font-bold text-[#B91C1C] dark:text-[#F87171]">
-                                {t(lang, 'breakingLabel')}
+                                {tLocale(uiLocale, 'breakingLabel')}
                               </span>
                               <span aria-hidden="true">·</span>
                             </>
                           )}
                           <a
-                            href={buildCategorySeoPath(leadStory.category)}
+                            href={activeMarket === 'VN' ? buildCategorySeoPath(leadStory.category) : buildMarketPath(activeMarket)}
                             onClick={(e) => handleSeoHrefClick(e, () => handleSelectCategoryNav(leadStory.category))}
                             className="font-semibold text-stone-800 dark:text-stone-200 hover:text-[#B91C1C] dark:hover:text-[#F87171]"
                           >
@@ -3996,7 +4245,7 @@ export default function App() {
                           <span aria-hidden="true">·</span>
                           <span>{leadStory.sourceName}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">{formatRelativeTime(leadStory.publishedAt, lang)}</span>
+                          <span className="tabular-nums">{formatRelativeTimeLocale(leadStory.publishedAt, uiLocale)}</span>
                           {(() => {
                             const v = verificationByArticleId.get(leadStory.id);
                             if (!v || v.count < 2) return null;
@@ -4012,9 +4261,7 @@ export default function App() {
                                   }`}
                                 >
                                   <ShieldCheck className="w-3.5 h-3.5" />
-                                  {lang === 'vi'
-                                    ? `Kiểm chứng ${v.count} nguồn`
-                                    : `${v.count} sources`}
+                                  {homeTxt.sourcesCount(v.count)}
                                 </span>
                               </>
                             );
@@ -4087,7 +4334,7 @@ export default function App() {
                                     <span className="truncate">{sub.sourceName}</span>
                                     <span aria-hidden="true">·</span>
                                     <span className="tabular-nums shrink-0">
-                                      {formatRelativeTime(sub.publishedAt, lang)}
+                                      {formatRelativeTimeLocale(sub.publishedAt, uiLocale)}
                                     </span>
                                   </div>
                                   <h2 className="mt-0.5 font-serif text-[14.5px] font-semibold leading-snug text-[#141210] dark:text-[#F6F4EF] group-hover:text-[#B91C1C] dark:group-hover:text-[#F87171] line-clamp-2 transition-colors">
@@ -4100,6 +4347,7 @@ export default function App() {
                                     src={sub.imageUrl}
                                     alt={sub.titleVi}
                                     category={sub.category}
+                                    allowStockFallback={activeMarket === 'VN'}
                                     className="w-full h-full object-cover tm24-img-zoom"
                                   />
                                 </div>
@@ -4116,7 +4364,7 @@ export default function App() {
                             onClick={(e) => handleSeoHrefClick(e, () => handleOpenArticle(leadStory))}
                             className="tm24-press px-3.5 py-2 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] shadow-[0_1px_3px_rgba(185,28,28,0.28)] transition-colors whitespace-nowrap"
                           >
-                            {lang === 'vi' ? 'Đọc chi tiết' : 'Read Story'}
+                            {homeTxt.readStory}
                           </a>
                           <button
                             type="button"
@@ -4128,7 +4376,7 @@ export default function App() {
                             }`}
                           >
                             <Sparkles className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
-                            <span>{lang === 'vi' ? 'Tóm tắt nhanh' : 'Quick Brief'}</span>
+                            <span>{homeTxt.quickBrief}</span>
                           </button>
                           <button
                             type="button"
@@ -4136,7 +4384,7 @@ export default function App() {
                             className="tm24-press hidden sm:inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161412] text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 whitespace-nowrap"
                           >
                             <Scale className="w-3.5 h-3.5 text-[#B91C1C] dark:text-[#F87171]" />
-                            <span>{lang === 'vi' ? 'So sánh' : 'Compare'}</span>
+                            <span>{homeTxt.compare}</span>
                           </button>
                         </div>
 
@@ -4194,7 +4442,13 @@ export default function App() {
                         <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#B91C1C] dark:text-[#F87171]">
                           <GitCommitHorizontal className="w-3.5 h-3.5" />
                           <span>
-                            {lang === 'vi' ? 'Dòng sự kiện nóng đa nguồn' : 'Unfolding Multi-Source Events'}
+                            {activeMarket === 'TH'
+                              ? 'ไทม์ไลน์เหตุการณ์สำคัญหลายแหล่งข่าว'
+                              : activeMarket === 'ID'
+                                ? 'Linimasa Peristiwa Multi-Sumber'
+                                : lang === 'vi'
+                                  ? 'Dòng sự kiện nóng đa nguồn'
+                                  : 'Unfolding Multi-Source Events'}
                           </span>
                         </div>
                         <button
@@ -4205,7 +4459,13 @@ export default function App() {
                           }}
                           className="text-[11px] font-semibold text-stone-600 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171]"
                         >
-                          {lang === 'vi' ? `Xem bản đồ (${eventClusters.length})` : `Open map (${eventClusters.length})`} →
+                          {activeMarket === 'TH'
+                            ? `ดูทั้งหมด (${eventClusters.length})`
+                            : activeMarket === 'ID'
+                              ? `Lihat peta (${eventClusters.length})`
+                              : lang === 'vi'
+                                ? `Xem bản đồ (${eventClusters.length})`
+                                : `Open map (${eventClusters.length})`} →
                         </button>
                       </div>
                       <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -4224,7 +4484,14 @@ export default function App() {
                                 {cl.sources.slice(0, 2).join(' · ')}
                               </span>
                               <span className="font-mono shrink-0 tabular-nums">
-                                {cl.articles.length} {lang === 'vi' ? 'diễn biến' : 'updates'}
+                                {cl.articles.length}{' '}
+                                {activeMarket === 'TH'
+                                  ? 'อัปเดต'
+                                  : activeMarket === 'ID'
+                                    ? 'berita'
+                                    : lang === 'vi'
+                                      ? 'diễn biến'
+                                      : 'updates'}
                               </span>
                             </div>
                             <p className="mt-1 font-serif text-xs font-semibold text-stone-900 dark:text-stone-100 line-clamp-2 leading-snug">
@@ -4272,12 +4539,13 @@ export default function App() {
                             src={art.imageUrl}
                             alt={art.titleVi}
                             category={art.category}
+                            allowStockFallback={activeMarket === 'VN'}
                             className="w-full h-full object-cover tm24-img-zoom"
                           />
                         </a>
                         <div className="mt-2.5 px-0.5 flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
                           <a
-                            href={buildCategorySeoPath(art.category)}
+                            href={activeMarket === 'VN' ? buildCategorySeoPath(art.category) : buildMarketPath(activeMarket)}
                             onClick={(e) => handleSeoHrefClick(e, () => handleSelectCategoryNav(art.category))}
                             className="font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline"
                           >
@@ -4286,7 +4554,7 @@ export default function App() {
                           <span aria-hidden="true">·</span>
                           <span>{art.sourceName}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">{formatRelativeTime(art.publishedAt, lang)}</span>
+                          <span className="tabular-nums">{formatRelativeTimeLocale(art.publishedAt, uiLocale)}</span>
                         </div>
                         <a
                           href={buildArticleSeoPath(art)}
@@ -4315,12 +4583,8 @@ export default function App() {
                             <Sparkles className="w-3 h-3" />
                             <span>
                               {expandedQuickSummaries[art.id]
-                                ? lang === 'vi'
-                                  ? 'Ẩn tóm tắt'
-                                  : 'Hide brief'
-                                : lang === 'vi'
-                                  ? 'Tóm tắt nhanh'
-                                  : 'Quick brief'}
+                                ? homeTxt.hideBrief
+                                : homeTxt.quickBrief}
                             </span>
                           </button>
                         </div>
@@ -4433,6 +4697,7 @@ export default function App() {
                                 src={art.imageUrl}
                                 alt={art.titleVi}
                                 category={art.category}
+                                allowStockFallback={activeMarket === 'VN'}
                                 className="w-full h-full object-cover tm24-img-zoom"
                               />
                             </a>
@@ -4440,7 +4705,7 @@ export default function App() {
                             <div className="flex-1 min-w-0">
                               <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
                                 <a
-                                  href={buildCategorySeoPath(art.category)}
+                                  href={activeMarket === 'VN' ? buildCategorySeoPath(art.category) : buildMarketPath(activeMarket)}
                                   onClick={(e) => handleSeoHrefClick(e, () => handleSelectCategoryNav(art.category))}
                                   className="font-semibold text-red-700 dark:text-red-400 hover:underline"
                                 >
@@ -4451,7 +4716,7 @@ export default function App() {
                                   {art.sourceName}
                                 </span>
                                 <span aria-hidden="true">·</span>
-                                <span className="tabular-nums">{formatRelativeTime(art.publishedAt, lang)}</span>
+                                <span className="tabular-nums">{formatRelativeTimeLocale(art.publishedAt, uiLocale)}</span>
                                 {(() => {
                                   const v = verificationByArticleId.get(art.id);
                                   if (!v || v.count < 2) return null;
@@ -4467,12 +4732,12 @@ export default function App() {
                                         }`}
                                       >
                                         <ShieldCheck className="w-3 h-3" />
-                                        {lang === 'vi' ? `${v.count} nguồn` : `${v.count} src`}
+                                        {homeTxt.sourcesCount(v.count)}
                                       </span>
                                     </>
                                   );
                                 })()}
-                                {art.origin === 'cms' && (
+                                {art.origin === 'cms' && activeMarket === 'VN' && (
                                   <>
                                     <span aria-hidden="true">·</span>
                                     <span className="text-stone-600 dark:text-stone-300">
@@ -4510,12 +4775,8 @@ export default function App() {
                                   <Sparkles className="w-3.5 h-3.5" />
                                   <span>
                                     {expandedQuickSummaries[art.id]
-                                      ? lang === 'vi'
-                                        ? 'Ẩn tóm tắt'
-                                        : 'Hide brief'
-                                      : lang === 'vi'
-                                        ? 'Tóm tắt nhanh'
-                                        : 'Quick brief'}
+                                      ? homeTxt.hideBrief
+                                      : homeTxt.quickBrief}
                                   </span>
                                 </button>
                                 <button
@@ -4526,7 +4787,7 @@ export default function App() {
                                   }`}
                                 >
                                   {isSaved ? <CloudOff className="w-3.5 h-3.5" /> : <CloudDownload className="w-3.5 h-3.5" />}
-                                  <span>{isSaved ? t(lang, 'savedOffline') : t(lang, 'saveOffline')}</span>
+                                  <span>{isSaved ? tLocale(uiLocale, 'savedOffline') : tLocale(uiLocale, 'saveOffline')}</span>
                                 </button>
                                 <button
                                   type="button"
@@ -4534,7 +4795,7 @@ export default function App() {
                                   className="inline-flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100"
                                 >
                                   <Bookmark className="w-3.5 h-3.5" />
-                                  <span>{t(lang, 'bookmark')}</span>
+                                  <span>{tLocale(uiLocale, 'bookmark')}</span>
                                 </button>
                               </div>
 
@@ -4568,9 +4829,7 @@ export default function App() {
                             onClick={() => setStreamVisibleCount((prev) => prev + 8)}
                             className="px-4 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161412] text-xs font-semibold text-stone-800 dark:text-stone-100 hover:border-[#B91C1C] hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors tabular-nums"
                           >
-                            {lang === 'vi'
-                              ? `Xem thêm tin (còn ${remainingStreamCount} bài)`
-                              : `Load more (${remainingStreamCount} remaining)`}
+                            {homeTxt.loadMore(remainingStreamCount)}
                           </button>
                         )}
                         {streamVisibleCount > 8 && (
@@ -4579,7 +4838,7 @@ export default function App() {
                             onClick={() => setStreamVisibleCount(8)}
                             className="px-3.5 py-2 rounded-lg text-xs font-medium text-stone-600 dark:text-stone-400 hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
                           >
-                            {lang === 'vi' ? 'Thu gọn về 8 tin' : 'Collapse to 8'}
+                            {homeTxt.collapseTo8}
                           </button>
                         )}
                       </div>
@@ -4588,30 +4847,53 @@ export default function App() {
 
                   {/* Right 4-col Compact Editorial Sidebar: AI Picks + Podcast/Reels + Streak + Offline */}
                   <aside className="lg:col-span-4 space-y-3.5 lg:sticky lg:top-16">
-                    {/* Smart AI Recommendations Rail */}
+                    {/* Smart AI Recommendations Rail (VN) / Top Featured Highlights Rail (TH & ID) */}
                     <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-xl p-4">
                       <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-stone-200 dark:border-stone-800">
                         <div>
                           <h2 className="font-serif text-base font-semibold text-stone-950 dark:text-stone-50">
-                            {t(lang, 'recommendedTitle')}
+                            {activeMarket === 'VN' ? t(lang, 'recommendedTitle') : homeTxt.featured}
                           </h2>
                           <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                            {t(lang, 'recommendedSubtitle')}
+                            {activeMarket === 'VN' ? t(lang, 'recommendedSubtitle') : MARKET_CONFIGS[activeMarket].label}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={fetchAiRecommendations}
-                          disabled={loadingRecs}
-                          aria-label={t(lang, 'refreshRecs')}
-                          className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50"
-                        >
-                          <RefreshCw className={`w-4 h-4 ${loadingRecs ? 'animate-spin' : ''}`} />
-                        </button>
+                        {activeMarket === 'VN' && (
+                          <button
+                            type="button"
+                            onClick={fetchAiRecommendations}
+                            disabled={loadingRecs}
+                            aria-label={t(lang, 'refreshRecs')}
+                            className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50"
+                          >
+                            <RefreshCw className={`w-4 h-4 ${loadingRecs ? 'animate-spin' : ''}`} />
+                          </button>
+                        )}
                       </div>
 
                       <div className="mt-2 divide-y divide-stone-100 dark:divide-stone-800">
-                        {loadingRecs ? (
+                        {activeMarket !== 'VN' ? (
+                          mergedArticles.filter((a) => a.isFeatured).slice(0, 5).map((article, idx) => (
+                            <button
+                              key={article.id}
+                              type="button"
+                              onClick={() => handleOpenArticle(article)}
+                              className="w-full py-2.5 text-left group flex items-start gap-2.5"
+                            >
+                              <span className="font-mono text-xs font-semibold text-red-700 dark:text-red-400 mt-0.5 tabular-nums">
+                                0{idx + 1}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="font-serif text-sm font-semibold text-stone-900 dark:text-stone-100 group-hover:text-red-700 dark:group-hover:text-red-400 transition-colors line-clamp-2 leading-snug">
+                                  {article.titleVi}
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400 line-clamp-1">
+                                  {getCategoryLabel(article.category)} · {article.sourceName}
+                                </p>
+                              </div>
+                            </button>
+                          ))
+                        ) : loadingRecs ? (
                           <p className="py-4 text-xs text-stone-500 text-center">
                             {lang === 'vi' ? 'AI đang cá nhân hóa gợi ý...' : 'Personalizing picks...'}
                           </p>
@@ -4675,7 +4957,7 @@ export default function App() {
                     <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-xl p-4 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="font-serif text-sm font-semibold text-stone-950 dark:text-stone-50">
-                          {lang === 'vi' ? 'Chuỗi đọc & Nghe mỗi ngày' : 'Daily Habit & Audio'}
+                          {homeTxt.localHabitsTitle}
                         </h3>
                         <button
                           type="button"
@@ -4683,22 +4965,22 @@ export default function App() {
                           className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-red-700 dark:text-red-400 hover:underline tabular-nums"
                         >
                           <Flame className="w-3.5 h-3.5" />
-                          {readingStreak.currentStreak} {lang === 'vi' ? 'ngày' : 'd'}
+                          {readingStreak.currentStreak} {activeMarket === 'TH' ? 'วัน' : activeMarket === 'ID' ? 'hr' : lang === 'vi' ? 'ngày' : 'd'}
                         </button>
                       </div>
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-[11px] text-stone-600 dark:text-stone-400 tabular-nums">
                           <span>
-                            {lang === 'vi'
+                            {lang === 'vi' && activeMarket === 'VN'
                               ? `Hôm nay: ${readingStreak.todayArticleIds.length}/${readingStreak.dailyGoal} bài`
-                              : `Today: ${readingStreak.todayArticleIds.length}/${readingStreak.dailyGoal} stories`}
+                              : `${readingStreak.todayArticleIds.length}/${readingStreak.dailyGoal}`}
                           </span>
                           <button
                             type="button"
                             onClick={() => setShowStreakModal(true)}
                             className="font-medium text-stone-700 dark:text-stone-300 hover:text-[#B91C1C] dark:hover:text-[#F87171]"
                           >
-                            {lang === 'vi' ? 'Phân tích chủ đề →' : 'Topic balance →'}
+                            {activeMarket === 'TH' ? 'สถิติ →' : activeMarket === 'ID' ? 'Statistik →' : lang === 'vi' ? 'Phân tích chủ đề →' : 'Topic balance →'}
                           </button>
                         </div>
                         <div className="h-1.5 w-full rounded-full bg-stone-200 dark:bg-stone-800 overflow-hidden">
@@ -4730,7 +5012,7 @@ export default function App() {
                           className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-xs font-semibold hover:opacity-90 transition-opacity"
                         >
                           <Car className="w-3.5 h-3.5" />
-                          <span>{lang === 'vi' ? 'Radio Lái xe' : 'Drive Audio'}</span>
+                          <span>{activeMarket === 'TH' ? 'ฟังข่าวเสียง' : activeMarket === 'ID' ? 'Audio Berita' : lang === 'vi' ? 'Radio Lái xe' : 'Drive Audio'}</span>
                         </button>
                       </div>
                     </div>
@@ -4738,12 +5020,10 @@ export default function App() {
                     {/* Offline Reading Pack & Flashcards Summary Card */}
                     <div className="border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 rounded-xl p-4 space-y-2.5">
                       <h3 className="font-serif text-sm font-semibold text-stone-950 dark:text-stone-50">
-                        {lang === 'vi' ? 'Đọc máy bay · Flashcards · Thông báo' : 'Offline Pack · Vocab · Alerts'}
+                        {homeTxt.offlinePackTitle}
                       </h3>
                       <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed tabular-nums">
-                        {lang === 'vi'
-                          ? `${Object.keys(offlineVault).length} bài ngoại tuyến · ${vocabCards.length} thẻ từ vựng EN · ${history.length} tin đã đọc.`
-                          : `${Object.keys(offlineVault).length} offline · ${vocabCards.length} EN flashcards · ${history.length} read.`}
+                        {Object.keys(offlineVault).length} offline · {vocabCards.length} flashcards · {history.length}
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         <button
@@ -4760,9 +5040,13 @@ export default function App() {
                           <span>
                             {offlinePackProgress
                               ? `${offlinePackProgress.done}/${offlinePackProgress.total}`
-                              : lang === 'vi'
-                                ? 'Tải 20 tin Offline'
-                                : 'Save 20 Offline'}
+                              : activeMarket === 'TH'
+                                ? 'บันทึกออฟไลน์ 20'
+                                : activeMarket === 'ID'
+                                  ? 'Simpan 20 Offline'
+                                  : lang === 'vi'
+                                    ? 'Tải 20 tin Offline'
+                                    : 'Save 20 Offline'}
                           </span>
                         </button>
                         <button
@@ -4770,7 +5054,7 @@ export default function App() {
                           onClick={() => setShowFlashcardsModal(true)}
                           className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 text-xs font-medium text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
                         >
-                          Flashcards EN
+                          Flashcards
                         </button>
                         <button
                           type="button"
@@ -4783,11 +5067,11 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Secondary Corner: Cẩm nang, Mẹo vặt, Thư giãn, Cười & Đố vui (kept out of main news menu) */}
+                    {/* Secondary Corner: Guides, Humor & Quiz */}
                     <div className="border border-stone-200 dark:border-stone-800 bg-[#FAF8F4] dark:bg-[#171412] rounded-xl p-4 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="font-serif text-sm font-semibold text-stone-950 dark:text-stone-50">
-                          {lang === 'vi' ? 'Góc Cẩm nang & Thư giãn' : 'Guides, Humor & Quiz'}
+                          {homeTxt.guidesRelaxTitle}
                         </h3>
                         <button
                           type="button"
@@ -4797,13 +5081,17 @@ export default function App() {
                           }}
                           className="text-[11px] font-semibold text-[#B91C1C] dark:text-[#F87171] hover:underline"
                         >
-                          {lang === 'vi' ? 'Mở tất cả →' : 'Open all →'}
+                          {activeMarket === 'TH' ? 'เปิดทั้งหมด →' : activeMarket === 'ID' ? 'Buka semua →' : lang === 'vi' ? 'Mở tất cả →' : 'Open all →'}
                         </button>
                       </div>
                       <p className="text-[11px] text-stone-600 dark:text-stone-400 leading-relaxed">
-                        {lang === 'vi'
-                          ? 'Chuyên mục phụ tách riêng khỏi thanh tin chính: mẹo hay đời sống, đọc nhẹ nhàng, truyện cười và đố vui.'
-                          : 'Tucked neatly outside the main news menu for life tips, humor, and daily trivia.'}
+                        {activeMarket === 'TH'
+                          ? 'มุมแยกจากแถบข่าวหลัก: เคล็ดลับชีวิต บทความอ่านเพลิน เรื่องตลก และควิซ'
+                          : activeMarket === 'ID'
+                            ? 'Pojok terpisah dari menu berita utama: tips hidup, bacaan santai, humor, dan kuis.'
+                            : lang === 'vi'
+                              ? 'Chuyên mục phụ tách riêng khỏi thanh tin chính: mẹo hay đời sống, đọc nhẹ nhàng, truyện cười và đố vui.'
+                              : 'Tucked neatly outside the main news menu for life tips, humor, and daily trivia.'}
                       </p>
                       <div className="grid grid-cols-2 gap-1.5 pt-0.5">
                         <button
@@ -4815,7 +5103,7 @@ export default function App() {
                           className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-200 hover:border-[#B91C1C] hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
                         >
                           <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{lang === 'vi' ? 'Cẩm nang · Mẹo' : 'Tips'}</span>
+                          <span className="truncate">{activeMarket === 'TH' ? 'เคล็ดลับ' : activeMarket === 'ID' ? 'Tips' : lang === 'vi' ? 'Cẩm nang · Mẹo' : 'Tips'}</span>
                         </button>
                         <button
                           type="button"
@@ -4826,7 +5114,7 @@ export default function App() {
                           className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-200 hover:border-[#B91C1C] hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
                         >
                           <Coffee className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{lang === 'vi' ? 'Thư giãn' : 'Relax'}</span>
+                          <span className="truncate">{activeMarket === 'TH' ? 'พักผ่อน' : activeMarket === 'ID' ? 'Santai' : lang === 'vi' ? 'Thư giãn' : 'Relax'}</span>
                         </button>
                         <button
                           type="button"
@@ -4837,7 +5125,7 @@ export default function App() {
                           className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-200 hover:border-[#B91C1C] hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
                         >
                           <Smile className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{lang === 'vi' ? 'Truyện cười' : 'Humor'}</span>
+                          <span className="truncate">{activeMarket === 'TH' ? 'เรื่องตลก' : activeMarket === 'ID' ? 'Humor' : lang === 'vi' ? 'Truyện cười' : 'Humor'}</span>
                         </button>
                         <button
                           type="button"
@@ -4848,7 +5136,7 @@ export default function App() {
                           className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-medium text-stone-800 dark:text-stone-200 hover:border-[#B91C1C] hover:text-[#B91C1C] dark:hover:text-[#F87171] transition-colors"
                         >
                           <HelpCircle className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{lang === 'vi' ? 'Đố vui' : 'Quiz'}</span>
+                          <span className="truncate">{activeMarket === 'TH' ? 'ควิซ' : activeMarket === 'ID' ? 'Kuis' : lang === 'vi' ? 'Đố vui' : 'Quiz'}</span>
                         </button>
                       </div>
                     </div>

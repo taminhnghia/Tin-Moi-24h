@@ -1,4 +1,5 @@
 import { CATEGORIES, CategoryId, NewsArticle } from '../types';
+import { getLocalizedCategoryLabel, type UiLocale } from './i18n';
 
 export interface EventCluster {
   id: string;
@@ -62,7 +63,11 @@ function computeOverlapScore(tokensA: Set<string>, tokensB: Set<string>): number
  * Automatically clusters live Vietnamese news articles into unfolding Event Timelines
  * (multi-source storylines ordered chronologically so readers can track an event start-to-finish).
  */
-export function buildEventClusters(articles: NewsArticle[], maxClusters = 7): EventCluster[] {
+export function buildEventClusters(
+  articles: NewsArticle[],
+  maxClusters = 7,
+  locale: UiLocale = 'vi',
+): EventCluster[] {
   if (!articles || articles.length === 0) return [];
 
   const pool = articles.slice(0, 120);
@@ -122,9 +127,18 @@ export function buildEventClusters(articles: NewsArticle[], maxClusters = 7): Ev
       if (catArticles.length >= 2) {
         const catMeta = CATEGORIES.find((c) => c.id === cat);
         const sources = Array.from(new Set(catArticles.map((m) => m.sourceName)));
+        const localizedCat = getLocalizedCategoryLabel(cat, locale);
+        const prefixVi =
+          locale === 'th'
+            ? `เจาะลึก${localizedCat}: `
+            : locale === 'id'
+              ? `Sorotan ${localizedCat}: `
+              : locale === 'en'
+                ? `${localizedCat} Briefing: `
+                : `Tuyến sự kiện ${catMeta?.labelVi || cat}: `;
         clusters.push({
           id: `cat-timeline-${cat}`,
-          titleVi: `Tuyến sự kiện ${catMeta?.labelVi || cat}: ${catArticles[0].titleVi}`,
+          titleVi: `${prefixVi}${catArticles[0].titleVi}`,
           titleEn: `${catMeta?.labelEn || cat} Briefing: ${catArticles[0].titleEn || catArticles[0].titleVi}`,
           category: cat,
           sources,
