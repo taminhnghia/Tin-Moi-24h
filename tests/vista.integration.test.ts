@@ -1703,9 +1703,34 @@ describe('VISTA24 Native Editorial Engine API Flow', () => {
       persistence?: { mode: string; durable: boolean; itemCount: number };
     };
     assert.ok(metaJson.persistence);
-    assert.ok(['redis_rest', 'in_memory_only'].includes(metaJson.persistence.mode));
+    assert.ok(['redis_rest', 'local_file_store', 'in_memory_only'].includes(metaJson.persistence.mode));
     assert.equal(typeof metaJson.persistence.durable, 'boolean');
     assert.equal(typeof metaJson.persistence.itemCount, 'number');
+
+    // Public read-only verified source registry omits rssUrl
+    const regSrcRes = await fetch(`${baseUrl}/api/vista/regional-sources?countryCode=TH`);
+    assert.equal(regSrcRes.status, 200);
+    const regSrcJson = (await regSrcRes.json()) as {
+      sources: { countryCode: string; rssUrl?: string; outlet: string }[];
+    };
+    assert.ok(regSrcJson.sources.length >= 4);
+    assert.ok(regSrcJson.sources.every((s) => s.countryCode === 'TH' && !s.rssUrl));
+
+    // Staff-only regional-feeds, check-duplicates, and ai-draft must remain locked down (401 for guests)
+    const staffFeedsUnauth = await fetch(`${baseUrl}/api/content-studio/regional-feeds?countryCode=TH`);
+    assert.equal(staffFeedsUnauth.status, 401);
+    const dupUnauth = await fetch(`${baseUrl}/api/content-studio/check-duplicates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ countryCode: 'ID', title: 'Berita uji' }),
+    });
+    assert.equal(dupUnauth.status, 401);
+    const aiDraftUnauth = await fetch(`${baseUrl}/api/content-studio/ai-draft`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ countryCode: 'TH', sources: [] }),
+    });
+    assert.equal(aiDraftUnauth.status, 401);
 
     const viSeo = await fetch(`${baseUrl}/api/seo/meta?path=/vi`);
     assert.equal(viSeo.status, 200);
@@ -1728,5 +1753,6 @@ describe('VISTA24 Native Editorial Engine API Flow', () => {
     assert.equal(idSeoJson.canonicalUrl, 'https://vista24.asia/id');
   });
 });
+
 
 

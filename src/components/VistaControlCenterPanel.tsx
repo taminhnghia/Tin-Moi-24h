@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   Activity,
   Database,
@@ -11,6 +11,10 @@ import {
 import { Lang } from '../types';
 import { auth } from '../lib/firebase';
 import { loadAuditLogs, type AuditLogEntry } from '../lib/vistaPlatform';
+
+const SuperAppAdminTab = lazy(() =>
+  import('./superapp/SuperAppAdminTab').then((m) => ({ default: m.SuperAppAdminTab })),
+);
 
 interface VistaStatusResponse {
   brand: string;
@@ -581,6 +585,13 @@ export const VistaControlCenterPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
             ))}
           </div>
         )}
+      </div>
+
+      {/* Super App Feature Flags & Country Parity Matrix */}
+      <div className="border-t border-stone-200 dark:border-stone-800 pt-5">
+        <Suspense fallback={<div className="text-xs text-stone-500">Đang tải Super App Control…</div>}>
+          <SuperAppAdminTab />
+        </Suspense>
       </div>
     </div>
   );

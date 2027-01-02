@@ -4904,7 +4904,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
           model: 'gemini-3.5-flash-lite',
           system_instruction: sysPrompt,
           input: userPayload,
-          generation_config: { thinking_level: 'minimal', temperature: 0.1 },
+          generation_config: { thinking_level: 'minimal' },
           response_format: { type: 'text', mime_type: 'application/json' },
           store: false,
         });
@@ -4939,6 +4939,57 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
     };
     vocabCache.set(key, out);
     return res.json(out);
+  });
+
+  // 9b. Fast sentence/phrase translation for Flashcards (EN <-> VI)
+  const phraseTranslateCache = new Map<string, string>();
+  router.post('/ai/translate-text', async (req, res) => {
+    const text = String(req.body?.text || '').trim().slice(0, 600);
+    const allowedFrom = new Set(['auto', 'vi', 'en', 'th', 'id']);
+    const allowedTo = new Set(['vi', 'en', 'th', 'id']);
+    const rawFrom = String(req.body?.from || 'auto').toLowerCase();
+    const rawTo = String(req.body?.to || 'vi').toLowerCase();
+    const from = allowedFrom.has(rawFrom) ? rawFrom : 'auto';
+    const to = allowedTo.has(rawTo) ? rawTo : 'vi';
+    const langLabel: Record<string, string> = { vi: 'Vietnamese', en: 'English', th: 'Thai', id: 'Indonesian' };
+    if (!text) return res.status(400).json({ error: 'Thiếu nội dung cần dịch.' });
+
+    const cacheKey = `${from}:${to}:${text.toLowerCase()}`;
+    const hit = phraseTranslateCache.get(cacheKey);
+    if (hit) return res.json({ translation: hit, from, to, cached: true });
+
+    const gt = await tryFreeGoogleTranslate(text, from, to);
+    if (gt) {
+      if (phraseTranslateCache.size >= 400) {
+        const firstKey = phraseTranslateCache.keys().next().value;
+        if (firstKey) phraseTranslateCache.delete(firstKey);
+      }
+      phraseTranslateCache.set(cacheKey, gt);
+      return res.json({ translation: gt, from, to, engine: 'google-translate-free' });
+    }
+
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const targetName = langLabel[to] || 'Vietnamese';
+        const sourceName = from === 'auto' ? 'given' : `given ${langLabel[from] || ''}`;
+        const aiRes = await getAiClient().interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          system_instruction: `Translate the ${sourceName} text into concise, natural ${targetName}. Output ONLY the ${targetName} translation.`,
+          input: text,
+          generation_config: { thinking_level: 'minimal' },
+          store: false,
+        });
+        const clean = String(aiRes.output_text || '').trim();
+        if (clean) {
+          phraseTranslateCache.set(cacheKey, clean);
+          return res.json({ translation: clean, from, to, engine: 'gemini-free' });
+        }
+      } catch {
+        // fall through
+      }
+    }
+
+    return res.status(503).json({ error: 'Không thể dịch lúc này, vui lòng thử lại.' });
   });
 
   // 10. 2-Host Morning/Afternoon Podcast Script (Gemini Free -> Groq/OpenRouter Free -> Zero-Key Newsroom Dialogue)
@@ -6414,6 +6465,81 @@ Trả về JSON thuần theo mẫu:
       : VERIFIED_REGIONAL_FEEDS;
     return res.json({
       sources: list.map(({ rssUrl: _rssUrl, ...pub }) => pub),
+    });
+  });
+
+  // Public read-only verified regional feed cards for /vi, /th, /id immediate reading.
+  // Keeps /api/content-studio/regional-feeds strictly staff-only.
+  // Never mixes countries, never hotlinks third-party press images, never disguises RSS links as VISTA24 editorials.
+  router.get('/vista/regional-feed', async (req, res) => {
+    const countryCode = normalizeCountryCode(req.query.countryCode);
+    const rawScope = String(req.query.scope || 'all').toLowerCase();
+    const scope: 'all' | 'national' | 'local' =
+      rawScope === 'national' || rawScope === 'local' ? rawScope : 'all';
+    const locality = typeof req.query.locality === 'string' ? req.query.locality.trim() : undefined;
+    const limit = Math.min(Math.max(Number(req.query.limit || 24), 1), 40);
+
+    await hydrateOriginalContentFromDurableStore().catch(() => false);
+    const publishedEditions = listOriginalContent({ publishedOnly: true, countryCode });
+    const feed = await fetchVerifiedRegionalFeeds(countryCode, {
+      scope,
+      locality,
+      limitPerSource: 10,
+    }).catch(() => null);
+
+    const safeItems = (feed?.articles || [])
+      .filter((a) => a.countryCode === countryCode && /^https?:\/\//i.test(a.url))
+      .slice(0, limit)
+      .map((a) => ({
+        id: a.id,
+        countryCode: a.countryCode,
+        language: a.language,
+        scope: a.scope,
+        locality: a.locality,
+        outlet: a.outlet,
+        domain: a.domain,
+        rightsStatus: a.rightsStatus,
+        title: a.title,
+        excerpt: String(a.excerptWithinRights || '').slice(0, 260),
+        url: a.url,
+        publishedAt: a.publishedAt,
+        category: a.category,
+        origin: 'verified_external_rss' as const,
+      }));
+
+    const healthyFeedCount = (feed?.sourceHealth || []).filter((s) => s.ok && s.itemCount > 0).length;
+    const totalFeedCount = (feed?.sourceHealth || []).length;
+    const verifiedArticleCount = feed?.articles?.length || 0;
+    const publishedEditionCount = publishedEditions.length;
+    const readiness = {
+      status:
+        publishedEditionCount >= 1 || (healthyFeedCount >= 1 && verifiedArticleCount >= 1)
+          ? ('active' as const)
+          : ('preparing' as const),
+      feedReady: healthyFeedCount >= 1 && verifiedArticleCount >= 1,
+      editorialReady: publishedEditionCount >= 1,
+      healthyFeedCount,
+      totalFeedCount,
+      verifiedArticleCount,
+      publishedEditionCount,
+    };
+
+    res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+    return res.json({
+      countryCode,
+      language: feed?.language || (countryCode === 'TH' ? 'th' : countryCode === 'ID' ? 'id' : 'vi'),
+      fetchedAt: feed?.fetchedAt || new Date().toISOString(),
+      cached: Boolean(feed?.cached),
+      readiness,
+      sourceSummary: (feed?.sourceHealth || []).map((s) => ({
+        id: s.id,
+        outlet: s.outlet,
+        scope: s.scope,
+        locality: s.locality,
+        ok: s.ok,
+        itemCount: s.itemCount,
+      })),
+      items: safeItems,
     });
   });
 

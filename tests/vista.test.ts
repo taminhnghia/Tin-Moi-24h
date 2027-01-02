@@ -23,6 +23,14 @@ import {
 import { evaluateArticleQuality, evaluateSeoDraft } from '../src/lib/editorialQuality.js';
 import { getImageDedupeStem, toVietnameseSeoSlug } from '../src/lib/seo.js';
 import { VISTA_MODULES } from '../src/lib/vistaPlatform.js';
+import {
+  COUNTRY_PARITY_MATRIX,
+  DEFAULT_SUPER_APP_FLAGS,
+  EXTENDED_COUNTRY_CATALOG,
+  VISTA_GAMES_CATALOG,
+  VISTA_LEARN_LESSONS,
+} from '../src/lib/superAppConfig.js';
+import { computeBadges, getXpLevel } from '../src/lib/vistaXp.js';
 import { hasAdConsent, isAllowedCertifiedCmpUrl, isSafeExternalUrl as isSafeMonetizationUrl } from '../src/lib/monetization.js';
 import {
   calculateInvoiceTotals,
@@ -1801,6 +1809,246 @@ test('Multi-country routing (/vi, /th, /id), first-visit detection, manual overr
     else process.env.UPSTASH_REDIS_REST_TOKEN = prevTok;
   }
 });
+
+test('Dynamic market readiness, multi-country event clustering, Thai 4-gram dedup, controlled edit guard, and atomic file persistence', async () => {
+  const os = await import('node:os');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { resolveMarketReadiness } = await import('../src/lib/market.js');
+  const { clusterRegionalArticles, computeStorySimilarity } = await import('../server/vistaRegionalFeeds.js');
+  const {
+    setEditorialStorePathForTests,
+    persistOriginalContentDurable,
+    hydrateOriginalContentFromDurableStore,
+    getEditorialPersistenceStatus,
+    updateOriginalContent,
+  } = await import('../server/vistaContentStudio.js');
+
+  // 1. Dynamic market readiness honestly reflects real feed health & published editions
+  const emptyTh = resolveMarketReadiness('TH', { healthyFeedCount: 0, verifiedArticleCount: 0, publishedEditionCount: 0 });
+  assert.equal(emptyTh.status, 'preparing');
+  assert.equal(emptyTh.feedReady, false);
+  assert.equal(emptyTh.editorialReady, false);
+
+  const feedOnlyTh = resolveMarketReadiness('TH', { healthyFeedCount: 2, verifiedArticleCount: 12, publishedEditionCount: 0 });
+  assert.equal(feedOnlyTh.status, 'active');
+  assert.equal(feedOnlyTh.feedReady, true);
+  assert.equal(feedOnlyTh.editorialReady, false);
+
+  const editedId = resolveMarketReadiness('ID', { healthyFeedCount: 0, verifiedArticleCount: 0, publishedEditionCount: 5 });
+  assert.equal(editedId.status, 'active');
+  assert.equal(editedId.editorialReady, true);
+
+  // 2. Thai character 4-gram similarity detects near-duplicate Thai headlines
+  const thSim = computeStorySimilarity(
+    'เชียงใหม่เตรียมจัดงานเทศกาลดอกไม้ประจำปีรับนักท่องเที่ยวช่วงฤดูหนาว',
+    'เชียงใหม่เตรียมจัดงานเทศกาลดอกไม้ประจำปีรับนักท่องเที่ยวฤดูหนาว',
+  );
+  assert.ok(thSim >= 0.65, `Expected high Thai similarity, got ${thSim}`);
+  const thDiff = computeStorySimilarity(
+    'เชียงใหม่เตรียมจัดงานเทศกาลดอกไม้ประจำปี',
+    'ธนาคารแห่งประเทศไทยคงอัตราดอกเบี้ยนโยบายตามคาด',
+  );
+  assert.ok(thDiff < 0.25, `Expected low unrelated Thai similarity, got ${thDiff}`);
+
+  // 3. Same-country event clustering groups duplicate reports without mixing countries
+  const clustered = clusterRegionalArticles([
+    {
+      id: 'id-1',
+      countryCode: 'ID',
+      language: 'id',
+      scope: 'national',
+      locality: 'Nasional',
+      outlet: 'ANTARA News',
+      domain: 'antaranews.com',
+      rightsStatus: 'verified_rss',
+      title: 'Pemerintah percepat pembangunan jalur kereta cepat Surabaya Jakarta tahun depan',
+      excerptWithinRights: 'Kementerian Perhubungan menyiapkan tahapan pembangunan.',
+      url: 'https://www.antaranews.com/berita/1',
+      publishedAt: '2027-01-01T08:00:00Z',
+      author: '',
+      category: 'nasional',
+    },
+    {
+      id: 'id-2',
+      countryCode: 'ID',
+      language: 'id',
+      scope: 'national',
+      locality: 'Nasional',
+      outlet: 'Tempo',
+      domain: 'tempo.co',
+      rightsStatus: 'verified_rss',
+      title: 'Pemerintah percepat pembangunan jalur kereta cepat Surabaya Jakarta pada tahun depan',
+      excerptWithinRights: 'Rencana percepatan proyek transportasi massal dibahas.',
+      url: 'https://nasional.tempo.co/read/2',
+      publishedAt: '2027-01-01T08:30:00Z',
+      author: '',
+      category: 'nasional',
+    },
+    {
+      id: 'vn-1',
+      countryCode: 'VN',
+      language: 'vi',
+      scope: 'national',
+      locality: 'Toàn quốc',
+      outlet: 'VnExpress',
+      domain: 'vnexpress.net',
+      rightsStatus: 'verified_rss',
+      title: 'Pemerintah percepat pembangunan jalur kereta cepat Surabaya Jakarta tahun depan',
+      excerptWithinRights: 'Cross-country test row must never merge into ID cluster.',
+      url: 'https://vnexpress.net/cross-country-1',
+      publishedAt: '2027-01-01T08:40:00Z',
+      author: '',
+      category: 'thoi-su',
+    },
+  ]);
+  const idCluster = clustered.clusters.find((c) => c.countryCode === 'ID');
+  assert.ok(idCluster);
+  assert.equal(idCluster.sourceCount, 2);
+  assert.ok(idCluster.articles.every((a) => a.countryCode === 'ID'));
+
+  // 4. Atomic local_file_store round-trip + controlled edit guard on published articles
+  const tmpFile = path.join(os.tmpdir(), `vista-editorial-test-${Date.now()}.json`);
+  setEditorialStorePathForTests(tmpFile);
+  try {
+    resetOriginalContentForTests();
+    const created = createOriginalContent(
+      {
+        titleVi: 'Bản tin kiểm thử quy trình sửa bài đã xuất bản',
+        summaryVi: 'Tóm tắt ngắn độc lập dựa trên dữ kiện đã xác minh từ hai cơ quan báo chí.',
+        bodyVi:
+          'Nội dung gốc do biên tập viên VISTA24 tổng hợp độc lập từ hai nguồn đã xác minh quyền sử dụng, tách rõ bối cảnh và điều cần theo dõi.',
+        countryCode: 'VN',
+        locality: 'TP.HCM',
+        category: 'thoi-su',
+        reviewerName: 'Ban biên tập kiểm thử',
+        citations: [
+          {
+            id: 'c1',
+            title: 'Nguồn xác minh 1',
+            publisher: 'VnExpress',
+            url: 'https://vnexpress.net/kiem-thu-sua-bai-1',
+            accessedAt: new Date().toISOString(),
+          },
+        ],
+      },
+      { uid: 'ed-1', name: 'Biên tập viên' },
+    );
+    assert.equal(created.ok, true);
+    assert.ok(created.item);
+
+    const published = updateOriginalContent(
+      created.item.id,
+      {
+        stage: 'published',
+        reviewerName: 'Tổng biên tập kiểm thử',
+        revisionNote: 'Duyệt xuất bản lần đầu',
+      },
+      { uid: 'ed-1', name: 'Tổng biên tập', role: 'editor_in_chief' },
+    );
+    assert.equal(published.ok, true);
+    assert.equal(published.item?.stage, 'published');
+
+    // Silent prose edit on a published edition MUST be rejected
+    const silentEdit = updateOriginalContent(
+      created.item.id,
+      {
+        titleVi: 'Tiêu đề bị sửa lặng lẽ sau khi đã xuất bản mà không có thông báo',
+      },
+      { uid: 'ed-1', name: 'Tổng biên tập', role: 'editor_in_chief' },
+    );
+    assert.equal(silentEdit.ok, false);
+    assert.ok(String(silentEdit.error || '').length > 10);
+
+    // Edit WITH explicit correction notice succeeds cleanly
+    const corrected = updateOriginalContent(
+      created.item.id,
+      {
+        titleVi: 'Bản tin kiểm thử quy trình sửa bài đã xuất bản (đã cập nhật)',
+        correctionNotice: 'Cập nhật lại tiêu đề để phản ánh chính xác nguồn tin chính thức.',
+      },
+      { uid: 'ed-1', name: 'Tổng biên tập', role: 'editor_in_chief' },
+    );
+    assert.equal(corrected.ok, true);
+    assert.equal(corrected.item?.revisions.length, 3);
+
+    const ack = await persistOriginalContentDurable();
+    assert.equal(ack.mode, 'local_file_store');
+    assert.equal(ack.persisted, true);
+    assert.equal(ack.durableAcrossRestarts, true);
+    assert.equal(ack.durableAcrossInstances, false);
+    assert.equal(getEditorialPersistenceStatus().mode, 'local_file_store');
+
+    // Cold-start wipe + hydrate back from atomic JSON file
+    resetOriginalContentForTests();
+    assert.equal(listOriginalContent().length, 0);
+    const loaded = await hydrateOriginalContentFromDurableStore(true);
+    assert.equal(loaded, true);
+    const after = listOriginalContent({ publishedOnly: true, countryCode: 'VN' });
+    assert.equal(after.length, 1);
+    assert.equal(after[0].correctionNotice, 'Cập nhật lại tiêu đề để phản ánh chính xác nguồn tin chính thức.');
+  } finally {
+    setEditorialStorePathForTests(undefined);
+    resetOriginalContentForTests();
+    try {
+      fs.unlinkSync(tmpFile);
+    } catch {
+      // ignore
+    }
+  }
+});
+
+test('Super App 2027 config: locked release gates, 18 games, 15 learn tracks, 6-country parity & XP helpers', () => {
+  const lockedKeys = ['payments', 'newsletterDispatch', 'autoPublish', 'pushNotifications'];
+  for (const key of lockedKeys) {
+    const flag = DEFAULT_SUPER_APP_FLAGS.find((f) => f.key === key);
+    assert.ok(flag, `Missing flag ${key}`);
+    assert.equal(flag.enabled, false, `Flag ${key} must stay OFF`);
+    assert.equal(flag.lockedOff, true, `Flag ${key} must be lockedOff`);
+  }
+
+  assert.equal(VISTA_GAMES_CATALOG.length, 18);
+  assert.equal(new Set(VISTA_GAMES_CATALOG.map((g) => g.id)).size, 18);
+
+  assert.equal(VISTA_LEARN_LESSONS.length, 15);
+  assert.equal(new Set(VISTA_LEARN_LESSONS.map((l) => l.trackId)).size, 15);
+  for (const lesson of VISTA_LEARN_LESSONS) {
+    assert.ok(lesson.sourceUrl.startsWith('https://'), `Lesson ${lesson.id} needs HTTPS reference URL`);
+    assert.ok(lesson.options.length >= 2 && lesson.correctIdx >= 0 && lesson.correctIdx < lesson.options.length);
+  }
+
+  const activeCountries = EXTENDED_COUNTRY_CATALOG.filter((c) => c.status === 'active').map((c) => c.code);
+  const plannedCountries = EXTENDED_COUNTRY_CATALOG.filter((c) => c.status === 'planned').map((c) => c.code);
+  assert.deepEqual(activeCountries, ['VN', 'TH', 'ID']);
+  assert.deepEqual(plannedCountries, ['PH', 'MY', 'KH']);
+  assert.ok(COUNTRY_PARITY_MATRIX.length >= 10);
+
+  const lvl0 = getXpLevel(0);
+  assert.equal(lvl0.level, 1);
+  const lvl250 = getXpLevel(250);
+  assert.equal(lvl250.level, 3);
+  assert.equal(lvl250.current, 50);
+
+  const badges = computeBadges({
+    xp: 220,
+    completedLessons: ['daily-1'],
+    gameStats: { daily_quiz: { plays: 2, bestScore: 80 } },
+    dailyCompleted: {},
+    notebook: [{ id: '1', title: 'Test', content: 'Body', createdAt: '2027-01-01T00:00:00Z' }],
+    todos: [],
+    goals: [],
+    expenses: [],
+    mindMap: [],
+    updatedAt: '2027-01-01T00:00:00Z',
+  });
+  const unlocked = new Set(badges.filter((b) => b.unlocked).map((b) => b.id));
+  assert.ok(unlocked.has('first_lesson'));
+  assert.ok(unlocked.has('first_play'));
+  assert.ok(unlocked.has('notekeeper'));
+  assert.ok(unlocked.has('xp_200'));
+});
+
+
 
 
 

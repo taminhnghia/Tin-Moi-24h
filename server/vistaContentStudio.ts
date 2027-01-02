@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isSafeExternalUrl } from '../src/lib/monetization.js';
@@ -439,6 +440,8 @@ export interface EditorialPersistAck {
   error?: string;
 }
 
+let localWriteQueue: Promise<void> = Promise.resolve();
+
 export function setEditorialStorePathForTests(filePath: string | null | undefined): void {
   customStorePathForTests = filePath;
 }
@@ -545,38 +548,47 @@ export async function persistOriginalContentDurable(): Promise<EditorialPersistA
 
   const localPath = getLocalStorePath();
   if (localPath) {
-    try {
-      const dir = path.dirname(localPath);
-      await fs.mkdir(dir, { recursive: true });
-      const tmpPath = `${localPath}.${process.pid}.${Date.now()}.tmp`;
-      const payload = JSON.stringify(
-        { schemaVersion: 1, savedAt: new Date().toISOString(), items: snapshot },
-        null,
-        2,
-      );
-      await fs.writeFile(tmpPath, payload, 'utf8');
-      await fs.rename(tmpPath, localPath);
-      lastDurableSyncOk = true;
-      lastDurableSyncError = null;
-      lastDurableSyncAt = new Date().toISOString();
-      return {
-        mode: 'local_file_store',
-        persisted: true,
-        durableAcrossRestarts: true,
-        durableAcrossInstances: false,
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message.slice(0, 120) : 'local_write_error';
-      lastDurableSyncOk = false;
-      lastDurableSyncError = msg;
-      return {
-        mode: 'local_file_store',
-        persisted: false,
-        durableAcrossRestarts: false,
-        durableAcrossInstances: false,
-        error: msg,
-      };
-    }
+    const payload = JSON.stringify(
+      { schemaVersion: 1, savedAt: new Date().toISOString(), items: snapshot },
+      null,
+      2,
+    );
+    const writeTask = async (): Promise<EditorialPersistAck> => {
+      try {
+        const dir = path.dirname(localPath);
+        await fs.mkdir(dir, { recursive: true });
+        const unique = `${process.pid}.${Date.now()}.${crypto.randomBytes(6).toString('hex')}`;
+        const tmpPath = `${localPath}.${unique}.tmp`;
+        await fs.writeFile(tmpPath, payload, 'utf8');
+        await fs.rename(tmpPath, localPath);
+        lastDurableSyncOk = true;
+        lastDurableSyncError = null;
+        lastDurableSyncAt = new Date().toISOString();
+        return {
+          mode: 'local_file_store',
+          persisted: true,
+          durableAcrossRestarts: true,
+          durableAcrossInstances: false,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.slice(0, 120) : 'local_write_error';
+        lastDurableSyncOk = false;
+        lastDurableSyncError = msg;
+        return {
+          mode: 'local_file_store',
+          persisted: false,
+          durableAcrossRestarts: false,
+          durableAcrossInstances: false,
+          error: msg,
+        };
+      }
+    };
+    const next = localWriteQueue.then(writeTask, writeTask);
+    localWriteQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   lastDurableSyncOk = false;
@@ -1853,7 +1865,7 @@ export async function draftNativeEditionWithAi(
     systemInstruction,
     untrustedLabel: 'VERIFIED_RSS_SOURCES',
     untrustedData: `Country: ${countryCode}\nLocality: ${locality || 'National'}\n\n${sourcePacket}`,
-    modelTier: 'standard',
+    modelTier: 'fast',
     maxInputChars: 8000,
     maxOutputChars: 10000,
     cacheTtlMs: 5 * 60 * 1000,

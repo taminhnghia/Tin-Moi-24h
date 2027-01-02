@@ -72,8 +72,8 @@ export const MARKET_CONFIGS: Record<MarketCode, MarketConfig> = {
     routePath: '/th',
     language: 'th',
     htmlLang: 'th',
-    status: 'active',
-    feedReady: true,
+    status: 'preparing',
+    feedReady: false,
     nationalLabel: 'ทั่วประเทศ',
     localLabel: 'จังหวัด',
     allProvincesLabel: 'ทุกจังหวัด',
@@ -102,8 +102,8 @@ export const MARKET_CONFIGS: Record<MarketCode, MarketConfig> = {
     routePath: '/id',
     language: 'id',
     htmlLang: 'id',
-    status: 'active',
-    feedReady: true,
+    status: 'preparing',
+    feedReady: false,
     nationalLabel: 'Nasional',
     localLabel: 'Provinsi',
     allProvincesLabel: 'Semua provinsi',
@@ -125,6 +125,46 @@ export const MARKET_CONFIGS: Record<MarketCode, MarketConfig> = {
     ],
   },
 };
+
+export interface MarketReadinessSnapshot {
+  healthyFeedCount?: number;
+  verifiedArticleCount?: number;
+  publishedEditionCount?: number;
+}
+
+export interface MarketReadiness {
+  status: 'active' | 'preparing';
+  feedReady: boolean;
+  editorialReady: boolean;
+  healthyFeedCount: number;
+  verifiedArticleCount: number;
+  publishedEditionCount: number;
+}
+
+/**
+ * Computes real market readiness from actual verified feed health and approved editions.
+ * Never claims 'active' when neither verified feeds nor published editions exist.
+ */
+export function resolveMarketReadiness(
+  code: MarketCode,
+  snapshot?: MarketReadinessSnapshot | null,
+): MarketReadiness {
+  const healthyFeedCount = Math.max(0, Number(snapshot?.healthyFeedCount || 0));
+  const verifiedArticleCount = Math.max(0, Number(snapshot?.verifiedArticleCount || 0));
+  const publishedEditionCount = Math.max(0, Number(snapshot?.publishedEditionCount || 0));
+  const editorialReady = publishedEditionCount >= 1;
+  const feedReady = healthyFeedCount >= 1 && verifiedArticleCount >= 1;
+  const status: 'active' | 'preparing' =
+    editorialReady || feedReady ? 'active' : MARKET_CONFIGS[code].status;
+  return {
+    status,
+    feedReady,
+    editorialReady,
+    healthyFeedCount,
+    verifiedArticleCount,
+    publishedEditionCount,
+  };
+}
 
 export function parseMarketFromPath(pathname: string): MarketCode | null {
   const clean = String(pathname || '/').trim().toLowerCase();

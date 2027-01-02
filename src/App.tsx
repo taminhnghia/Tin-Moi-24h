@@ -96,6 +96,8 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { BrandLogo } from './components/BrandLogo';
 import { CountrySwitcher } from './components/CountrySwitcher';
 import { RegionalMarketView } from './components/RegionalMarketView';
+import { VnNativeEditionStrip } from './components/VnNativeEditionStrip';
+import type { SuperAppTab } from './lib/superAppConfig';
 import {
   buildMarketPath,
   MARKET_CONFIGS,
@@ -263,6 +265,9 @@ const WeekendEditionModal = lazy(() =>
 const ReadingWrappedModal = lazy(() =>
   import('./components/ReadingWrappedModal').then((m) => ({ default: m.ReadingWrappedModal }))
 );
+const SuperAppView = lazy(() =>
+  import('./components/superapp/SuperAppView').then((m) => ({ default: m.SuperAppView }))
+);
 
 let readerPrefetched = false;
 const prefetchArticleReader = () => {
@@ -350,7 +355,8 @@ type AppView =
   | 'advertiser'
   | 'original'
   | 'intelligence'
-  | 'developers';
+  | 'developers'
+  | 'superapp';
 
 export default function App() {
   const [activeMarket, setActiveMarket] = useState<MarketCode>(() => {
@@ -487,6 +493,7 @@ export default function App() {
   const [showMediaLensModal, setShowMediaLensModal] = useState(false);
   const [showLifeRelaxModal, setShowLifeRelaxModal] = useState(false);
   const [showVistaModulesNav, setShowVistaModulesNav] = useState(false);
+  const [superAppTab, setSuperAppTab] = useState<SuperAppTab>('play');
   const [showCommandPalette, setShowCommandPalette] = useState(false);
 
   useEffect(() => {
@@ -2502,8 +2509,8 @@ export default function App() {
             <BrandLogo />
           </a>
 
-          {/* Zone 2: 4 clean single-line text navigation links */}
-          <nav className="hidden lg:flex items-center gap-5 text-sm font-medium text-stone-600 dark:text-stone-300">
+          {/* Zone 2: clean single-line text navigation links */}
+          <nav className="hidden lg:flex items-center gap-4 text-sm font-medium text-stone-600 dark:text-stone-300">
             <button
               type="button"
               onClick={() => {
@@ -2531,6 +2538,20 @@ export default function App() {
               }`}
             >
               {t(lang, 'navForYou')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedArticle(null);
+                setActiveView('superapp');
+              }}
+              className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                activeView === 'superapp' && !selectedArticle
+                  ? 'border-red-700 dark:border-red-500 text-stone-950 dark:text-stone-50 font-semibold'
+                  : 'border-transparent hover:text-stone-950 dark:hover:text-stone-50'
+              }`}
+            >
+              {lang === 'vi' ? 'Super App' : 'Super App'}
             </button>
             <button
               type="button"
@@ -3684,10 +3705,34 @@ export default function App() {
               pushSeoPath(buildMarketPath(activeMarket));
             }}
           />
+        ) : activeView === 'superapp' ? (
+          <SuperAppView
+            initialTab={superAppTab}
+            articles={mergedArticles}
+            userEmail={userProfile?.email}
+            onBackToNews={() => {
+              setActiveView('home');
+              pushSeoPath(buildMarketPath(activeMarket));
+            }}
+            onOpenNewsMap={() => setShowNewsMapModal(true)}
+            onOpenPodcast={() => setPodcastMode('expanded')}
+            onOpenReels={() => setShowReelsModal(true)}
+            onOpenLifeRelax={() => {
+              setLifeRelaxTab('guides');
+              setShowLifeRelaxModal(true);
+            }}
+            onOpenFlashcards={() => setShowFlashcardsModal(true)}
+          />
         ) : activeMarket !== 'VN' && activeView === 'home' ? (
           <RegionalMarketView
             market={activeMarket}
             onSwitchToVietnam={() => handleSelectMarket('VN')}
+            onOpenSuperApp={(tab) => {
+              setSuperAppTab(tab);
+              setSelectedArticle(null);
+              setActiveView('superapp');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         ) : activeView === 'cms' ? (
           <AdminCMS
@@ -4179,6 +4224,17 @@ export default function App() {
                       </div>
                     </section>
                   )}
+
+                {/* Approved VN Native Editorial Briefings ("VISTA24 biên tập") */}
+                {activeMarket === 'VN' && selectedCategory === 'all' && !searchQuery.trim() && (
+                  <VnNativeEditionStrip
+                    onOpenOriginalArchive={() => {
+                      setSelectedArticle(null);
+                      setActiveView('original');
+                      pushSeoPath('/original');
+                    }}
+                  />
+                )}
 
                 {/* TIER 2: SECONDARY FEATURED TRIO (crawlable SEO <a> + Quick Summary) */}
                 {secondaryStories.length > 0 && (
@@ -4852,6 +4908,18 @@ export default function App() {
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSuperAppTab('play');
+                setSelectedArticle(null);
+                setActiveView('superapp');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="hover:text-stone-900 dark:hover:text-stone-100 font-semibold text-red-700 dark:text-red-400"
+            >
+              Super App (18 Games · Learn)
+            </button>
             <button type="button" onClick={() => setShowReelsModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
               Tin Reels 60s
             </button>
@@ -5661,6 +5729,23 @@ export default function App() {
                 </span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowMobileAccountSheet(false);
+                setSuperAppTab('play');
+                setSelectedArticle(null);
+                setActiveView('superapp');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="w-full flex items-center justify-between gap-2 px-3.5 h-10 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-semibold transition-colors"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" /> VISTA24 Super App
+              </span>
+              <span className="text-[10px] opacity-90 font-normal">Play · Learn · Tools</span>
+            </button>
 
             {/* Quick Reader Personalization Controls */}
             <div className="grid grid-cols-2 gap-2">
