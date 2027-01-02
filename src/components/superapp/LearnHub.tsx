@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, CheckCircle2, ExternalLink, Headphones, NotebookPen, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { VISTA_LEARN_LESSONS, type LearnLesson } from '../../lib/superAppConfig';
+import type { UiLocale } from '../../lib/i18n';
+import { NATIVE_ID_LESSONS, NATIVE_TH_LESSONS, SUPER_APP_LOCALE } from '../../lib/superAppI18n';
 import type { VistaXpState } from '../../lib/vistaXp';
 import type { NewsArticle } from '../../types';
 
 interface LearnHubProps {
+  locale?: UiLocale;
   xpState: VistaXpState;
   articles: NewsArticle[];
   onAwardLesson: (lessonId: string, xpReward?: number) => void;
@@ -16,6 +19,7 @@ interface LearnHubProps {
 type LearnSubTab = 'tracks' | 'n2k' | 'notebook';
 
 export const LearnHub: React.FC<LearnHubProps> = ({
+  locale = 'vi',
   xpState,
   articles,
   onAwardLesson,
@@ -23,6 +27,27 @@ export const LearnHub: React.FC<LearnHubProps> = ({
   onDeleteNote,
   onOpenFlashcards,
 }) => {
+  const txt = SUPER_APP_LOCALE[locale];
+  const localizedLessons = useMemo<LearnLesson[]>(() => {
+    const map = locale === 'th' ? NATIVE_TH_LESSONS : locale === 'id' ? NATIVE_ID_LESSONS : null;
+    if (!map) return VISTA_LEARN_LESSONS;
+    return VISTA_LEARN_LESSONS.map((l) => {
+      const ov = map[l.id];
+      if (!ov) return l;
+      return {
+        ...l,
+        titleVi: ov.title || l.titleVi,
+        goalVi: ov.goal || l.goalVi,
+        bodyVi: ov.body || l.bodyVi,
+        exampleVi: ov.example || l.exampleVi,
+        questionVi: ov.question || l.questionVi,
+        options: ov.options || l.options,
+        correctIdx: ov.correctIdx ?? l.correctIdx,
+        explanationVi: ov.explanation || l.explanationVi,
+      };
+    });
+  }, [locale]);
+
   const [sub, setSub] = useState<LearnSubTab>('tracks');
   const [activeLesson, setActiveLesson] = useState<LearnLesson | null>(null);
   const [pickedOpt, setPickedOpt] = useState<number | null>(null);
@@ -50,17 +75,17 @@ export const LearnHub: React.FC<LearnHubProps> = ({
     ).slice(0, 5);
     return {
       summary: selectedArticle.summaryVi || selectedArticle.titleVi,
-      source: selectedArticle.sourceName || 'Nguồn báo chí',
+      source: selectedArticle.sourceName || txt.learnSource,
       url: selectedArticle.sourceUrl,
       keywords,
-      question: `Nguồn đăng tải chính của bản tin "${selectedArticle.titleVi.slice(0, 52)}${selectedArticle.titleVi.length > 52 ? '…' : ''}" là gì?`,
+      question: `"${selectedArticle.titleVi.slice(0, 52)}${selectedArticle.titleVi.length > 52 ? '…' : ''}" — ${txt.learnSource}?`,
     };
-  }, [selectedArticle]);
+  }, [selectedArticle, txt.learnSource]);
 
   const handleSaveNote = (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteTitle.trim() && !noteBody.trim()) return;
-    onAddNote(noteTitle.trim() || 'Ghi chú nhanh', noteBody.trim());
+    onAddNote(noteTitle.trim() || txt.learnNotebookBtn, noteBody.trim());
     setNoteTitle('');
     setNoteBody('');
   };
@@ -70,17 +95,17 @@ export const LearnHub: React.FC<LearnHubProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-stone-900 flex items-center gap-2">
-            <BookOpen className="w-5 h-5 text-red-700" /> VISTA Learn — 15 Lộ Trình Ngắn
+            <BookOpen className="w-5 h-5 text-red-700" /> {txt.learnTitle}
           </h2>
           <p className="text-xs text-stone-600 mt-0.5">
-            Đã hoàn thành <strong>{xpState.completedLessons.length}/{VISTA_LEARN_LESSONS.length}</strong> bài học · có mục tiêu, ví dụ, quiz và nguồn tham chiếu.
+            {txt.learnSubtitlePrefix} <strong>{xpState.completedLessons.length}/{localizedLessons.length}</strong>
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {[
-            { id: 'tracks' as const, label: '15 Lộ trình' },
-            { id: 'n2k' as const, label: 'News-to-Knowledge' },
-            { id: 'notebook' as const, label: `Sổ tay (${xpState.notebook.length})` },
+            { id: 'tracks' as const, label: txt.learnTracksBtn },
+            { id: 'n2k' as const, label: txt.learnN2kBtn },
+            { id: 'notebook' as const, label: `${txt.learnNotebookBtn} (${xpState.notebook.length})` },
           ].map((t) => (
             <button
               key={t.id}
@@ -96,7 +121,7 @@ export const LearnHub: React.FC<LearnHubProps> = ({
             onClick={onOpenFlashcards}
             className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 cursor-pointer"
           >
-            <Headphones className="w-3.5 h-3.5" /> Flashcards (Đọc + Dịch)
+            <Headphones className="w-3.5 h-3.5" /> {txt.learnFlashcardsBtn}
           </button>
         </div>
       </div>
@@ -109,22 +134,22 @@ export const LearnHub: React.FC<LearnHubProps> = ({
                 onClick={() => { setActiveLesson(null); setPickedOpt(null); }}
                 className="text-xs font-semibold text-red-700 hover:underline cursor-pointer"
               >
-                ← Quay lại 15 lộ trình
+                ← {txt.learnBack}
               </button>
               <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-stone-100 text-stone-700">
-                {activeLesson.trackLabelVi} · {activeLesson.durationMin} phút
+                {locale === 'vi' ? activeLesson.trackLabelVi : activeLesson.trackLabelEn} · {activeLesson.durationMin}m
               </span>
             </div>
             <div>
               <h3 className="text-lg font-bold text-stone-900">{activeLesson.titleVi}</h3>
-              <p className="text-xs text-stone-600 mt-1"><strong>Mục tiêu:</strong> {activeLesson.goalVi}</p>
+              <p className="text-xs text-stone-600 mt-1"><strong>{txt.learnGoal}:</strong> {activeLesson.goalVi}</p>
             </div>
             <p className="text-sm text-stone-800 leading-relaxed">{activeLesson.bodyVi}</p>
             <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 text-xs text-stone-800">
-              <strong>Ví dụ thực tế:</strong> {activeLesson.exampleVi}
+              <strong>{txt.learnExample}:</strong> {activeLesson.exampleVi}
             </div>
             <div className="border-t border-stone-200 pt-4 space-y-2.5">
-              <p className="text-sm font-semibold text-stone-900">Câu hỏi kiểm tra: {activeLesson.questionVi}</p>
+              <p className="text-sm font-semibold text-stone-900">{activeLesson.questionVi}</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {activeLesson.options.map((opt, idx) => {
                   const answered = pickedOpt !== null;
@@ -155,7 +180,7 @@ export const LearnHub: React.FC<LearnHubProps> = ({
                   <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${pickedOpt === activeLesson.correctIdx ? 'text-emerald-600' : 'text-amber-600'}`} />
                   <div>
                     <p className="font-semibold text-stone-900">
-                      {pickedOpt === activeLesson.correctIdx ? 'Chính xác! +20 XP (lần đầu hoàn thành).' : 'Chưa đúng — xem giải thích bên dưới.'}
+                      {pickedOpt === activeLesson.correctIdx ? txt.learnCorrect : txt.learnWrong}
                     </p>
                     <p className="mt-0.5">{activeLesson.explanationVi}</p>
                   </div>
@@ -163,20 +188,20 @@ export const LearnHub: React.FC<LearnHubProps> = ({
               )}
             </div>
             <div className="pt-2 flex items-center justify-between text-[11px] text-stone-500 border-t border-stone-100">
-              <span>Nguồn tham chiếu: {activeLesson.sourceLabel}</span>
+              <span>{txt.learnSource}: {activeLesson.sourceLabel}</span>
               <a
                 href={activeLesson.sourceUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-red-700 hover:underline font-medium"
               >
-                Mở nguồn <ExternalLink className="w-3 h-3" />
+                {txt.learnOpenSource} <ExternalLink className="w-3 h-3" />
               </a>
             </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {VISTA_LEARN_LESSONS.map((lesson) => {
+            {localizedLessons.map((lesson) => {
               const done = xpState.completedLessons.includes(lesson.id);
               return (
                 <button
@@ -186,10 +211,10 @@ export const LearnHub: React.FC<LearnHubProps> = ({
                 >
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-red-700">{lesson.trackLabelVi}</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-red-700">{lesson.trackLabelEn}</span>
                       {done && (
                         <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700">
-                          <CheckCircle2 className="w-3 h-3" /> Đã học
+                          <CheckCircle2 className="w-3 h-3" /> {txt.learnDone}
                         </span>
                       )}
                     </div>
@@ -197,7 +222,7 @@ export const LearnHub: React.FC<LearnHubProps> = ({
                     <p className="text-xs text-stone-600 line-clamp-2">{lesson.goalVi}</p>
                   </div>
                   <span className="text-[11px] text-stone-500 pt-2 border-t border-stone-100">
-                    {lesson.durationMin} phút · +20 XP · {lesson.sourceLabel}
+                    {lesson.durationMin}m · +20 XP · {lesson.sourceLabel}
                   </span>
                 </button>
               );
@@ -213,7 +238,7 @@ export const LearnHub: React.FC<LearnHubProps> = ({
             <h3 className="text-base font-bold text-stone-900">News-to-Knowledge Engine</h3>
           </div>
           {usableArticles.length === 0 ? (
-            <p className="text-xs text-stone-600">Chưa có bài báo nào đang tải. Hãy quay về trang tin tức rồi mở lại mục này.</p>
+            <p className="text-xs text-stone-600">{txt.n2kEmpty}</p>
           ) : (
             <>
               <select
@@ -223,18 +248,18 @@ export const LearnHub: React.FC<LearnHubProps> = ({
               >
                 {usableArticles.map((a) => (
                   <option key={a.id} value={a.id}>
-                    [{a.sourceName || 'Tin'}] {a.titleVi}
+                    [{a.sourceName || 'News'}] {a.titleVi}
                   </option>
                 ))}
               </select>
               {n2kPack && selectedArticle && (
                 <div className="space-y-3 pt-1">
                   <div className="p-3 rounded-lg bg-stone-50 border border-stone-200 text-xs text-stone-800 space-y-1">
-                    <p className="font-bold text-stone-900">Tóm tắt cốt lõi</p>
+                    <p className="font-bold text-stone-900">{txt.n2kSummary}</p>
                     <p className="leading-relaxed">{n2kPack.summary}</p>
                   </div>
                   <div>
-                    <p className="text-xs font-bold text-stone-900 mb-1.5">Khái niệm & từ khóa rút trích</p>
+                    <p className="text-xs font-bold text-stone-900 mb-1.5">{locale === 'vi' ? 'Khái niệm & từ khóa rút trích' : locale === 'th' ? 'คำสำคัญ' : locale === 'id' ? 'Kata kunci' : 'Extracted keywords'}</p>
                     <div className="flex flex-wrap gap-1.5">
                       {n2kPack.keywords.map((kw) => (
                         <span key={kw} className="text-[11px] px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900">
@@ -244,25 +269,25 @@ export const LearnHub: React.FC<LearnHubProps> = ({
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-blue-50/60 border border-blue-200 text-xs text-stone-800">
-                    <p className="font-bold text-stone-900">Câu hỏi tự kiểm tra</p>
+                    <p className="font-bold text-stone-900">{locale === 'vi' ? 'Câu hỏi tự kiểm tra' : locale === 'th' ? 'คำถามทบทวน' : locale === 'id' ? 'Pertanyaan refleksi' : 'Self-check question'}</p>
                     <p className="mt-1">{n2kPack.question}</p>
-                    <p className="mt-1 text-stone-600">Đáp án gợi ý: <strong>{n2kPack.source}</strong></p>
+                    <p className="mt-1 text-stone-600">{txt.learnSource}: <strong>{n2kPack.source}</strong></p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       onClick={() => {
-                        onAddNote(selectedArticle.titleVi.slice(0, 80), `${n2kPack.summary}\nNguồn: ${n2kPack.source} (${n2kPack.url})`);
+                        onAddNote(selectedArticle.titleVi.slice(0, 80), `${n2kPack.summary}\n${txt.learnSource}: ${n2kPack.source} (${n2kPack.url})`);
                         setN2kSaved(true);
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-medium cursor-pointer"
                     >
-                      <NotebookPen className="w-3.5 h-3.5" /> {n2kSaved ? 'Đã lưu vào Sổ tay' : 'Lưu vào Sổ tay'}
+                      <NotebookPen className="w-3.5 h-3.5" /> {n2kSaved ? txt.n2kSaved : txt.n2kSaveNote}
                     </button>
                     <button
                       onClick={onOpenFlashcards}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
                     >
-                      <Headphones className="w-3.5 h-3.5" /> Mở Flashcards
+                      <Headphones className="w-3.5 h-3.5" /> {txt.learnFlashcardsBtn}
                     </button>
                     <a
                       href={n2kPack.url}
@@ -270,7 +295,7 @@ export const LearnHub: React.FC<LearnHubProps> = ({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-xs text-red-700 hover:underline ml-auto"
                     >
-                      Bài gốc <ExternalLink className="w-3 h-3" />
+                      {txt.learnOpenSource} <ExternalLink className="w-3 h-3" />
                     </a>
                   </div>
                 </div>
@@ -284,32 +309,32 @@ export const LearnHub: React.FC<LearnHubProps> = ({
         <div className="space-y-4">
           <form onSubmit={handleSaveNote} className="bg-white border border-stone-200 rounded-xl p-4 space-y-2.5">
             <h3 className="text-sm font-bold text-stone-900 flex items-center gap-1.5">
-              <NotebookPen className="w-4 h-4 text-red-700" /> Ghi chú cá nhân (lưu cục bộ)
+              <NotebookPen className="w-4 h-4 text-red-700" /> {txt.learnNotebookBtn}
             </h3>
             <input
               type="text"
               value={noteTitle}
               onChange={(e) => setNoteTitle(e.target.value)}
-              placeholder="Tiêu đề ghi chú..."
+              placeholder={txt.noteTitlePlaceholder}
               className="w-full text-xs border border-stone-300 rounded-lg px-3 py-2"
             />
             <textarea
               rows={3}
               value={noteBody}
               onChange={(e) => setNoteBody(e.target.value)}
-              placeholder="Tóm tắt bằng lời của bạn (2–3 câu)..."
+              placeholder={txt.noteBodyPlaceholder}
               className="w-full text-xs border border-stone-300 rounded-lg px-3 py-2"
             />
             <button
               type="submit"
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-red-700 text-white text-xs font-medium cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" /> Lưu ghi chú
+              <Plus className="w-3.5 h-3.5" /> {txt.noteSaveBtn}
             </button>
           </form>
 
           {xpState.notebook.length === 0 ? (
-            <p className="text-xs text-stone-500 text-center py-4">Chưa có ghi chú nào. Hãy thêm ghi chú hoặc chuyển một bản tin từ News-to-Knowledge.</p>
+            <p className="text-xs text-stone-500 text-center py-4">{txt.noteEmpty}</p>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {xpState.notebook.map((n) => (
@@ -318,14 +343,14 @@ export const LearnHub: React.FC<LearnHubProps> = ({
                     <h4 className="text-sm font-bold text-stone-900">{n.title}</h4>
                     <button
                       onClick={() => onDeleteNote(n.id)}
-                      aria-label="Xóa ghi chú"
+                      aria-label={txt.noteSaveBtn}
                       className="text-stone-400 hover:text-red-700 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                   <p className="text-xs text-stone-700 whitespace-pre-line leading-relaxed">{n.content}</p>
-                  <p className="text-[10px] text-stone-400 pt-1">{new Date(n.createdAt).toLocaleString('vi-VN')}</p>
+                  <p className="text-[10px] text-stone-400 pt-1">{new Date(n.createdAt).toLocaleString(locale === 'th' ? 'th-TH' : locale === 'id' ? 'id-ID' : locale === 'en' ? 'en-US' : 'vi-VN')}</p>
                 </div>
               ))}
             </div>

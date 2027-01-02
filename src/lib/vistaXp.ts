@@ -44,7 +44,16 @@ export interface VistaXpState {
   updatedAt: string;
 }
 
-const STORAGE_KEY = 'vista24_superapp_xp_v1';
+const STORAGE_KEY_PREFIX = 'vista24_superapp_xp_v2:';
+
+export function resolveXpStorageScope(userId?: string | null): string {
+  const clean = String(userId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  return clean ? `uid_${clean}` : 'guest';
+}
+
+export function getXpStorageKey(scope?: string | null): string {
+  return `${STORAGE_KEY_PREFIX}${resolveXpStorageScope(scope)}`;
+}
 
 const DEFAULT_STATE: VistaXpState = {
   xp: 0,
@@ -61,10 +70,24 @@ const DEFAULT_STATE: VistaXpState = {
   updatedAt: new Date(0).toISOString(),
 };
 
-export function loadVistaXp(): VistaXpState {
+export function createEmptyVistaXpState(): VistaXpState {
+  return {
+    ...DEFAULT_STATE,
+    completedLessons: [],
+    gameStats: {},
+    dailyCompleted: {},
+    notebook: [],
+    todos: [],
+    goals: [],
+    expenses: [],
+    mindMap: DEFAULT_STATE.mindMap.map((n) => ({ ...n, children: [...n.children] })),
+  };
+}
+
+export function loadVistaXp(scope?: string | null): VistaXpState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_STATE };
+    const raw = localStorage.getItem(getXpStorageKey(scope));
+    if (!raw) return createEmptyVistaXpState();
     const parsed = JSON.parse(raw) as Partial<VistaXpState>;
     return {
       xp: Number.isFinite(parsed.xp) ? Math.max(0, Number(parsed.xp)) : 0,
@@ -79,14 +102,14 @@ export function loadVistaXp(): VistaXpState {
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : DEFAULT_STATE.updatedAt,
     };
   } catch {
-    return { ...DEFAULT_STATE };
+    return createEmptyVistaXpState();
   }
 }
 
-export function saveVistaXp(next: VistaXpState): VistaXpState {
+export function saveVistaXp(next: VistaXpState, scope?: string | null): VistaXpState {
   const stamped: VistaXpState = { ...next, updatedAt: new Date().toISOString() };
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(stamped));
+    localStorage.setItem(getXpStorageKey(scope), JSON.stringify(stamped));
   } catch {
     // ignore storage quota errors
   }
@@ -137,37 +160,49 @@ export function awardGameXp(
   gameId: string,
   score: number,
   xpReward: number,
+  scope?: string | null,
 ): VistaXpState {
   const prev = state.gameStats[gameId] || { plays: 0, bestScore: 0 };
   const today = new Date().toISOString().slice(0, 10);
   const todayList = new Set(state.dailyCompleted[today] || []);
   todayList.add(`play:${gameId}`);
-  return saveVistaXp({
-    ...state,
-    xp: state.xp + Math.max(0, xpReward),
-    gameStats: {
-      ...state.gameStats,
-      [gameId]: { plays: prev.plays + 1, bestScore: Math.max(prev.bestScore, score) },
+  return saveVistaXp(
+    {
+      ...state,
+      xp: state.xp + Math.max(0, xpReward),
+      gameStats: {
+        ...state.gameStats,
+        [gameId]: { plays: prev.plays + 1, bestScore: Math.max(prev.bestScore, score) },
+      },
+      dailyCompleted: {
+        ...state.dailyCompleted,
+        [today]: Array.from(todayList),
+      },
     },
-    dailyCompleted: {
-      ...state.dailyCompleted,
-      [today]: Array.from(todayList),
-    },
-  });
+    scope,
+  );
 }
 
-export function awardLessonXp(state: VistaXpState, lessonId: string, xpReward = 20): VistaXpState {
+export function awardLessonXp(
+  state: VistaXpState,
+  lessonId: string,
+  xpReward = 20,
+  scope?: string | null,
+): VistaXpState {
   if (state.completedLessons.includes(lessonId)) return state;
   const today = new Date().toISOString().slice(0, 10);
   const todayList = new Set(state.dailyCompleted[today] || []);
   todayList.add(`learn:${lessonId}`);
-  return saveVistaXp({
-    ...state,
-    xp: state.xp + xpReward,
-    completedLessons: [...state.completedLessons, lessonId],
-    dailyCompleted: {
-      ...state.dailyCompleted,
-      [today]: Array.from(todayList),
+  return saveVistaXp(
+    {
+      ...state,
+      xp: state.xp + xpReward,
+      completedLessons: [...state.completedLessons, lessonId],
+      dailyCompleted: {
+        ...state.dailyCompleted,
+        [today]: Array.from(todayList),
+      },
     },
-  });
+    scope,
+  );
 }

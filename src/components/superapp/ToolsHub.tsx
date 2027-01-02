@@ -17,8 +17,11 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { VistaXpState } from '../../lib/vistaXp';
+import type { UiLocale } from '../../lib/i18n';
+import { SUPER_APP_LOCALE } from '../../lib/superAppI18n';
 
 interface ToolsHubProps {
+  locale?: UiLocale;
   xpState: VistaXpState;
   onUpdateXpState: (next: VistaXpState) => void;
 }
@@ -110,7 +113,8 @@ const WORLD_ZONES = [
   { label: 'New York (US)', tz: 'America/New_York' },
 ];
 
-export const ToolsHub: React.FC<ToolsHubProps> = ({ xpState, onUpdateXpState }) => {
+export const ToolsHub: React.FC<ToolsHubProps> = ({ locale = 'vi', xpState, onUpdateXpState }) => {
+  const txt = SUPER_APP_LOCALE[locale];
   const [tool, setTool] = useState<ToolId>('calc');
 
   // Calculator
@@ -262,11 +266,9 @@ export const ToolsHub: React.FC<ToolsHubProps> = ({ xpState, onUpdateXpState }) 
     <div className="space-y-4">
       <div>
         <h2 className="text-xl font-bold text-stone-900 flex items-center gap-2">
-          <Wrench className="w-5 h-5 text-red-700" /> VISTA Tools — Tiện Ích Hằng Ngày
+          <Wrench className="w-5 h-5 text-red-700" /> {txt.toolsTitle}
         </h2>
-        <p className="text-xs text-stone-600 mt-0.5">
-          Chạy trực tiếp trên trình duyệt (trừ Dịch/Từ điển gọi API sẵn có). Dữ liệu cá nhân lưu cục bộ.
-        </p>
+        <p className="text-xs text-stone-600 mt-0.5">{txt.toolsSubtitle}</p>
       </div>
 
       <div className="flex flex-wrap gap-1.5">

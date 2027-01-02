@@ -2048,6 +2048,196 @@ test('Super App 2027 config: locked release gates, 18 games, 15 learn tracks, 6-
   assert.ok(unlocked.has('xp_200'));
 });
 
+test('Issue #3: vistaXp strictly isolates guest vs authenticated UID storage scopes', async () => {
+  const {
+    resolveXpStorageScope,
+    getXpStorageKey,
+    createEmptyVistaXpState,
+    loadVistaXp,
+    saveVistaXp,
+    awardGameXp,
+  } = await import('../src/lib/vistaXp.js');
+
+  assert.equal(resolveXpStorageScope(null), 'guest');
+  assert.equal(resolveXpStorageScope(''), 'guest');
+  assert.equal(resolveXpStorageScope('user-123/../../bad'), 'uid_user-123bad');
+  assert.notEqual(getXpStorageKey('alice'), getXpStorageKey('bob'));
+  assert.notEqual(getXpStorageKey('alice'), getXpStorageKey(null));
+
+  const mem = new Map<string, string>();
+  const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+  (globalThis as Record<string, unknown>).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v); },
+    removeItem: (k: string) => { mem.delete(k); },
+  };
+  try {
+    const guestStart = loadVistaXp(null);
+    assert.equal(guestStart.xp, 0);
+    const aliceState = awardGameXp(createEmptyVistaXpState(), 'daily_quiz', 90, 25, 'alice');
+    saveVistaXp({ ...aliceState, notebook: [{ id: 'n1', title: 'Alice private', content: 'Secret', createdAt: '2027-01-01T00:00:00Z' }] }, 'alice');
+
+    const bobState = loadVistaXp('bob');
+    const afterLogoutGuest = loadVistaXp(null);
+    const reloadedAlice = loadVistaXp('alice');
+
+    assert.equal(bobState.xp, 0);
+    assert.equal(bobState.notebook.length, 0);
+    assert.equal(afterLogoutGuest.xp, 0);
+    assert.equal(afterLogoutGuest.notebook.length, 0);
+    assert.equal(reloadedAlice.xp, 25);
+    assert.equal(reloadedAlice.notebook.length, 1);
+  } finally {
+    if (origLocalStorage === undefined) delete (globalThis as Record<string, unknown>).localStorage;
+    else (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+  }
+});
+
+test('Issue #3: pure TH/ID UI dictionaries, Super App 18-game localization, and cache-age labels', async () => {
+  const { UI_TEXT, resolveUiLocale, tLocale, formatCacheAgeLabel } = await import('../src/lib/i18n.js');
+  const { NATIVE_GAME_META_TH, NATIVE_GAME_META_ID, NATIVE_TH_LESSONS, NATIVE_ID_LESSONS, SUPER_APP_LOCALE } = await import('../src/lib/superAppI18n.js');
+
+  const viKeys = Object.keys(UI_TEXT.vi) as Array<keyof typeof UI_TEXT.vi>;
+  const vnDiacriticsRe = /[ăâđêôơưĂÂĐÊÔƠƯàáạảãầấậẩẫằắặẳẵèéẹẻẽềếệểễìíịỉĩòóọỏõồốộổỗờớợởỡùúụủũừứựửữỳýỵỷỹ]/;
+
+  for (const key of viKeys) {
+    assert.ok(typeof UI_TEXT.th[key] === 'string' && UI_TEXT.th[key].length > 0, `Missing th key ${key}`);
+    assert.ok(typeof UI_TEXT.id[key] === 'string' && UI_TEXT.id[key].length > 0, `Missing id key ${key}`);
+    assert.equal(vnDiacriticsRe.test(UI_TEXT.th[key]), false, `Vietnamese diacritic leaked into UI_TEXT.th.${key}`);
+    assert.equal(vnDiacriticsRe.test(UI_TEXT.id[key]), false, `Vietnamese diacritic leaked into UI_TEXT.id.${key}`);
+  }
+
+  assert.equal(resolveUiLocale('TH', 'vi'), 'th');
+  assert.equal(resolveUiLocale('ID', 'vi'), 'id');
+  assert.equal(resolveUiLocale('VN', 'en'), 'en');
+  assert.equal(resolveUiLocale('VN', 'vi'), 'vi');
+  assert.equal(tLocale('th', 'navHome'), UI_TEXT.th.navHome);
+  assert.equal(tLocale('id', 'navHome'), UI_TEXT.id.navHome);
+
+  assert.match(formatCacheAgeLabel(45, 'th'), /วินาที/);
+  assert.match(formatCacheAgeLabel(120, 'id'), /mnt/);
+  assert.match(formatCacheAgeLabel(3600, 'en'), /1h/);
+
+  for (const g of VISTA_GAMES_CATALOG) {
+    const thMeta = NATIVE_GAME_META_TH[g.id];
+    const idMeta = NATIVE_GAME_META_ID[g.id];
+    assert.ok(thMeta?.title && thMeta?.desc, `Missing Thai game meta for ${g.id}`);
+    assert.ok(idMeta?.title && idMeta?.desc, `Missing Indonesian game meta for ${g.id}`);
+    assert.equal(vnDiacriticsRe.test(thMeta.title + thMeta.desc), false, `VN leak in TH game ${g.id}`);
+    assert.equal(vnDiacriticsRe.test(idMeta.title + idMeta.desc), false, `VN leak in ID game ${g.id}`);
+  }
+
+  for (const lessonId of ['daily-1', 'hist-1', 'geo-1']) {
+    assert.ok(NATIVE_TH_LESSONS[lessonId]?.title, `Missing TH lesson ${lessonId}`);
+    assert.ok(NATIVE_ID_LESSONS[lessonId]?.title, `Missing ID lesson ${lessonId}`);
+  }
+
+  for (const loc of ['th', 'id'] as const) {
+    const merged = Object.values(SUPER_APP_LOCALE[loc]).map((v) => (typeof v === 'string' ? v : Object.values(v).join(' '))).join(' ');
+    assert.equal(vnDiacriticsRe.test(merged), false, `VN diacritic leaked into SUPER_APP_LOCALE.${loc}`);
+  }
+});
+
+test('Issue #2 & #3: separated market readiness states and durable RSS snapshot cold-start hydration', async () => {
+  const fsMod = await import('node:fs');
+  const osMod = await import('node:os');
+  const pathMod = await import('node:path');
+  const { resolveMarketReadiness } = await import('../src/lib/market.js');
+  const {
+    setRegionalFeedStoreDirForTests,
+    resetRegionalFeedCacheForTests,
+    persistRegionalSnapshotDurable,
+    fetchVerifiedRegionalFeeds,
+  } = await import('../server/vistaRegionalFeeds.js');
+
+  const staleTh = resolveMarketReadiness('TH', {
+    healthyFeedCount: 2,
+    verifiedArticleCount: 8,
+    publishedEditionCount: 0,
+    stale: true,
+    freshness: 'stale',
+    cacheAgeSec: 900,
+    lastGoodSnapshotAt: '2027-01-01T00:00:00.000Z',
+  });
+  assert.equal(staleTh.availability, 'degraded');
+  assert.equal(staleTh.freshness, 'stale');
+  assert.equal(staleTh.editorialReady, false);
+  assert.equal(staleTh.featureParityStatus, 'preparing');
+  assert.equal(staleTh.cacheAgeSec, 900);
+
+  const emptyId = resolveMarketReadiness('ID', {
+    healthyFeedCount: 0,
+    verifiedArticleCount: 0,
+    publishedEditionCount: 0,
+    freshness: 'empty',
+  });
+  assert.equal(emptyId.availability, 'unavailable');
+  assert.equal(emptyId.freshness, 'empty');
+  assert.equal(emptyId.featureParityStatus, 'preparing');
+
+  const freshVn = resolveMarketReadiness('VN', {
+    healthyFeedCount: 3,
+    verifiedArticleCount: 15,
+    publishedEditionCount: 5,
+    freshness: 'fresh',
+  });
+  assert.equal(freshVn.availability, 'ready');
+  assert.equal(freshVn.freshness, 'fresh');
+  assert.equal(freshVn.featureParityStatus, 'verified_partial');
+
+  const tmpDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'vista-reg-'));
+  const origCapturedAt = new Date().toISOString();
+  try {
+    setRegionalFeedStoreDirForTests(tmpDir);
+    resetRegionalFeedCacheForTests();
+    const persistedMode = await persistRegionalSnapshotDurable({
+      countryCode: 'TH',
+      language: 'th',
+      fetchedAt: origCapturedAt,
+      lastGoodSnapshotAt: origCapturedAt,
+      cacheAgeSec: 0,
+      cached: false,
+      stale: false,
+      freshness: 'fresh',
+      persistenceMode: 'memory_only',
+      sourceHealth: [{ id: 'test-th', outlet: 'Thai PBS', scope: 'national', locality: 'Bangkok', ok: true, itemCount: 1 }],
+      articles: [
+        {
+          id: 'th-real-1',
+          countryCode: 'TH',
+          language: 'th',
+          scope: 'national',
+          locality: 'Bangkok',
+          outlet: 'Thai PBS',
+          domain: 'thaipbs.or.th',
+          rightsStatus: 'verified_rss',
+          title: 'ทดสอบข่าวไทยจริง',
+          excerptWithinRights: 'สรุปสั้นจากแหล่งข่าวทางการ',
+          url: 'https://www.thaipbs.or.th/news/content/1',
+          publishedAt: origCapturedAt,
+          author: 'Thai PBS',
+          category: 'news',
+          clusterId: 'c1',
+          duplicateCount: 1,
+        },
+      ],
+      clusters: [],
+    });
+    assert.ok(persistedMode === 'local_file_store' || persistedMode === 'redis_rest');
+
+    resetRegionalFeedCacheForTests();
+    const hydrated = await fetchVerifiedRegionalFeeds('TH');
+    assert.equal(hydrated.articles.length, 1);
+    assert.equal(hydrated.lastGoodSnapshotAt, origCapturedAt);
+    assert.equal(hydrated.cached, true);
+    assert.equal(hydrated.freshness, 'fresh');
+  } finally {
+    resetRegionalFeedCacheForTests();
+    setRegionalFeedStoreDirForTests(undefined);
+    fsMod.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

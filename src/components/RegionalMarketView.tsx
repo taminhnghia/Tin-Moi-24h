@@ -168,6 +168,8 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
     resolveMarketReadiness(market, null),
   );
   const [loading, setLoading] = useState(true);
+  const [feedError, setFeedError] = useState(false);
+  const [editionError, setEditionError] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [translatedMap, setTranslatedMap] = useState<Record<string, { lang: 'vi' | 'en'; title: string; lead: string }>>({});
   const [translatingKey, setTranslatingKey] = useState<string | null>(null);
@@ -218,30 +220,46 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
     setSelectedProvince('all');
     setExpandedId(null);
     setLoading(true);
+    setFeedError(false);
+    setEditionError(false);
 
-    Promise.all([
-      fetch(`/api/content-studio?publishedOnly=true&countryCode=${market}`)
-        .then((r) => (r.ok ? r.json() : { items: [] }))
-        .catch(() => ({ items: [] })),
-      fetch(`/api/vista/regional-feed?countryCode=${market}&limit=24`)
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
+    Promise.allSettled([
+      fetch(`/api/content-studio?publishedOnly=true&countryCode=${market}`).then((r) => {
+        if (!r.ok) throw new Error('editions_http_error');
+        return r.json();
+      }),
+      fetch(`/api/vista/regional-feed?countryCode=${market}&limit=24`).then((r) => {
+        if (!r.ok) throw new Error('feed_http_error');
+        return r.json();
+      }),
     ])
-      .then(([editionJson, feedJson]) => {
+      .then(([editionSettled, feedSettled]) => {
         if (!active) return;
-        const rawEditions = Array.isArray(editionJson?.items)
-          ? (editionJson.items as RegionalEditionItem[])
-          : [];
-        const filteredEditions = rawEditions.filter((it) => it.countryCode === market);
-        setItems(filteredEditions);
 
-        const rawCards = Array.isArray(feedJson?.items)
-          ? (feedJson.items as VerifiedRegionalSourceCard[])
-          : [];
-        const filteredCards = rawCards.filter(
-          (c) => c.countryCode === market && isSafeHttpUrl(c.url),
-        );
-        setExternalCards(filteredCards);
+        let filteredEditions: RegionalEditionItem[] = [];
+        if (editionSettled.status === 'fulfilled') {
+          const rawEditions = Array.isArray(editionSettled.value?.items)
+            ? (editionSettled.value.items as RegionalEditionItem[])
+            : [];
+          filteredEditions = rawEditions.filter((it) => it.countryCode === market);
+          setItems(filteredEditions);
+        } else {
+          setEditionError(true);
+        }
+
+        let filteredCards: VerifiedRegionalSourceCard[] = [];
+        const feedJson = feedSettled.status === 'fulfilled' ? feedSettled.value : null;
+        if (feedJson) {
+          const rawCards = Array.isArray(feedJson.items)
+            ? (feedJson.items as VerifiedRegionalSourceCard[])
+            : [];
+          filteredCards = rawCards.filter(
+            (c) => c.countryCode === market && isSafeHttpUrl(c.url),
+          );
+          setExternalCards(filteredCards);
+        } else {
+          setFeedError(true);
+        }
 
         const r = feedJson?.readiness;
         setReadiness(
@@ -252,6 +270,15 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
               filteredEditions.length,
               Number(r?.publishedEditionCount || 0),
             ),
+            stale: Boolean(feedJson?.stale ?? r?.stale),
+            freshness: r?.freshness ?? feedJson?.freshness,
+            cacheAgeSec:
+              typeof feedJson?.cacheAgeSec === 'number'
+                ? feedJson.cacheAgeSec
+                : typeof r?.cacheAgeSec === 'number'
+                ? r.cacheAgeSec
+                : null,
+            lastGoodSnapshotAt: feedJson?.lastGoodSnapshotAt ?? r?.lastGoodSnapshotAt ?? null,
           }),
         );
       })
@@ -330,7 +357,12 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
   const totalVisibleCount = visibleItems.length + visibleExternalCards.length;
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6" lang={cfg.htmlLang}>
+    <div
+      className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6"
+      lang={cfg.htmlLang}
+      data-availability={readiness.availability}
+      data-freshness={readiness.freshness}
+    >
       {/* Market Masthead */}
       <section className="border-b border-stone-200 dark:border-stone-800 pb-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -342,9 +374,11 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
               <span
                 data-market-status={readiness.status}
                 className={`inline-flex items-center gap-1 px-1.5 py-0.5 border text-[10px] font-semibold normal-case tracking-normal ${
-                  readiness.status === 'active'
+                  readiness.availability === 'ready'
                     ? 'border-emerald-600/40 text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30'
-                    : 'border-amber-600/40 text-amber-700 dark:text-amber-400 bg-amber-50/70 dark:bg-amber-950/30'
+                    : readiness.availability === 'degraded'
+                    ? 'border-amber-600/40 text-amber-700 dark:text-amber-400 bg-amber-50/70 dark:bg-amber-950/30'
+                    : 'border-stone-400/50 text-stone-700 dark:text-stone-300 bg-stone-100/80 dark:bg-stone-900'
                 }`}
               >
                 {readiness.status === 'active' ? labels.activeBadge : labels.preparingBadge}
@@ -352,8 +386,17 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
                   ` · ${readiness.publishedEditionCount} ${labels.editionCountUnit}`}
                 {readiness.healthyFeedCount > 0 &&
                   ` · ${readiness.healthyFeedCount} ${labels.feedCountUnit}`}
+                {readiness.freshness === 'stale' &&
+                  (market === 'TH' ? ' · ข้อมูลแคชเก่า' : ' · cache lama')}
               </span>
             </div>
+            {(feedError || editionError) && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                {market === 'TH'
+                  ? 'แหล่งข่าวบางส่วนตอบสนองช้าชั่วคราว — แสดงเฉพาะข้อมูลล่าสุดที่ตรวจสอบแล้ว'
+                  : 'Sebagian layanan sedang gangguan sementara — hanya menampilkan data terverifikasi terakhir.'}
+              </p>
+            )}
             <h1 className="font-serif text-3xl sm:text-4xl font-bold text-[#141210] dark:text-[#F4F2ED]">
               {cfg.label}
             </h1>

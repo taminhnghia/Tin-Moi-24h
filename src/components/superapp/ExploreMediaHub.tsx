@@ -1,12 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { Compass, ExternalLink, Film, Headphones, MapPin, Mic, Radio, Sparkles } from 'lucide-react';
 import { EXPLORE_ATLAS_ITEMS, type ExploreAtlasItem } from '../../lib/superAppConfig';
+import type { UiLocale } from '../../lib/i18n';
+import { SUPER_APP_LOCALE } from '../../lib/superAppI18n';
 
 interface ExploreHubProps {
+  locale?: UiLocale;
   onOpenNewsMap: () => void;
 }
 
-export const ExploreHub: React.FC<ExploreHubProps> = ({ onOpenNewsMap }) => {
+export const ExploreHub: React.FC<ExploreHubProps> = ({ locale = 'vi', onOpenNewsMap }) => {
+  const txt = SUPER_APP_LOCALE[locale];
   const [cat, setCat] = useState<'all' | ExploreAtlasItem['category']>('all');
   const items = useMemo(
     () => (cat === 'all' ? EXPLORE_ATLAS_ITEMS : EXPLORE_ATLAS_ITEMS.filter((i) => i.category === cat)),
@@ -18,17 +22,15 @@ export const ExploreHub: React.FC<ExploreHubProps> = ({ onOpenNewsMap }) => {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-stone-900 flex items-center gap-2">
-            <Compass className="w-5 h-5 text-red-700" /> VISTA Explore — Atlas Địa Lý, Di Sản & Khoa Học
+            <Compass className="w-5 h-5 text-red-700" /> {txt.exploreTitle}
           </h2>
-          <p className="text-xs text-stone-600 mt-0.5">
-            Tái sử dụng Smart News Map hiện hữu kết hợp hồ sơ khám phá ASEAN, không gian, tự nhiên và bảo tàng.
-          </p>
+          <p className="text-xs text-stone-600 mt-0.5">{txt.exploreSubtitle}</p>
         </div>
         <button
           onClick={onOpenNewsMap}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-semibold cursor-pointer shrink-0"
         >
-          <MapPin className="w-4 h-4" /> Mở Smart News Map
+          <MapPin className="w-4 h-4" /> {txt.exploreOpenMap}
         </button>
       </div>
 
@@ -82,6 +84,7 @@ export const ExploreHub: React.FC<ExploreHubProps> = ({ onOpenNewsMap }) => {
 };
 
 interface MediaHubProps {
+  locale?: UiLocale;
   onOpenPodcast: () => void;
   onOpenReels: () => void;
   onOpenLifeRelax: () => void;
@@ -89,11 +92,13 @@ interface MediaHubProps {
 }
 
 export const MediaHub: React.FC<MediaHubProps> = ({
+  locale = 'vi',
   onOpenPodcast,
   onOpenReels,
   onOpenLifeRelax,
   onOpenFlashcards,
 }) => {
+  const txt = SUPER_APP_LOCALE[locale];
   const cards = [
     {
       title: 'Podcast 2 MC (AI Audio)',
@@ -129,11 +134,9 @@ export const MediaHub: React.FC<MediaHubProps> = ({
     <div className="space-y-4">
       <div>
         <h2 className="text-xl font-bold text-stone-900 flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-red-700" /> VISTA Media — Audio, Podcast & Reels
+          <Sparkles className="w-5 h-5 text-red-700" /> {txt.mediaTitle}
         </h2>
-        <p className="text-xs text-stone-600 mt-0.5">
-          Kết nối trực tiếp các module Media hiện hữu của VISTA24 — không nhân bản code, không chèn luồng phát giả.
-        </p>
+        <p className="text-xs text-stone-600 mt-0.5">{txt.mediaSubtitle}</p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -160,7 +163,7 @@ export const MediaHub: React.FC<MediaHubProps> = ({
       </div>
 
       <div className="text-[11px] text-stone-500 bg-stone-50 border border-stone-200 rounded-lg px-3.5 py-2.5">
-        Lưu ý minh bạch: Thị trường TH/ID hiện ở mức <strong>partial</strong> cho Media (chờ bản địa hóa thêm nguồn âm thanh được cấp phép).
+        {txt.mediaPartialNote}
       </div>
     </div>
   );

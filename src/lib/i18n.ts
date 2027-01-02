@@ -133,10 +133,154 @@ export const UI_TEXT = {
     submitReview: 'Submit for Review',
     accessDeniedCms: 'Your account currently holds the Subscriber role. Ask an Administrator to assign Contributor, Author, or Editor permissions.',
   },
+  th: {
+    brand: 'VISTA24',
+    navHome: 'ข่าวเด่น',
+    navForYou: 'แนะนำ AI',
+    navLibrary: 'ประวัติและออฟไลน์',
+    navCMS: 'ศูนย์ควบคุม',
+    signIn: 'เข้าสู่ระบบ',
+    signOut: 'ออกจากระบบ',
+    searchPlaceholder: 'ค้นหาข่าว ประเทศไทย แหล่งข่าว หัวข้อ...',
+    syncNow: 'อัปเดตข่าว',
+    syncing: 'กำลังอัปเดต...',
+    aiClassify: 'จัดหมวดและแปล AI',
+    aiClassifying: 'AI กำลังประมวลผล...',
+    breakingLabel: 'ข่าวด่วน',
+    recommendedTitle: 'ข่าวแนะนำสำหรับคุณ',
+    recommendedSubtitle: 'คัดเลือกจากหัวข้อที่คุณสนใจ',
+    refreshRecs: 'รีเฟรชคำแนะนำ',
+    allSources: 'ทุกแหล่งข่าว',
+    readOriginal: 'อ่านที่แหล่งต้นฉบับ',
+    aiDigest: 'สรุปย่อ AI',
+    generatingDigest: 'กำลังสรุปข่าว...',
+    saveOffline: 'บันทึกไว้อ่านออฟไลน์',
+    savedOffline: 'บันทึกแล้ว',
+    bookmark: 'บุ๊กมาร์ก',
+    bookmarked: 'บันทึกแล้ว',
+    share: 'แชร์',
+    copyLink: 'คัดลอกลิงก์',
+    copied: 'คัดลอกแล้ว',
+    commentsTitle: 'ความคิดเห็น',
+    commentPlaceholder: 'แบ่งปันมุมมองของคุณ...',
+    postComment: 'ส่งความคิดเห็น',
+    signInToComment: 'เข้าสู่ระบบเพื่อร่วมแสดงความคิดเห็น',
+    noComments: 'ยังไม่มีความคิดเห็น',
+    offlineModeBanner: 'โหมดออฟไลน์ — แสดงข่าวที่บันทึกไว้ในเครื่อง',
+    pushEnable: 'เปิดแจ้งเตือนข่าวด่วน',
+    pushEnabled: 'เปิดแจ้งเตือนแล้ว',
+    pushTest: 'ทดสอบแจ้งเตือน',
+    themeAuto: 'อัตโนมัติ',
+    themeLight: 'สว่าง',
+    themeDark: 'มืด',
+    historyTab: 'ประวัติการอ่าน',
+    bookmarksTab: 'ข่าวที่บันทึก',
+    offlineTab: 'คลังออฟไลน์',
+    clearHistory: 'ล้างประวัติ',
+    emptyLibrary: 'ยังไม่มีบทความในหมวดนี้',
+    views: 'ครั้ง',
+    minRead: 'นาที',
+    sponsoredAd: 'โฆษณา',
+    adSlotLabel: 'พื้นที่โฆษณา',
+    close: 'ปิด',
+    back: 'ย้อนกลับ',
+    installApp: 'ติดตั้งแอป',
+    cmsTitle: 'VISTA ศูนย์ควบคุมและ CMS',
+    cmsPosts: 'บทความ',
+    cmsSources: 'แหล่งข่าว RSS',
+    cmsComments: 'ความคิดเห็น',
+    cmsUsers: 'ผู้ใช้และสิทธิ์',
+    cmsAdSense: 'Google AdSense',
+    newPost: 'บทความใหม่',
+    importLiveRss: 'นำเข้า RSS',
+    saveChanges: 'บันทึกการเปลี่ยนแปลง',
+    publish: 'เผยแพร่',
+    saveDraft: 'บันทึกฉบับร่าง',
+    submitReview: 'ส่งตรวจทาน',
+    accessDeniedCms: 'บัญชีของคุณมีสิทธิ์เป็นผู้อ่าน โปรดติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์บรรณาธิการ',
+  },
+  id: {
+    brand: 'VISTA24',
+    navHome: 'Berita',
+    navForYou: 'Pilihan AI',
+    navLibrary: 'Riwayat & Offline',
+    navCMS: 'Pusat Kontrol',
+    signIn: 'Masuk',
+    signOut: 'Keluar',
+    searchPlaceholder: 'Cari berita Indonesia, sumber, topik...',
+    syncNow: 'Perbarui Berita',
+    syncing: 'Memperbarui...',
+    aiClassify: 'Klasifikasi & Terjemah AI',
+    aiClassifying: 'AI memproses...',
+    breakingLabel: 'Terkini',
+    recommendedTitle: 'Rekomendasi Untuk Anda',
+    recommendedSubtitle: 'Dipilih berdasarkan topik yang Anda baca',
+    refreshRecs: 'Segarkan pilihan',
+    allSources: 'Semua sumber',
+    readOriginal: 'Baca sumber asli',
+    aiDigest: 'Ringkasan AI',
+    generatingDigest: 'Membuat ringkasan...',
+    saveOffline: 'Simpan Offline',
+    savedOffline: 'Tersimpan Offline',
+    bookmark: 'Simpan',
+    bookmarked: 'Tersimpan',
+    share: 'Bagikan',
+    copyLink: 'Salin tautan',
+    copied: 'Tautan disalin',
+    commentsTitle: 'Komentar',
+    commentPlaceholder: 'Bagikan pendapat Anda...',
+    postComment: 'Kirim Komentar',
+    signInToComment: 'Masuk dengan Google untuk berkomentar.',
+    noComments: 'Belum ada komentar.',
+    offlineModeBanner: 'Mode Offline — Menampilkan berita tersimpan di perangkat.',
+    pushEnable: 'Aktifkan Notifikasi',
+    pushEnabled: 'Notifikasi Aktif',
+    pushTest: 'Uji Notifikasi',
+    themeAuto: 'Otomatis',
+    themeLight: 'Terang',
+    themeDark: 'Gelap',
+    historyTab: 'Riwayat Baca',
+    bookmarksTab: 'Tersimpan',
+    offlineTab: 'Arsip Offline',
+    clearHistory: 'Hapus riwayat lokal',
+    emptyLibrary: 'Belum ada artikel di bagian ini.',
+    views: 'tayangan',
+    minRead: 'mnt baca',
+    sponsoredAd: 'Iklan',
+    adSlotLabel: 'Slot Iklan',
+    close: 'Tutup',
+    back: 'Kembali',
+    installApp: 'Pasang Aplikasi',
+    cmsTitle: 'VISTA Pusat Kontrol & CMS',
+    cmsPosts: 'Artikel',
+    cmsSources: 'Sumber RSS',
+    cmsComments: 'Komentar',
+    cmsUsers: 'Pengguna & Peran',
+    cmsAdSense: 'Google AdSense',
+    newPost: 'Artikel Baru',
+    importLiveRss: 'Impor RSS ke CMS',
+    saveChanges: 'Simpan Perubahan',
+    publish: 'Terbitkan',
+    saveDraft: 'Simpan Draf',
+    submitReview: 'Kirim untuk Tinjauan',
+    accessDeniedCms: 'Akun Anda saat ini berperan sebagai Pembaca (Subscriber). Hubungi Admin untuk akses editor.',
+  },
 } as const;
+
+export type UiLocale = keyof typeof UI_TEXT;
 
 export function t(lang: Lang, key: keyof typeof UI_TEXT.vi): string {
   return UI_TEXT[lang][key];
+}
+
+export function tLocale(locale: UiLocale, key: keyof typeof UI_TEXT.vi): string {
+  return UI_TEXT[locale][key];
+}
+
+export function resolveUiLocale(market: 'VN' | 'TH' | 'ID', lang: Lang): UiLocale {
+  if (market === 'TH') return 'th';
+  if (market === 'ID') return 'id';
+  return lang === 'en' ? 'en' : 'vi';
 }
 
 export function formatRelativeTime(isoDate: string, lang: Lang): string {
@@ -155,4 +299,26 @@ export function formatRelativeTime(isoDate: string, lang: Lang): string {
   }
   const days = Math.floor(hours / 24);
   return lang === 'vi' ? `${days} ngày trước` : `${days}d ago`;
+}
+
+export function formatCacheAgeLabel(ageSec: number | null | undefined, locale: UiLocale): string {
+  if (ageSec == null || !Number.isFinite(ageSec) || ageSec < 0) return '';
+  if (ageSec < 60) {
+    if (locale === 'th') return `${Math.round(ageSec)} วินาทีที่แล้ว`;
+    if (locale === 'id') return `${Math.round(ageSec)} dtk lalu`;
+    if (locale === 'en') return `${Math.round(ageSec)}s ago`;
+    return `${Math.round(ageSec)} giây trước`;
+  }
+  const mins = Math.round(ageSec / 60);
+  if (mins < 60) {
+    if (locale === 'th') return `${mins} นาทีที่แล้ว`;
+    if (locale === 'id') return `${mins} mnt lalu`;
+    if (locale === 'en') return `${mins}m ago`;
+    return `${mins} phút trước`;
+  }
+  const hrs = Math.round(mins / 60);
+  if (locale === 'th') return `${hrs} ชั่วโมงที่แล้ว`;
+  if (locale === 'id') return `${hrs} jam lalu`;
+  if (locale === 'en') return `${hrs}h ago`;
+  return `${hrs} giờ trước`;
 }

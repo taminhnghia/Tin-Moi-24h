@@ -6511,24 +6511,42 @@ Trả về JSON thuần theo mẫu:
     const totalFeedCount = (feed?.sourceHealth || []).length;
     const verifiedArticleCount = feed?.articles?.length || 0;
     const publishedEditionCount = publishedEditions.length;
+    const feedReady = healthyFeedCount >= 1 && verifiedArticleCount >= 1;
+    const editorialReady = publishedEditionCount >= 1;
+    const stale = Boolean(feed?.stale);
+    const freshness: 'fresh' | 'stale' | 'empty' = feed?.freshness || (verifiedArticleCount > 0 ? (stale ? 'stale' : 'fresh') : 'empty');
+    const availability: 'ready' | 'degraded' | 'unavailable' =
+      !feedReady && !editorialReady
+        ? 'unavailable'
+        : stale || (!feedReady && editorialReady)
+        ? 'degraded'
+        : 'ready';
+    const featureParityStatus = countryCode === 'VN' ? ('verified_partial' as const) : ('preparing' as const);
     const readiness = {
-      status:
-        publishedEditionCount >= 1 || (healthyFeedCount >= 1 && verifiedArticleCount >= 1)
-          ? ('active' as const)
-          : ('preparing' as const),
-      feedReady: healthyFeedCount >= 1 && verifiedArticleCount >= 1,
-      editorialReady: publishedEditionCount >= 1,
+      status: editorialReady || feedReady ? ('active' as const) : ('preparing' as const),
+      availability,
+      freshness,
+      feedReady,
+      editorialReady,
+      featureParityStatus,
       healthyFeedCount,
       totalFeedCount,
       verifiedArticleCount,
       publishedEditionCount,
+      lastGoodSnapshotAt: feed?.lastGoodSnapshotAt ?? null,
+      cacheAgeSec: feed?.cacheAgeSec ?? null,
     };
 
     res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
     return res.json({
       countryCode,
       language: feed?.language || (countryCode === 'TH' ? 'th' : countryCode === 'ID' ? 'id' : 'vi'),
-      fetchedAt: feed?.fetchedAt || new Date().toISOString(),
+      fetchedAt: feed?.fetchedAt ?? null,
+      lastGoodSnapshotAt: feed?.lastGoodSnapshotAt ?? null,
+      cacheAgeSec: feed?.cacheAgeSec ?? null,
+      stale,
+      freshness,
+      persistenceMode: feed?.persistenceMode ?? 'memory_only',
       cached: Boolean(feed?.cached),
       readiness,
       sourceSummary: (feed?.sourceHealth || []).map((s) => ({

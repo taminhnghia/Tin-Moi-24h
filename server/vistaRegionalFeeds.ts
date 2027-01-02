@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import Parser from 'rss-parser';
 import { isSafeExternalUrl } from '../src/lib/monetization.js';
+import { isRedisRestConfigured, loadDurableJson, persistDurableJson } from './vistaPersistence.js';
 import type {
   EditorialCountryCode,
   EditorialLanguageCode,
@@ -63,8 +66,13 @@ export interface RegionalEventCluster {
 export interface RegionalFeedResult {
   countryCode: EditorialCountryCode;
   language: EditorialLanguageCode;
-  fetchedAt: string;
+  fetchedAt: string | null;
+  lastGoodSnapshotAt: string | null;
+  cacheAgeSec: number | null;
   cached: boolean;
+  stale: boolean;
+  freshness: 'fresh' | 'stale' | 'empty';
+  persistenceMode: 'redis_rest' | 'local_file_store' | 'memory_only';
   sourceHealth: {
     id: string;
     outlet: string;
@@ -543,6 +551,113 @@ export function clusterRegionalArticles(
 
 const FEED_CACHE_TTL_MS = 10 * 60 * 1000;
 const feedCache = new Map<EditorialCountryCode, { expiresAt: number; data: RegionalFeedResult }>();
+let regionalStoreDirOverride: string | undefined;
+let regionalWriteQueue: Promise<void> = Promise.resolve();
+
+function getRegionalSnapshotPath(countryCode: EditorialCountryCode): string {
+  const baseDir = regionalStoreDirOverride || path.resolve(process.cwd(), '.vista-data');
+  return path.join(baseDir, `regional-feeds-${countryCode.toLowerCase()}.json`);
+}
+
+function getRegionalRedisNamespace(countryCode: EditorialCountryCode): string {
+  return `regional-feed:${countryCode.toLowerCase()}`;
+}
+
+export function setRegionalFeedStoreDirForTests(dir: string | undefined): void {
+  regionalStoreDirOverride = dir;
+}
+
+export function resetRegionalFeedCacheForTests(): void {
+  feedCache.clear();
+}
+
+export function seedRegionalFeedSnapshotForTests(
+  countryCode: EditorialCountryCode,
+  snapshot: RegionalFeedResult,
+  expiresAtMs: number,
+): void {
+  feedCache.set(countryCode, { expiresAt: expiresAtMs, data: snapshot });
+}
+
+async function loadRegionalSnapshotFromDurable(
+  countryCode: EditorialCountryCode,
+): Promise<RegionalFeedResult | null> {
+  if (isRedisRestConfigured()) {
+    try {
+      const fromRedis = await loadDurableJson<RegionalFeedResult>(
+        getRegionalRedisNamespace(countryCode),
+      );
+      if (fromRedis && Array.isArray(fromRedis.articles) && fromRedis.articles.length > 0 && fromRedis.lastGoodSnapshotAt) {
+        return { ...fromRedis, persistenceMode: 'redis_rest' };
+      }
+    } catch {
+      // fall through to local store
+    }
+  }
+  try {
+    const filePath = getRegionalSnapshotPath(countryCode);
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw) as RegionalFeedResult;
+    if (
+      parsed &&
+      parsed.countryCode === countryCode &&
+      Array.isArray(parsed.articles) &&
+      parsed.articles.length > 0 &&
+      parsed.lastGoodSnapshotAt
+    ) {
+      return { ...parsed, persistenceMode: 'local_file_store' };
+    }
+  } catch {
+    // ignore corrupt/missing local snapshot
+  }
+  return null;
+}
+
+export async function persistRegionalSnapshotDurable(
+  snapshot: RegionalFeedResult,
+): Promise<'redis_rest' | 'local_file_store' | 'memory_only'> {
+  if (!snapshot.articles.length || !snapshot.lastGoodSnapshotAt) return 'memory_only';
+  if (isRedisRestConfigured()) {
+    const ok = await persistDurableJson(
+      getRegionalRedisNamespace(snapshot.countryCode),
+      snapshot,
+      24 * 60 * 60,
+    ).catch(() => false);
+    if (ok) return 'redis_rest';
+  }
+  let mode: 'local_file_store' | 'memory_only' = 'memory_only';
+  regionalWriteQueue = regionalWriteQueue.then(async () => {
+    try {
+      const filePath = getRegionalSnapshotPath(snapshot.countryCode);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      const tmpPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify({ ...snapshot, persistenceMode: 'local_file_store' }), 'utf8');
+      fs.renameSync(tmpPath, filePath);
+      mode = 'local_file_store';
+    } catch {
+      mode = 'memory_only';
+    }
+  });
+  await regionalWriteQueue;
+  return mode;
+}
+
+function withFreshnessMeta(data: RegionalFeedResult, nowMs: number, stale: boolean, cached: boolean): RegionalFeedResult {
+  const refIso = data.lastGoodSnapshotAt || data.fetchedAt;
+  const refMs = refIso ? Date.parse(refIso) : NaN;
+  const cacheAgeSec = Number.isFinite(refMs) ? Math.max(0, Math.round((nowMs - refMs) / 1000)) : null;
+  const hasReal = data.articles.length > 0 && Boolean(data.lastGoodSnapshotAt);
+  const freshness: RegionalFeedResult['freshness'] = !hasReal ? 'empty' : stale ? 'stale' : 'fresh';
+  return {
+    ...data,
+    cached,
+    stale,
+    freshness,
+    cacheAgeSec,
+  };
+}
+
 const parser = new Parser({
   timeout: 8000,
   headers: {
@@ -556,11 +671,19 @@ export async function fetchVerifiedRegionalFeeds(
   options?: { force?: boolean; limitPerSource?: number; scope?: 'all' | 'national' | 'local'; locality?: string },
 ): Promise<RegionalFeedResult> {
   const now = Date.now();
-  const cachedEntry = feedCache.get(countryCode);
+  let cachedEntry = feedCache.get(countryCode);
+  if (!cachedEntry) {
+    const hydrated = await loadRegionalSnapshotFromDurable(countryCode);
+    if (hydrated) {
+      const refMs = hydrated.lastGoodSnapshotAt ? Date.parse(hydrated.lastGoodSnapshotAt) : 0;
+      cachedEntry = { expiresAt: refMs > 0 ? refMs + FEED_CACHE_TTL_MS : 0, data: hydrated };
+      feedCache.set(countryCode, cachedEntry);
+    }
+  }
   let base: RegionalFeedResult;
 
   if (!options?.force && cachedEntry && cachedEntry.expiresAt > now) {
-    base = { ...cachedEntry.data, cached: true };
+    base = withFreshnessMeta(cachedEntry.data, now, false, true);
   } else {
     const sources = VERIFIED_REGIONAL_FEEDS.filter(
       (s) =>
@@ -674,18 +797,45 @@ export async function fetchVerifiedRegionalFeeds(
     );
 
     const { articles, clusters } = clusterRegionalArticles(collected);
-    base = {
-      countryCode,
-      language: COUNTRY_DEFAULT_LANG[countryCode],
-      fetchedAt: new Date().toISOString(),
-      cached: false,
-      sourceHealth,
-      articles,
-      clusters,
-    };
-
     if (articles.length > 0) {
+      const capturedIso = new Date().toISOString();
+      const draft: RegionalFeedResult = {
+        countryCode,
+        language: COUNTRY_DEFAULT_LANG[countryCode],
+        fetchedAt: capturedIso,
+        lastGoodSnapshotAt: capturedIso,
+        cacheAgeSec: 0,
+        cached: false,
+        stale: false,
+        freshness: 'fresh',
+        persistenceMode: 'memory_only',
+        sourceHealth,
+        articles,
+        clusters,
+      };
+      const persistedMode = await persistRegionalSnapshotDurable(draft);
+      base = { ...draft, persistenceMode: persistedMode };
       feedCache.set(countryCode, { expiresAt: now + FEED_CACHE_TTL_MS, data: base });
+    } else if (cachedEntry && cachedEntry.data.articles.length > 0) {
+      base = {
+        ...withFreshnessMeta(cachedEntry.data, now, true, true),
+        sourceHealth,
+      };
+    } else {
+      base = {
+        countryCode,
+        language: COUNTRY_DEFAULT_LANG[countryCode],
+        fetchedAt: null,
+        lastGoodSnapshotAt: null,
+        cacheAgeSec: null,
+        cached: false,
+        stale: false,
+        freshness: 'empty',
+        persistenceMode: 'memory_only',
+        sourceHealth,
+        articles: [],
+        clusters: [],
+      };
     }
   }
 

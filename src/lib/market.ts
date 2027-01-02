@@ -130,19 +130,29 @@ export interface MarketReadinessSnapshot {
   healthyFeedCount?: number;
   verifiedArticleCount?: number;
   publishedEditionCount?: number;
+  stale?: boolean;
+  freshness?: 'fresh' | 'stale' | 'empty';
+  cacheAgeSec?: number | null;
+  lastGoodSnapshotAt?: string | null;
 }
 
 export interface MarketReadiness {
   status: 'active' | 'preparing';
+  availability: 'ready' | 'degraded' | 'unavailable';
+  freshness: 'fresh' | 'stale' | 'empty';
   feedReady: boolean;
   editorialReady: boolean;
+  featureParityStatus: 'verified_partial' | 'preparing';
   healthyFeedCount: number;
   verifiedArticleCount: number;
   publishedEditionCount: number;
+  cacheAgeSec: number | null;
+  lastGoodSnapshotAt: string | null;
 }
 
 /**
  * Computes real market readiness from actual verified feed health and approved editions.
+ * Separates availability, freshness, editorial readiness, and Super App feature parity.
  * Never claims 'active' when neither verified feeds nor published editions exist.
  */
 export function resolveMarketReadiness(
@@ -154,15 +164,31 @@ export function resolveMarketReadiness(
   const publishedEditionCount = Math.max(0, Number(snapshot?.publishedEditionCount || 0));
   const editorialReady = publishedEditionCount >= 1;
   const feedReady = healthyFeedCount >= 1 && verifiedArticleCount >= 1;
+  const stale = Boolean(snapshot?.stale || snapshot?.freshness === 'stale');
+  const freshness: MarketReadiness['freshness'] =
+    snapshot?.freshness || (verifiedArticleCount > 0 ? (stale ? 'stale' : 'fresh') : 'empty');
+  const availability: MarketReadiness['availability'] =
+    !feedReady && !editorialReady
+      ? 'unavailable'
+      : stale || (!feedReady && editorialReady)
+      ? 'degraded'
+      : 'ready';
   const status: 'active' | 'preparing' =
     editorialReady || feedReady ? 'active' : MARKET_CONFIGS[code].status;
+  const featureParityStatus: MarketReadiness['featureParityStatus'] =
+    code === 'VN' ? 'verified_partial' : 'preparing';
   return {
     status,
+    availability,
+    freshness,
     feedReady,
     editorialReady,
+    featureParityStatus,
     healthyFeedCount,
     verifiedArticleCount,
     publishedEditionCount,
+    cacheAgeSec: typeof snapshot?.cacheAgeSec === 'number' ? snapshot.cacheAgeSec : null,
+    lastGoodSnapshotAt: snapshot?.lastGoodSnapshotAt ?? null,
   };
 }
 

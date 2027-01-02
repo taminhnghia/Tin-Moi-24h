@@ -65,7 +65,7 @@ import {
   UserProfile,
   UserRole,
 } from './types';
-import { formatRelativeTime, t } from './lib/i18n';
+import { formatRelativeTime, resolveUiLocale, t, tLocale } from './lib/i18n';
 import { APP_VERSION } from './lib/version';
 import {
   cacheFeedLocally,
@@ -2523,7 +2523,7 @@ export default function App() {
                   : 'border-transparent hover:text-stone-950 dark:hover:text-stone-50'
               }`}
             >
-              {t(lang, 'navHome')}
+              {tLocale(resolveUiLocale(activeMarket, lang), 'navHome')}
             </button>
             <button
               type="button"
@@ -2537,7 +2537,7 @@ export default function App() {
                   : 'border-transparent hover:text-stone-950 dark:hover:text-stone-50'
               }`}
             >
-              {t(lang, 'navForYou')}
+              {tLocale(resolveUiLocale(activeMarket, lang), 'navForYou')}
             </button>
             <button
               type="button"
@@ -2551,7 +2551,7 @@ export default function App() {
                   : 'border-transparent hover:text-stone-950 dark:hover:text-stone-50'
               }`}
             >
-              {lang === 'vi' ? 'Super App' : 'Super App'}
+              Super App
             </button>
             <button
               type="button"
@@ -2565,7 +2565,7 @@ export default function App() {
                   : 'border-transparent hover:text-stone-950 dark:hover:text-stone-50'
               }`}
             >
-              {t(lang, 'navLibrary')}
+              {tLocale(resolveUiLocale(activeMarket, lang), 'navLibrary')}
             </button>
             {userProfile && ROLE_META[userProfile.role].canAccessCMS && (
               <button
@@ -2580,7 +2580,7 @@ export default function App() {
                     : 'border-transparent hover:text-stone-950 dark:hover:text-stone-50'
                 }`}
               >
-                {t(lang, 'navCMS')}
+                {tLocale(resolveUiLocale(activeMarket, lang), 'navCMS')}
               </button>
             )}
           </nav>
@@ -3708,7 +3708,10 @@ export default function App() {
         ) : activeView === 'superapp' ? (
           <SuperAppView
             initialTab={superAppTab}
-            articles={mergedArticles}
+            market={activeMarket}
+            locale={resolveUiLocale(activeMarket, lang)}
+            userId={userProfile?.uid ?? null}
+            articles={activeMarket === 'VN' ? mergedArticles : []}
             userEmail={userProfile?.email}
             onBackToNews={() => {
               setActiveView('home');
@@ -4898,13 +4901,17 @@ export default function App() {
             <BrandLogo size="sm" />
             <span>·</span>
             <span>
-              {lang === 'vi'
+              {activeMarket === 'TH'
+                ? 'ข่าวประเทศไทยคัดกรองจากแหล่งข่าวทางการที่ตรวจสอบแล้ว (ไม่มีข่าวเวียดนามปะปน)'
+                : activeMarket === 'ID'
+                ? 'Agregasi berita Indonesia dari sumber terverifikasi (tanpa campuran berita Vietnam)'
+                : lang === 'vi'
                 ? 'Tổng hợp tự động từ VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, VietnamNet, CafeF, VnEconomy, CafeBiz, Vietstock, Sức khỏe & Đời sống'
                 : 'Automated Vietnamese press aggregation (General, Business/Investing & Health)'}
             </span>
             <span>·</span>
             <span className="font-mono text-[11px] font-medium text-stone-600 dark:text-stone-300">
-              {lang === 'vi' ? 'Phiên bản' : 'Version'} {APP_VERSION}
+              {activeMarket === 'TH' ? 'เวอร์ชัน' : activeMarket === 'ID' ? 'Versi' : lang === 'vi' ? 'Phiên bản' : 'Version'} {APP_VERSION}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -5010,7 +5017,7 @@ export default function App() {
               {lang === 'vi' ? 'Cài đặt Cookie' : 'Cookie Preferences'}
             </button>
             <button type="button" onClick={() => setActiveView('cms')} className="hover:text-stone-900 dark:hover:text-stone-100">
-              {t(lang, 'navCMS')}
+              {tLocale(resolveUiLocale(activeMarket, lang), 'navCMS')}
             </button>
           </div>
         </div>
@@ -5836,7 +5843,7 @@ export default function App() {
               }`}
             >
               <Home className="w-5 h-5" />
-              <span className="text-[10px] mt-0.5">{t(lang, 'navHome')}</span>
+              <span className="text-[10px] mt-0.5">{tLocale(resolveUiLocale(activeMarket, lang), 'navHome')}</span>
             </button>
 
             <button
@@ -5853,7 +5860,7 @@ export default function App() {
               }`}
             >
               <Sparkles className="w-5 h-5" />
-              <span className="text-[10px] mt-0.5">{t(lang, 'navForYou')}</span>
+              <span className="text-[10px] mt-0.5">{tLocale(resolveUiLocale(activeMarket, lang), 'navForYou')}</span>
             </button>
 
             <button
