@@ -280,3 +280,106 @@ export function resolveInitialMarket(
       (typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : ''),
   );
 }
+
+export interface PlannedExpansionMarket {
+  code: 'PH' | 'MY' | 'KH';
+  nameNative: string;
+  nameVi: string;
+  routePath: '/ph' | '/my' | '/kh';
+  language: 'en' | 'ms' | 'km';
+  timeZone: string;
+  currency: 'PHP' | 'MYR' | 'KHR';
+  capital: string;
+  status: 'planned';
+  feedReady: false;
+  editorialReady: false;
+  provinces: MarketProvince[];
+  readinessChecklist: readonly string[];
+}
+
+/**
+ * Expansion architecture blueprint for Philippines, Malaysia, and Cambodia.
+ * Strictly status='planned' with feedReady=false until verified licensed RSS sources
+ * and native editorial reviewers are onboarded. Zero fake articles are ever seeded.
+ */
+export const PLANNED_EXPANSION_MARKETS: readonly PlannedExpansionMarket[] = [
+  {
+    code: 'PH',
+    nameNative: 'Pilipinas',
+    nameVi: 'Philippines',
+    routePath: '/ph',
+    language: 'en',
+    timeZone: 'Asia/Manila',
+    currency: 'PHP',
+    capital: 'Manila',
+    status: 'planned',
+    feedReady: false,
+    editorialReady: false,
+    provinces: [
+      { id: 'all', label: 'National' },
+      { id: 'manila', label: 'Metro Manila' },
+      { id: 'cebu', label: 'Cebu' },
+      { id: 'davao', label: 'Davao' },
+      { id: 'iloilo', label: 'Iloilo' },
+      { id: 'baguio', label: 'Baguio' },
+    ],
+    readinessChecklist: [
+      'Verify national & regional Philippine RSS feeds with written usage rights.',
+      'Assign editorial reviewer scoped to countryCode=PH.',
+      'Complete Tagalog/English UI dictionary & Explore heritage pack.',
+    ],
+  },
+  {
+    code: 'MY',
+    nameNative: 'Malaysia',
+    nameVi: 'Malaysia',
+    routePath: '/my',
+    language: 'ms',
+    timeZone: 'Asia/Kuala_Lumpur',
+    currency: 'MYR',
+    capital: 'Kuala Lumpur',
+    status: 'planned',
+    feedReady: false,
+    editorialReady: false,
+    provinces: [
+      { id: 'all', label: 'Nasional' },
+      { id: 'kualalumpur', label: 'Kuala Lumpur' },
+      { id: 'penang', label: 'Pulau Pinang' },
+      { id: 'johor', label: 'Johor' },
+      { id: 'selangor', label: 'Selangor' },
+      { id: 'sabah', label: 'Sabah' },
+      { id: 'sarawak', label: 'Sarawak' },
+    ],
+    readinessChecklist: [
+      'Verify Bahasa Malaysia & English licensed RSS sources.',
+      'Assign editorial reviewer scoped to countryCode=MY.',
+      'Complete Bahasa Malaysia UI dictionary & Learn micro-tracks.',
+    ],
+  },
+  {
+    code: 'KH',
+    nameNative: 'កម្ពុជា',
+    nameVi: 'Campuchia',
+    routePath: '/kh',
+    language: 'km',
+    timeZone: 'Asia/Phnom_Penh',
+    currency: 'KHR',
+    capital: 'Phnom Penh',
+    status: 'planned',
+    feedReady: false,
+    editorialReady: false,
+    provinces: [
+      { id: 'all', label: 'ទូទាំងប្រទេស' },
+      { id: 'phnompenh', label: 'ភ្នំពេញ' },
+      { id: 'siemreap', label: 'សៀមរាប' },
+      { id: 'battambang', label: 'បាត់ដំបង' },
+      { id: 'sihanoukville', label: 'ព្រះសីហនុ' },
+    ],
+    readinessChecklist: [
+      'Verify Khmer & English licensed RSS feeds.',
+      'Confirm Khmer typography fallback and assign countryCode=KH reviewer.',
+      'Complete Khmer UI dictionary & Angkor/Mekong Explore pack.',
+    ],
+  },
+];
+

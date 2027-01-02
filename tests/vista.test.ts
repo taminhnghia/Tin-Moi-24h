@@ -2238,6 +2238,103 @@ test('Issue #2 & #3: separated market readiness states and durable RSS snapshot 
   }
 });
 
+test('FINAL 2027: 15/15 TH & ID Learn tracks, localized tools/difficulty, PH/MY/KH planned blueprint', async () => {
+  const { VISTA_LEARN_LESSONS } = await import('../src/lib/superAppConfig.js');
+  const {
+    NATIVE_TH_LESSONS,
+    NATIVE_ID_LESSONS,
+    difficultyLabel,
+    TOOL_LABELS,
+    EXPLORE_CAT_LABELS,
+    MEDIA_CARD_LOCALE,
+  } = await import('../src/lib/superAppI18n.js');
+  const { PLANNED_EXPANSION_MARKETS } = await import('../src/lib/market.js');
+
+  const vnDiacriticsRe = /[ăâđêôơưĂÂĐÊÔƠƯàáạảãầấậẩẫằắặẳẵèéẹẻẽềếệểễìíịỉĩòóọỏõồốộổỗờớợởỡùúụủũừứựửữỳýỵỷỹ]/;
+
+  assert.equal(VISTA_LEARN_LESSONS.length, 15);
+  for (const lesson of VISTA_LEARN_LESSONS) {
+    const th = NATIVE_TH_LESSONS[lesson.id];
+    const id = NATIVE_ID_LESSONS[lesson.id];
+    assert.ok(th?.title && th?.body && th?.question && Array.isArray(th.options) && th.options.length >= 2, `Missing TH lesson ${lesson.id}`);
+    assert.ok(id?.title && id?.body && id?.question && Array.isArray(id.options) && id.options.length >= 2, `Missing ID lesson ${lesson.id}`);
+    assert.equal(vnDiacriticsRe.test(th.title + th.body + th.question + th.options.join(' ')), false, `VN leak in TH lesson ${lesson.id}`);
+    assert.equal(vnDiacriticsRe.test(id.title + id.body + id.question + id.options.join(' ')), false, `VN leak in ID lesson ${lesson.id}`);
+  }
+
+  for (const loc of ['th', 'id'] as const) {
+    assert.equal(vnDiacriticsRe.test(difficultyLabel('Mọi cấp độ', loc)), false);
+    assert.equal(vnDiacriticsRe.test(difficultyLabel('Trung bình', loc)), false);
+    assert.equal(vnDiacriticsRe.test(difficultyLabel('Dễ – Khó', loc)), false);
+    assert.equal(vnDiacriticsRe.test(Object.values(TOOL_LABELS[loc]).join(' ')), false);
+    assert.equal(vnDiacriticsRe.test(Object.values(EXPLORE_CAT_LABELS[loc]).join(' ')), false);
+    assert.equal(vnDiacriticsRe.test(Object.values(MEDIA_CARD_LOCALE[loc]).join(' ')), false);
+  }
+
+  assert.deepEqual(
+    PLANNED_EXPANSION_MARKETS.map((m) => m.code),
+    ['PH', 'MY', 'KH'],
+  );
+  for (const m of PLANNED_EXPANSION_MARKETS) {
+    assert.equal(m.status, 'planned');
+    assert.equal(m.feedReady, false);
+    assert.equal(m.editorialReady, false);
+    assert.ok(m.provinces.length >= 4);
+  }
+});
+
+test('FINAL 2027: One ID contract, UpstashRestCacheAdapter honesty, and secret-free .env.example', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const { ONE_ID_CONTRACT } = await import('../src/lib/oneId.js');
+  const { UpstashRestCacheAdapter, getCacheAdapterSummary } = await import('../server/vistaCache.js');
+
+  assert.equal(ONE_ID_CONTRACT.pinnedFirebaseProjectId, 'gen-lang-client-0963983235');
+  assert.equal(ONE_ID_CONTRACT.pinnedFirestoreDatabaseId, 'ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f');
+  assert.equal(ONE_ID_CONTRACT.claimsPolicy.autoMergeCrossProject, false);
+  assert.equal(ONE_ID_CONTRACT.claimsPolicy.weakensFirebaseAuth, false);
+  assert.equal(ONE_ID_CONTRACT.claimsPolicy.trustClientSubmittedRole, false);
+  assert.ok(ONE_ID_CONTRACT.allowedApps.includes('vista24'));
+
+  const unconfigured = new UpstashRestCacheAdapter({} as NodeJS.ProcessEnv);
+  assert.equal(unconfigured.active, false);
+  assert.equal(await unconfigured.getRemote('k'), null);
+  assert.equal(await unconfigured.setRemote('k', { a: 1 }, 60000), false);
+
+  const configured = new UpstashRestCacheAdapter({
+    UPSTASH_REDIS_REST_URL: 'https://example-upstash.upstash.io',
+    UPSTASH_REDIS_REST_TOKEN: 'dummy_token_for_config_flag_test',
+  } as NodeJS.ProcessEnv);
+  assert.equal(configured.active, true);
+  assert.equal(configured.getStats().active, true);
+
+  const summary = getCacheAdapterSummary();
+  assert.equal(summary.primary, 'memory-lru');
+
+  const envContent = fsMod.readFileSync(pathMod.resolve('.env.example'), 'utf8');
+  const requiredVars = [
+    'FIREBASE_PROJECT_ID=gen-lang-client-0963983235',
+    'VITE_FIREBASE_DATABASE_ID=ai-studio-89b79170-d4b8-4924-aa4c-007456a2849f',
+    'ADSENSE_CLIENT_ID=ca-pub-3643806559525282',
+    'VISTA_SITE_URL=',
+    'VISTA_DISABLE_BG_RSS_REFRESH=',
+    'VISTA_EDITORIAL_STORE_PATH=',
+    'VITE_FIREBASE_CUSTOM_AUTH_DOMAIN=',
+    'VISTA_ENABLE_AUTO_PUBLISH=false',
+    'VISTA_ENABLE_BILLING=false',
+  ];
+  for (const snippet of requiredVars) {
+    assert.ok(envContent.includes(snippet), `Missing ${snippet} in .env.example`);
+  }
+  const secretKeys = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'FIREBASE_PRIVATE_KEY', 'UPSTASH_REDIS_REST_TOKEN', 'RESEND_API_KEY', 'STRIPE_SECRET_KEY'];
+  for (const sk of secretKeys) {
+    const line = envContent.split(/\r?\n/).find((l) => l.startsWith(`${sk}=`));
+    assert.ok(line !== undefined, `Missing secret key placeholder ${sk}`);
+    assert.equal(line, `${sk}=`, `Secret key ${sk} must remain empty in .env.example`);
+  }
+});
+
+
 
 
 

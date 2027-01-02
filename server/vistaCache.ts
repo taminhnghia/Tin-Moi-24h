@@ -5,11 +5,14 @@
  *  - `VistaCacheStore` interface with 3 adapters:
  *      1. `MemoryLruCacheStore` (active, bounded entries & bytes, TTL)
  *      2. `FirestoreCacheAdapter` (guarded optional interface; inactive until IAM Admin Firestore is enabled)
- *      3. `RedisCacheAdapter` (optional production interface; inactive until REDIS_URL driver is wired)
+ *      3. `RedisCacheAdapter` (optional TCP driver interface; inactive until REDIS_URL driver is wired)
+ *      4. `UpstashRestCacheAdapter` (HTTP REST adapter backed by existing `redisRestExecute`)
  *  - Per-source `SourceCircuitBreaker` (`closed` -> `open` -> `half-open`)
  *  - Exponential backoff retry helper (`fetchWithRetry`)
  *  - Honest health & storage status snapshot
  */
+
+import { isRedisRestConfigured, redisRestExecute } from './vistaPersistence';
 
 export interface CacheEntry<T = unknown> {
   value: T;
@@ -20,7 +23,7 @@ export interface CacheEntry<T = unknown> {
 }
 
 export interface CacheStats {
-  backend: 'memory-lru' | 'firestore' | 'redis';
+  backend: 'memory-lru' | 'firestore' | 'redis' | 'upstash-redis-rest';
   active: boolean;
   entries: number;
   maxEntries: number;
@@ -33,7 +36,7 @@ export interface CacheStats {
 }
 
 export interface VistaCacheStore {
-  readonly backend: 'memory-lru' | 'firestore' | 'redis';
+  readonly backend: 'memory-lru' | 'firestore' | 'redis' | 'upstash-redis-rest';
   readonly active: boolean;
   get<T>(key: string): CacheEntry<T> | null;
   set<T>(key: string, value: T, ttlMs: number): void;
@@ -202,6 +205,115 @@ export class RedisCacheAdapter implements VistaCacheStore {
       note: this.urlConfigured
         ? 'REDIS_URL is present, but no Redis client driver is installed in this lightweight build.'
         : 'Optional adapter inactive (set REDIS_URL and install a Redis client for distributed caching).',
+    };
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* 4. Upstash Redis REST Distributed Cache Adapter (reuses vistaPersistence)  */
+/* -------------------------------------------------------------------------- */
+
+export class UpstashRestCacheAdapter implements VistaCacheStore {
+  readonly backend = 'upstash-redis-rest' as const;
+  private hits = 0;
+  private misses = 0;
+  private writes = 0;
+  private errors = 0;
+  private readonly envSource: NodeJS.ProcessEnv;
+
+  constructor(env: NodeJS.ProcessEnv = process.env) {
+    this.envSource = env;
+  }
+
+  get active(): boolean {
+    return isRedisRestConfigured(this.envSource);
+  }
+
+  /** Sync interface returns null because REST I/O is async; use `getRemote` for distributed reads. */
+  get<T>(_key: string): CacheEntry<T> | null {
+    return null;
+  }
+
+  set<T>(key: string, value: T, ttlMs: number): void {
+    if (!this.active) return;
+    void this.setRemote(key, value, ttlMs);
+  }
+
+  delete(key: string): void {
+    if (!this.active) return;
+    void this.deleteRemote(key);
+  }
+
+  clear(): void {
+    // Deliberately no FLUSHDB on shared Redis instances.
+  }
+
+  async getRemote<T>(key: string): Promise<CacheEntry<T> | null> {
+    if (!this.active) return null;
+    const res = await redisRestExecute<string | null>(['GET', `vista:cache:${key}`], 2000);
+    if (!res.ok) {
+      this.errors += 1;
+      return null;
+    }
+    if (!res.result) {
+      this.misses += 1;
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(res.result) as CacheEntry<T>;
+      if (!parsed || typeof parsed.expiresAt !== 'number' || Date.now() > parsed.expiresAt) {
+        this.misses += 1;
+        return null;
+      }
+      this.hits += 1;
+      return parsed;
+    } catch {
+      this.misses += 1;
+      return null;
+    }
+  }
+
+  async setRemote<T>(key: string, value: T, ttlMs: number): Promise<boolean> {
+    if (!this.active) return false;
+    const safeTtlSec = Math.max(5, Math.min(86400 * 7, Math.ceil(ttlMs / 1000)));
+    const now = Date.now();
+    const payload = JSON.stringify({
+      value,
+      storedAt: now,
+      expiresAt: now + safeTtlSec * 1000,
+      byteSize: 0,
+    });
+    const res = await redisRestExecute<string>(['SET', `vista:cache:${key}`, payload, 'EX', safeTtlSec], 2500);
+    if (res.ok) {
+      this.writes += 1;
+      return true;
+    }
+    this.errors += 1;
+    return false;
+  }
+
+  async deleteRemote(key: string): Promise<boolean> {
+    if (!this.active) return false;
+    const res = await redisRestExecute<number>(['DEL', `vista:cache:${key}`], 2000);
+    if (!res.ok) this.errors += 1;
+    return res.ok;
+  }
+
+  getStats(): CacheStats {
+    const active = this.active;
+    return {
+      backend: this.backend,
+      active,
+      entries: this.writes,
+      maxEntries: 0,
+      bytesUsed: 0,
+      maxBytes: 0,
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.errors,
+      note: active
+        ? 'Upstash Redis REST adapter configured and active for cross-instance cache reads/writes.'
+        : 'Inactive: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN to enable distributed REST caching.',
     };
   }
 }
@@ -384,14 +496,29 @@ export async function runWithConcurrencyLimit<T, R>(
 export const vistaMemoryCache = new MemoryLruCacheStore(240, 14 * 1024 * 1024);
 export const vistaFirestoreCache = new FirestoreCacheAdapter();
 export const vistaRedisCache = new RedisCacheAdapter();
+export const vistaUpstashRestCache = new UpstashRestCacheAdapter();
 export const rssCircuitBreakers = new CircuitBreakerRegistry(3, 5 * 60 * 1000, 160);
+
+export function getCacheAdapterSummary() {
+  const distributedActive = vistaUpstashRestCache.active || vistaFirestoreCache.active || vistaRedisCache.active;
+  return {
+    primary: vistaMemoryCache.backend,
+    distributedBackend: vistaUpstashRestCache.active ? vistaUpstashRestCache.backend : null,
+    distributedActive,
+    upstashRestConfigured: vistaUpstashRestCache.active,
+    redisTcpUrlConfigured: Boolean(process.env.REDIS_URL && process.env.REDIS_URL.trim().length > 0),
+    memoryEntries: vistaMemoryCache.getStats().entries,
+  };
+}
 
 export function getStorageStatusSnapshot() {
   const breakerSnapshots = rssCircuitBreakers.getSnapshots();
   return {
     activePrimary: vistaMemoryCache.backend,
+    distributedActive: vistaUpstashRestCache.active,
     adapters: [
       vistaMemoryCache.getStats(),
+      vistaUpstashRestCache.getStats(),
       vistaFirestoreCache.getStats(),
       vistaRedisCache.getStats(),
     ],

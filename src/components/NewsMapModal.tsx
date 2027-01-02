@@ -45,8 +45,15 @@ interface NewsMapModalProps {
   articles: NewsArticle[];
   utilities: DailyUtilitiesPayload | null;
   lang: Lang;
+  activeMarket?: 'VN' | 'TH' | 'ID';
   onSelectArticle: (article: NewsArticle) => void;
 }
+
+const MARKET_MAP_CENTERS: Record<'VN' | 'TH' | 'ID', { coords: [number, number]; zoom: number }> = {
+  VN: { coords: VIETNAM_DEFAULT_CENTER, zoom: VIETNAM_DEFAULT_ZOOM },
+  TH: { coords: [100.5018, 13.7563], zoom: 6 },
+  ID: { coords: [106.8456, -6.2088], zoom: 5 },
+};
 
 type FeedTab = 'located' | 'unlocated';
 type MobileSheetSnap = 'peek' | 'half' | 'full';
@@ -67,8 +74,10 @@ export const NewsMapModal: React.FC<NewsMapModalProps> = ({
   articles,
   utilities,
   lang,
+  activeMarket = 'VN',
   onSelectArticle,
 }) => {
+  const marketPreset = MARKET_MAP_CENTERS[activeMarket] || MARKET_MAP_CENTERS.VN;
   const isVi = lang === 'vi';
   const providerServiceRef = useRef(createMapProviderService('liberty'));
   const [providerSnap, setProviderSnap] = useState<MapProviderSnapshot>(() =>
@@ -81,7 +90,7 @@ export const NewsMapModal: React.FC<NewsMapModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchInBounds, setSearchInBounds] = useState(false);
   const [bounds, setBounds] = useState<GeoBounds | null>(null);
-  const [mapCenter, setMapCenter] = useState<[number, number]>(VIETNAM_DEFAULT_CENTER);
+  const [mapCenter, setMapCenter] = useState<[number, number]>(marketPreset.coords);
   const [radiusKm, setRadiusKm] = useState<number>(0);
   const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
   const [locating, setLocating] = useState(false);
@@ -109,14 +118,18 @@ export const NewsMapModal: React.FC<NewsMapModalProps> = ({
     return svc.subscribe(setProviderSnap);
   }, []);
 
-  // Mark provider loading when modal opens
+  // Mark provider loading and recenter viewport when modal opens for active market
   useEffect(() => {
     if (!open) return;
     const svc = providerServiceRef.current;
     if (svc.getSnapshot().status === 'idle') {
       svc.markLoading();
     }
-  }, [open]);
+    const preset = MARKET_MAP_CENTERS[activeMarket] || MARKET_MAP_CENTERS.VN;
+    setMapCenter(preset.coords);
+    nonceRef.current += 1;
+    setFocusTarget({ coords: preset.coords, zoom: preset.zoom, nonce: nonceRef.current });
+  }, [open, activeMarket]);
 
   // Close with Escape key
   useEffect(() => {
@@ -171,13 +184,14 @@ export const NewsMapModal: React.FC<NewsMapModalProps> = ({
     setScope(nextScope);
     setClusterSelection(null);
     setSearchInBounds(false);
+    const preset = MARKET_MAP_CENTERS[activeMarket] || MARKET_MAP_CENTERS.VN;
     nonceRef.current += 1;
     setFocusTarget({
-      coords: nextScope === 'vn' ? VIETNAM_DEFAULT_CENTER : WORLD_DEFAULT_CENTER,
-      zoom: nextScope === 'vn' ? VIETNAM_DEFAULT_ZOOM : WORLD_DEFAULT_ZOOM,
+      coords: nextScope === 'vn' ? preset.coords : WORLD_DEFAULT_CENTER,
+      zoom: nextScope === 'vn' ? preset.zoom : WORLD_DEFAULT_ZOOM,
       nonce: nonceRef.current,
     });
-  }, []);
+  }, [activeMarket]);
 
   const handleStyleChange = useCallback((nextStyle: OpenFreeMapStyleId) => {
     providerServiceRef.current.switchStyle(nextStyle);

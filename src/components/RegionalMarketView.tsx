@@ -16,6 +16,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { MARKET_CONFIGS, resolveMarketReadiness, type MarketCode, type MarketReadiness } from '../lib/market';
+import { formatCacheAgeLabel } from '../lib/i18n';
 import type { SuperAppTab } from '../lib/superAppConfig';
 
 export interface RegionalEditionItem {
@@ -142,6 +143,50 @@ const LOCALE_LABELS = {
   },
 } as const;
 
+const CATEGORY_LABELS: Record<'TH' | 'ID', Record<string, string>> = {
+  TH: {
+    'thoi-su': 'ข่าวทั่วไป',
+    'kinh-doanh': 'ธุรกิจ',
+    'cong-nghe': 'เทคโนโลยี',
+    'giao-thong': 'คมนาคม',
+    'phap-luat': 'กฎหมาย',
+    'giao-duc': 'การศึกษา',
+    'suc-khoe': 'สุขภาพ',
+    'the-thao': 'กีฬา',
+    'giai-tri': 'บันเทิง',
+    'du-lich': 'ท่องเที่ยว',
+    'the-gioi': 'ต่างประเทศ',
+    'bat-dong-san': 'อสังหาริมทรัพย์',
+    'doi-song': 'ไลฟ์สไตล์',
+    news: 'ข่าวทั่วไป',
+    business: 'ธุรกิจ',
+    tech: 'เทคโนโลยี',
+  },
+  ID: {
+    'thoi-su': 'Berita Utama',
+    'kinh-doanh': 'Bisnis',
+    'cong-nghe': 'Teknologi',
+    'giao-thong': 'Transportasi',
+    'phap-luat': 'Hukum',
+    'giao-duc': 'Pendidikan',
+    'suc-khoe': 'Kesehatan',
+    'the-thao': 'Olahraga',
+    'giai-tri': 'Hiburan',
+    'du-lich': 'Wisata',
+    'the-gioi': 'Internasional',
+    'bat-dong-san': 'Properti',
+    'doi-song': 'Gaya Hidup',
+    news: 'Berita Utama',
+    business: 'Bisnis',
+    tech: 'Teknologi',
+  },
+};
+
+function formatCategoryLabel(raw: string, market: 'TH' | 'ID'): string {
+  const key = String(raw || '').trim().toLowerCase();
+  return CATEGORY_LABELS[market][key] || raw;
+}
+
 function isSafeHttpUrl(raw?: string): boolean {
   return Boolean(raw && /^https?:\/\//i.test(raw.trim()));
 }
@@ -162,6 +207,7 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
   const labels = LOCALE_LABELS[market];
   const [scope, setScope] = useState<'all' | 'national' | 'local'>('all');
   const [selectedProvince, setSelectedProvince] = useState<string>('all');
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [items, setItems] = useState<RegionalEditionItem[]>([]);
   const [externalCards, setExternalCards] = useState<VerifiedRegionalSourceCard[]>([]);
   const [readiness, setReadiness] = useState<MarketReadiness>(() =>
@@ -218,6 +264,7 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
     let active = true;
     setScope('all');
     setSelectedProvince('all');
+    setSelectedCategory('all');
     setExpandedId(null);
     setLoading(true);
     setFeedError(false);
@@ -329,30 +376,53 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
     return Array.from(counts.entries());
   }, [items, externalCards, nationalLocality]);
 
+  const availableCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const it of items) {
+      const cat = String(it.category || '').trim();
+      if (cat) counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    for (const c of externalCards) {
+      if (citedUrls.has(c.url.trim().toLowerCase())) continue;
+      const cat = String(c.category || '').trim();
+      if (cat) counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8);
+  }, [items, externalCards, citedUrls]);
+
   const visibleItems = useMemo(() => {
-    if (scope === 'all') return items;
+    let base = items;
+    if (selectedCategory !== 'all') {
+      base = base.filter((it) => String(it.category || '').trim() === selectedCategory);
+    }
+    if (scope === 'all') return base;
     if (scope === 'national') {
-      return items.filter(
+      return base.filter(
         (it) => !it.locality || it.locality.toLowerCase() === nationalLocality,
       );
     }
-    const localItems = items.filter(
+    const localItems = base.filter(
       (it) => it.locality && it.locality.toLowerCase() !== nationalLocality,
     );
     if (selectedProvince === 'all') return localItems;
     const needle = activeProvinceLabel.toLowerCase();
     return localItems.filter((it) => String(it.locality || '').toLowerCase().includes(needle));
-  }, [items, scope, selectedProvince, activeProvinceLabel, nationalLocality]);
+  }, [items, scope, selectedProvince, selectedCategory, activeProvinceLabel, nationalLocality]);
 
   const visibleExternalCards = useMemo(() => {
-    const fresh = externalCards.filter((c) => !citedUrls.has(c.url.trim().toLowerCase()));
+    let fresh = externalCards.filter((c) => !citedUrls.has(c.url.trim().toLowerCase()));
+    if (selectedCategory !== 'all') {
+      fresh = fresh.filter((c) => String(c.category || '').trim() === selectedCategory);
+    }
     if (scope === 'all') return fresh;
     if (scope === 'national') return fresh.filter((c) => c.scope === 'national');
     const localCards = fresh.filter((c) => c.scope === 'local');
     if (selectedProvince === 'all') return localCards;
     const needle = activeProvinceLabel.toLowerCase();
     return localCards.filter((c) => String(c.locality || '').toLowerCase().includes(needle));
-  }, [externalCards, citedUrls, scope, selectedProvince, activeProvinceLabel]);
+  }, [externalCards, citedUrls, scope, selectedProvince, selectedCategory, activeProvinceLabel]);
 
   const totalVisibleCount = visibleItems.length + visibleExternalCards.length;
 
@@ -386,6 +456,8 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
                   ` · ${readiness.publishedEditionCount} ${labels.editionCountUnit}`}
                 {readiness.healthyFeedCount > 0 &&
                   ` · ${readiness.healthyFeedCount} ${labels.feedCountUnit}`}
+                {readiness.cacheAgeSec !== null &&
+                  ` · ${formatCacheAgeLabel(readiness.cacheAgeSec, market === 'TH' ? 'th' : 'id')}`}
                 {readiness.freshness === 'stale' &&
                   (market === 'TH' ? ' · ข้อมูลแคชเก่า' : ' · cache lama')}
               </span>
@@ -522,6 +594,36 @@ export const RegionalMarketView: React.FC<RegionalMarketViewProps> = ({
                   </button>
                 );
               })}
+          </div>
+        )}
+
+        {availableCategories.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1" data-regional-category-chips="true">
+            <button
+              type="button"
+              onClick={() => setSelectedCategory('all')}
+              className={`px-2.5 py-1 border text-[11px] font-medium transition-colors ${
+                selectedCategory === 'all'
+                  ? 'border-[#B91C1C] bg-[#B91C1C] text-white'
+                  : 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:border-stone-500'
+              }`}
+            >
+              {labels.all}
+            </button>
+            {availableCategories.map(([cat, count]) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-2.5 py-1 border text-[11px] font-medium transition-colors ${
+                  selectedCategory === cat
+                    ? 'border-[#B91C1C] bg-[#B91C1C] text-white'
+                    : 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:border-stone-500'
+                }`}
+              >
+                {formatCategoryLabel(cat, market)} ({count})
+              </button>
+            ))}
           </div>
         )}
       </section>

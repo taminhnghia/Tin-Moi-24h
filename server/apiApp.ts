@@ -34,12 +34,14 @@ import {
   requireRole,
 } from './vistaAuth.js';
 import {
+  getCacheAdapterSummary,
   getStorageStatusSnapshot,
   rssCircuitBreakers,
   runWithConcurrencyLimit,
   vistaMemoryCache,
   withExponentialBackoff,
 } from './vistaCache.js';
+import { ONE_ID_CONTRACT } from '../src/lib/oneId.js';
 import { getAiGatewayStatus, runAiGatewayJson } from './vistaAiGateway.js';
 import {
   addCorrectionRecord,
@@ -2819,7 +2821,7 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
         },
         cache: {
           ok: true,
-          primary: storageStatus.activePrimary,
+          ...getCacheAdapterSummary(),
         },
         auth: {
           ok: authStatus.enforcing,
@@ -2845,6 +2847,19 @@ export function createApiApp(options?: { isServerless?: boolean }): express.Expr
       storage: storageStatus,
       featureFlags: getVistaFeatureFlags(),
       storageNote: 'In-memory caches and quota counters are per-instance and reset on serverless cold starts; persistent user records use Firestore/localStorage.',
+    });
+  });
+
+  // Read-only TIM Ecosystem One ID readiness contract (non-sensitive metadata only)
+  router.get('/vista/one-id/contract', (_req, res) => {
+    res.setHeader('Cache-Control', buildSwrCacheHeader(300, 600));
+    const authStatus = getAuthRuntimeStatus();
+    return res.json({
+      ...ONE_ID_CONTRACT,
+      runtime: {
+        authEnforcing: authStatus.enforcing,
+        revocationCheckActive: authStatus.revocationCheckActive,
+      },
     });
   });
 

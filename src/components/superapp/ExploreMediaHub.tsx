@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Compass, ExternalLink, Film, Headphones, MapPin, Mic, Radio, Sparkles } from 'lucide-react';
 import { EXPLORE_ATLAS_ITEMS, type ExploreAtlasItem } from '../../lib/superAppConfig';
 import type { UiLocale } from '../../lib/i18n';
-import { SUPER_APP_LOCALE } from '../../lib/superAppI18n';
+import { EXPLORE_CAT_LABELS, MEDIA_CARD_LOCALE, SUPER_APP_LOCALE } from '../../lib/superAppI18n';
 
 interface ExploreHubProps {
   locale?: UiLocale;
@@ -36,11 +36,11 @@ export const ExploreHub: React.FC<ExploreHubProps> = ({ locale = 'vi', onOpenNew
 
       <div className="flex flex-wrap gap-1.5">
         {[
-          { id: 'all' as const, label: 'Tất cả' },
-          { id: 'country' as const, label: 'Quốc gia (6)' },
-          { id: 'space' as const, label: 'Không gian' },
-          { id: 'nature' as const, label: 'Tự nhiên' },
-          { id: 'museum' as const, label: 'Bảo tàng' },
+          { id: 'all' as const, label: EXPLORE_CAT_LABELS[locale].all },
+          { id: 'country' as const, label: EXPLORE_CAT_LABELS[locale].country },
+          { id: 'space' as const, label: EXPLORE_CAT_LABELS[locale].space },
+          { id: 'nature' as const, label: EXPLORE_CAT_LABELS[locale].nature },
+          { id: 'museum' as const, label: EXPLORE_CAT_LABELS[locale].museum },
         ].map((t) => (
           <button
             key={t.id}
@@ -73,7 +73,7 @@ export const ExploreHub: React.FC<ExploreHubProps> = ({ locale = 'vi', onOpenNew
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-red-700 hover:underline font-medium"
               >
-                Nguồn <ExternalLink className="w-3 h-3" />
+                {EXPLORE_CAT_LABELS[locale].source} <ExternalLink className="w-3 h-3" />
               </a>
             </div>
           </article>
@@ -99,33 +99,34 @@ export const MediaHub: React.FC<MediaHubProps> = ({
   onOpenFlashcards,
 }) => {
   const txt = SUPER_APP_LOCALE[locale];
+  const mc = MEDIA_CARD_LOCALE[locale];
   const cards = [
     {
-      title: 'Podcast 2 MC (AI Audio)',
-      desc: 'Tóm tắt tin tức dạng đối thoại 2 biên tập viên — tái sử dụng PodcastShowModal hiện hữu.',
+      title: mc.podcastTitle,
+      desc: mc.podcastDesc,
       icon: Mic,
-      action: 'Mở Podcast',
+      action: mc.podcastBtn,
       onClick: onOpenPodcast,
     },
     {
-      title: 'News Reels 60s',
-      desc: 'Điểm tin nhanh dạng thẻ dọc cho thiết bị di động — tái sử dụng NewsReelsModal.',
+      title: mc.reelsTitle,
+      desc: mc.reelsDesc,
       icon: Film,
-      action: 'Xem Reels',
+      action: mc.reelsBtn,
       onClick: onOpenReels,
     },
     {
-      title: 'Thư giãn & Radio',
-      desc: 'Góc nghe âm thanh thư giãn, nghỉ mắt và nội dung nhẹ nhàng — tái sử dụng LifeRelaxHubModal.',
+      title: mc.relaxTitle,
+      desc: mc.relaxDesc,
       icon: Radio,
-      action: 'Mở Hub Thư giãn',
+      action: mc.relaxBtn,
       onClick: onOpenLifeRelax,
     },
     {
-      title: 'Audio Flashcards (Đọc + Dịch)',
-      desc: 'Nghe phát âm tốc độ thường / 0.65× và dịch nghĩa tiếng Việt ngay trong thẻ từ vựng.',
+      title: mc.flashTitle,
+      desc: mc.flashDesc,
       icon: Headphones,
-      action: 'Luyện nghe',
+      action: mc.flashBtn,
       onClick: onOpenFlashcards,
     },
   ];

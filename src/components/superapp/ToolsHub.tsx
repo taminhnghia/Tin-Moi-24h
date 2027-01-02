@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import type { VistaXpState } from '../../lib/vistaXp';
 import type { UiLocale } from '../../lib/i18n';
-import { SUPER_APP_LOCALE } from '../../lib/superAppI18n';
+import { SUPER_APP_LOCALE, TOOL_LABELS } from '../../lib/superAppI18n';
 
 interface ToolsHubProps {
   locale?: UiLocale;
@@ -282,7 +282,7 @@ export const ToolsHub: React.FC<ToolsHubProps> = ({ locale = 'vi', xpState, onUp
                 tool === t.id ? 'bg-red-700 text-white border-red-700' : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" /> {t.label}
+              <Icon className="w-3.5 h-3.5" /> {TOOL_LABELS[locale][t.id] || t.label}
             </button>
           );
         })}

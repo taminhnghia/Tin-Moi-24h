@@ -2718,7 +2718,15 @@ export default function App() {
                 )}
                 <span className="flex flex-col items-start leading-none">
                   <span className="leading-tight">
-                    {signingIn ? (lang === 'vi' ? 'Đang đăng nhập...' : 'Signing in...') : t(lang, 'signIn')}
+                    {signingIn
+                      ? activeMarket === 'TH'
+                        ? 'กำลังเข้าสู่ระบบ...'
+                        : activeMarket === 'ID'
+                        ? 'Sedang masuk...'
+                        : lang === 'vi'
+                        ? 'Đang đăng nhập...'
+                        : 'Signing in...'
+                      : tLocale(resolveUiLocale(activeMarket, lang), 'signIn')}
                   </span>
                   <span className="mt-0.5 font-mono text-[9px] leading-none opacity-75">
                     {APP_VERSION}
@@ -4925,96 +4933,100 @@ export default function App() {
               }}
               className="hover:text-stone-900 dark:hover:text-stone-100 font-semibold text-red-700 dark:text-red-400"
             >
-              Super App (18 Games · Learn)
+              {activeMarket === 'TH' ? 'Super App (18 เกม · เรียนรู้)' : activeMarket === 'ID' ? 'Super App (18 Game · Belajar)' : 'Super App (18 Games · Learn)'}
             </button>
-            <button type="button" onClick={() => setShowReelsModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
-              Tin Reels 60s
-            </button>
-            <button type="button" onClick={() => setPodcastMode('expanded')} className="hover:text-stone-900 dark:hover:text-stone-100">
-              Podcast 2 MC
-            </button>
-            <button type="button" onClick={() => setShowCompareModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
-              Đa góc nhìn
-            </button>
-            <button type="button" onClick={() => setShowFlashcardsModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
-              Flashcards EN
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLifeRelaxTab('guides');
-                setShowLifeRelaxModal(true);
-              }}
-              className="hover:text-stone-900 dark:hover:text-stone-100"
-            >
-              {lang === 'vi' ? 'Cẩm nang & Thư giãn' : 'Guides & Relax'}
-            </button>
-            <button type="button" onClick={() => setActiveView('myday')} className="hover:text-stone-900 dark:hover:text-stone-100">
-              {lang === 'vi' ? 'Ngày của tôi' : 'My Day'}
-            </button>
-            <button type="button" onClick={() => setActiveView('events')} className="hover:text-stone-900 dark:hover:text-stone-100">
-              {lang === 'vi' ? 'Sự kiện & Thực thể' : 'Event Graph'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveView('original');
-                pushSeoPath('/original');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="hover:text-stone-900 dark:hover:text-stone-100"
-            >
-              VISTA Original
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveView('intelligence');
-                pushSeoPath('/intelligence');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="hover:text-stone-900 dark:hover:text-stone-100"
-            >
-              VISTA Intelligence
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveView('media_kit');
-                pushSeoPath('/media-kit');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="hover:text-stone-900 dark:hover:text-stone-100"
-            >
-              {lang === 'vi' ? 'Quảng cáo & Hợp tác' : 'Media Kit'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveView('advertiser');
-                pushSeoPath('/advertiser');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="hover:text-stone-900 dark:hover:text-stone-100"
-            >
-              {lang === 'vi' ? 'Cổng nhà QC' : 'Advertiser Portal'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveView('developers');
-                pushSeoPath('/developers');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="hover:text-stone-900 dark:hover:text-stone-100"
-            >
-              {lang === 'vi' ? 'API & Membership' : 'API & Membership'}
-            </button>
+            {activeMarket === 'VN' && (
+              <>
+                <button type="button" onClick={() => setShowReelsModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
+                  {lang === 'vi' ? 'Tin Reels 60s' : 'Reels 60s'}
+                </button>
+                <button type="button" onClick={() => setPodcastMode('expanded')} className="hover:text-stone-900 dark:hover:text-stone-100">
+                  {lang === 'vi' ? 'Podcast 2 MC' : '2-Host Podcast'}
+                </button>
+                <button type="button" onClick={() => setShowCompareModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
+                  {lang === 'vi' ? 'Đa góc nhìn' : 'Perspectives'}
+                </button>
+                <button type="button" onClick={() => setShowFlashcardsModal(true)} className="hover:text-stone-900 dark:hover:text-stone-100">
+                  Flashcards EN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLifeRelaxTab('guides');
+                    setShowLifeRelaxModal(true);
+                  }}
+                  className="hover:text-stone-900 dark:hover:text-stone-100"
+                >
+                  {lang === 'vi' ? 'Cẩm nang & Thư giãn' : 'Guides & Relax'}
+                </button>
+                <button type="button" onClick={() => setActiveView('myday')} className="hover:text-stone-900 dark:hover:text-stone-100">
+                  {lang === 'vi' ? 'Ngày của tôi' : 'My Day'}
+                </button>
+                <button type="button" onClick={() => setActiveView('events')} className="hover:text-stone-900 dark:hover:text-stone-100">
+                  {lang === 'vi' ? 'Sự kiện & Thực thể' : 'Event Graph'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView('original');
+                    pushSeoPath('/original');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="hover:text-stone-900 dark:hover:text-stone-100"
+                >
+                  VISTA Original
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView('intelligence');
+                    pushSeoPath('/intelligence');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="hover:text-stone-900 dark:hover:text-stone-100"
+                >
+                  VISTA Intelligence
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView('media_kit');
+                    pushSeoPath('/media-kit');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="hover:text-stone-900 dark:hover:text-stone-100"
+                >
+                  {lang === 'vi' ? 'Quảng cáo & Hợp tác' : 'Media Kit'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView('advertiser');
+                    pushSeoPath('/advertiser');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="hover:text-stone-900 dark:hover:text-stone-100"
+                >
+                  {lang === 'vi' ? 'Cổng nhà QC' : 'Advertiser Portal'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView('developers');
+                    pushSeoPath('/developers');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="hover:text-stone-900 dark:hover:text-stone-100"
+                >
+                  {lang === 'vi' ? 'API & Membership' : 'API & Membership'}
+                </button>
+              </>
+            )}
             <button type="button" onClick={() => setActiveView('policies')} className="hover:text-stone-900 dark:hover:text-stone-100">
-              {lang === 'vi' ? 'Quyền riêng tư & Chính sách' : 'Policies & Privacy'}
+              {activeMarket === 'TH' ? 'นโยบายและความเป็นส่วนตัว' : activeMarket === 'ID' ? 'Kebijakan & Privasi' : lang === 'vi' ? 'Quyền riêng tư & Chính sách' : 'Policies & Privacy'}
             </button>
             <button type="button" onClick={() => openConsentPreferences()} className="hover:text-stone-900 dark:hover:text-stone-100 cursor-pointer">
-              {lang === 'vi' ? 'Cài đặt Cookie' : 'Cookie Preferences'}
+              {activeMarket === 'TH' ? 'ตั้งค่าคุกกี้' : activeMarket === 'ID' ? 'Preferensi Cookie' : lang === 'vi' ? 'Cài đặt Cookie' : 'Cookie Preferences'}
             </button>
             <button type="button" onClick={() => setActiveView('cms')} className="hover:text-stone-900 dark:hover:text-stone-100">
               {tLocale(resolveUiLocale(activeMarket, lang), 'navCMS')}
@@ -5024,9 +5036,9 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-6 mt-4 pt-3 border-t border-stone-200/70 dark:border-stone-800/70 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="text-stone-600 dark:text-stone-400">
             <strong className="text-stone-900 dark:text-stone-100">
-              {lang === 'vi' ? 'Bản tin VISTA24' : 'VISTA24 Briefing'}
+              {activeMarket === 'TH' ? 'จดหมายข่าว VISTA24' : activeMarket === 'ID' ? 'Buletin VISTA24' : lang === 'vi' ? 'Bản tin VISTA24' : 'VISTA24 Briefing'}
             </strong>{' '}
-            · {lang === 'vi' ? 'Điểm tin chọn lọc mỗi sáng (tùy chọn).' : 'Optional morning digest.'}
+            · {activeMarket === 'TH' ? 'สรุปข่าวคัดสรรยามเช้า (ตัวเลือก)' : activeMarket === 'ID' ? 'Ringkasan berita pagi pilihan (opsional).' : lang === 'vi' ? 'Điểm tin chọn lọc mỗi sáng (tùy chọn).' : 'Optional morning digest.'}
           </div>
           {newsletterSignupsEnabled ? (
             <form onSubmit={(e) => void handleNewsletterSubmit(e)} className="flex flex-wrap items-center gap-2">
@@ -5035,7 +5047,7 @@ export default function App() {
                 required
                 value={newsletterEmail}
                 onChange={(e) => setNewsletterEmail(e.target.value)}
-                placeholder={lang === 'vi' ? 'email@cuaban.com' : 'you@example.com'}
+                placeholder={activeMarket === 'TH' || activeMarket === 'ID' ? 'you@example.com' : lang === 'vi' ? 'email@cuaban.com' : 'you@example.com'}
                 className="px-2.5 py-1.5 rounded border border-stone-300 dark:border-stone-700 bg-transparent text-xs w-48"
               />
               <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-600 dark:text-stone-400 cursor-pointer">
@@ -5045,14 +5057,14 @@ export default function App() {
                   onChange={(e) => setNewsletterConsent(e.target.checked)}
                   className="accent-[#B91C1C]"
                 />
-                {lang === 'vi' ? 'Đồng ý nhận bản tin' : 'I consent'}
+                {activeMarket === 'TH' ? 'ยินยอมรับข่าวสาร' : activeMarket === 'ID' ? 'Saya setuju' : lang === 'vi' ? 'Đồng ý nhận bản tin' : 'I consent'}
               </label>
               <button
                 type="submit"
                 disabled={newsletterSubmitting}
                 className="px-3 py-1.5 rounded bg-[#141210] dark:bg-[#F4F2ED] text-white dark:text-[#141210] font-semibold text-xs disabled:opacity-50 cursor-pointer"
               >
-                {lang === 'vi' ? 'Đăng ký' : 'Subscribe'}
+                {activeMarket === 'TH' ? 'สมัคร' : activeMarket === 'ID' ? 'Daftar' : lang === 'vi' ? 'Đăng ký' : 'Subscribe'}
               </button>
               {newsletterStatus && (
                 <span className="text-[11px] text-emerald-700 dark:text-emerald-400">{newsletterStatus}</span>
@@ -5060,7 +5072,11 @@ export default function App() {
             </form>
           ) : (
             <span className="text-[11px] text-stone-500 dark:text-stone-400">
-              {lang === 'vi'
+              {activeMarket === 'TH'
+                ? 'ปิดรับสมัครชั่วคราวระหว่างยังไม่เปิดระบบส่งอีเมล'
+                : activeMarket === 'ID'
+                ? 'Pendaftaran baru dijeda selama pengiriman email dinonaktifkan.'
+                : lang === 'vi'
                 ? 'Đăng ký mới tạm đóng cho đến khi kích hoạt gửi email.'
                 : 'New signups are paused while email delivery is disabled.'}
             </span>
@@ -5075,7 +5091,11 @@ export default function App() {
           <div className="flex flex-col items-center gap-1">
             <BrandLogo size="sm" />
             <p className="text-[11px] text-stone-500 dark:text-stone-400">
-              {lang === 'vi'
+              {activeMarket === 'TH'
+                ? 'ข่าวประเทศไทยคัดกรองจากแหล่งข่าวที่ตรวจสอบแล้ว'
+                : activeMarket === 'ID'
+                ? 'Berita Indonesia terverifikasi dari sumber tepercaya'
+                : lang === 'vi'
                 ? 'Tin tức 24h đa nguồn · Đọc báo AI song ngữ'
                 : '24h Vietnamese Press · Bilingual AI News'}
             </p>
@@ -5085,18 +5105,18 @@ export default function App() {
                 onClick={() => setActiveView('policies')}
                 className="underline hover:text-stone-900 dark:hover:text-stone-100"
               >
-                {lang === 'vi' ? 'Chính sách' : 'Policies'}
+                {activeMarket === 'TH' ? 'นโยบาย' : activeMarket === 'ID' ? 'Kebijakan' : lang === 'vi' ? 'Chính sách' : 'Policies'}
               </button>
               <button
                 type="button"
                 onClick={() => openConsentPreferences()}
                 className="underline hover:text-stone-900 dark:hover:text-stone-100"
               >
-                {lang === 'vi' ? 'Cài đặt Cookie' : 'Cookie Preferences'}
+                {activeMarket === 'TH' ? 'ตั้งค่าคุกกี้' : activeMarket === 'ID' ? 'Cookie' : lang === 'vi' ? 'Cài đặt Cookie' : 'Cookie Preferences'}
               </button>
             </div>
             <p className="font-mono text-[10px] font-medium text-stone-600 dark:text-stone-300">
-              {lang === 'vi' ? 'Phiên bản' : 'Version'} {APP_VERSION}
+              {activeMarket === 'TH' ? 'เวอร์ชัน' : activeMarket === 'ID' ? 'Versi' : lang === 'vi' ? 'Phiên bản' : 'Version'} {APP_VERSION}
             </p>
           </div>
         </footer>
@@ -5244,6 +5264,7 @@ export default function App() {
             articles={mergedArticles}
             utilities={liveUtilitiesData}
             lang={lang}
+            activeMarket={activeMarket}
             onSelectArticle={handleOpenArticle}
           />
         )}
@@ -5974,9 +5995,10 @@ export default function App() {
         </div>
       )}
 
-      {/* CMP Consent Banner (localized VI/EN) */}
+      {/* CMP Consent Banner (localized VI/EN/TH/ID) */}
       <ConsentBanner
         lang={lang}
+        locale={resolveUiLocale(activeMarket, lang)}
         cmpEnabled={monetizationPublic.cmpEnabled}
         onOpenPolicies={() => {
           setSelectedArticle(null);

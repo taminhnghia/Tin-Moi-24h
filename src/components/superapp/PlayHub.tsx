@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Award, Gamepad2, Play, Sparkles, Trophy } from 'lucide-react';
 import { VISTA_GAMES_CATALOG, type GameCatalogItem, type GameId } from '../../lib/superAppConfig';
 import type { UiLocale } from '../../lib/i18n';
-import { NATIVE_GAME_META_ID, NATIVE_GAME_META_TH, SUPER_APP_LOCALE } from '../../lib/superAppI18n';
+import { NATIVE_GAME_META_ID, NATIVE_GAME_META_TH, SUPER_APP_LOCALE, difficultyLabel } from '../../lib/superAppI18n';
 import type { VistaXpState } from '../../lib/vistaXp';
 import type { NewsArticle } from '../../types';
 import {
@@ -180,7 +180,7 @@ export const PlayHub: React.FC<PlayHubProps> = ({ locale = 'vi', xpState, articl
               <div className="flex items-center justify-between pt-2 border-t border-stone-100">
                 <div className="text-[11px] text-stone-500 flex items-center gap-1">
                   <Award className="w-3.5 h-3.5 text-amber-600" />
-                  {stat ? `Best: ${stat.bestScore} · ${stat.plays}` : game.difficulty}
+                  {stat ? `Best: ${stat.bestScore} · ${stat.plays}` : difficultyLabel(game.difficulty, locale)}
                 </div>
                 <button
                   onClick={() => { setLastEarned(null); setActiveId(game.id); }}
